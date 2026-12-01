@@ -60,7 +60,7 @@ This leaves the title, authors, and abstract on the first screen. Sections start
 
 Mktero reads the contents of a paired display formula as TeX, including leading plus and minus signs. Formulas inside list items and quotes keep their place, and math delimiters in code stay literal.
 
-In MinerU documents, Mktero keeps formulas and their numbers together, including numbers printed at the lower right. A formula tail misplaced in a number tag is restored only when a separate number and the PDF's text and positions confirm it. Valid complex tags remain complete, and formulas that cannot be typeset remain visible as source. Reading, copying, and export use the same recovered TeX.
+In MinerU documents, Mktero keeps formulas and their numbers together, including numbers printed at the lower right. A formula tail misplaced in a number tag is restored only when a separate number and the PDF's text and positions confirm it. When a formula ends in conflicting numeric tags, Mktero uses the number it can verify next to the formula in the PDF. If it cannot verify one, it typesets the body without the numbers and preserves the tags in the Markdown source. Repeated identical numbers render once. Formulas that still cannot be typeset remain visible as source.
 
 Point at a display formula or table to show its copy actions in the top corner. Code blocks have a copy action in their toolbar.
 

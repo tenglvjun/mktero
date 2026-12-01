@@ -101,6 +101,51 @@ function nativeText(items) {
     }, items }] };
 }
 
+test('rebuilds a MinerU equation using the number printed beside its last line', () => {
+    const source = String.raw`\begin{array}{l}x=1\\y=2\end{array}\tag {16}\tag{10}`;
+    const bbox = [510, 603, 914, 660];
+    const layout = projectMinerULayout({ pdf_info: [{
+        page_idx: 0, page_size: [1000, 1000], discarded_blocks: [], para_blocks: [
+            { type: 'interline_equation', bbox, lines: [{ bbox, spans: [
+                { type: 'interline_equation', content: source, bbox },
+            ] }] },
+        ],
+    }] });
+    const pdfText = nativeText([
+        pdfItem('x=1', 530, 608, 320, 14), pdfItem('y=2', 550, 645, 270, 14),
+        pdfItem('(', 897, 645, 6, 14), pdfItem('10', 904, 645, 14, 14), pdfItem(')', 919, 645, 6, 14),
+    ]);
+    const prepared = prepareMinerUDocument({ layout }, { pdfText });
+    assert.equal(prepared.markdown.trim(), String.raw`$$
+\begin{array}{l}x=1\\y=2\end{array}\tag{10}
+$$`);
+    assert.ok(isValidSourceMapEntry(prepared.sourceMap[0], prepared.markdown.length));
+    const { document } = parseHTML(renderMarkdownHTML(prepared.markdown));
+    assert.equal(document.querySelector('.math-display-equation-number')?.textContent, '(10)');
+});
+
+test('does not resolve conflicting tags with adjacent math, another column, or multiple printed labels', () => {
+    const source = String.raw`\begin{array}{l}x=1\\y=2\end{array}\tag{16}\tag{10}`;
+    const make = () => ({
+        schema: DOCUMENT_IR_SCHEMA,
+        pages: [{ pageIndex: 0, width: 1000, height: 1000, textWidth: 900, gutters: [{ from: 478, to: 506 }] }],
+        blocks: [equation('eq', [510, 603, 914, 660], source)],
+        diagnostics: {},
+    });
+    const firstRow = pdfItem('x=1', 530, 608, 320, 14);
+    const secondRow = pdfItem('y=2', 550, 645, 270, 14);
+    const number = pdfItem('(10)', 897, 645, 29, 14);
+    for (const items of [
+        [firstRow, secondRow, pdfItem('(16)', 450, 645, 29, 14)],
+        [firstRow, pdfItem('y=2', 550, 645, 345, 14), number],
+        [firstRow, secondRow, number, pdfItem('(16)', 897, 608, 29, 14)],
+        [firstRow, secondRow, pdfItem('(11)', 897, 645, 29, 14)],
+    ]) {
+        const ir = attachEquationNumbers(make(), nativeText(items));
+        assert.equal(ir.blocks[0].latex, source);
+    }
+});
+
 test('attaches a unique equation number immediately below the right edge', () => {
     const ir = attach([
         equation('eq', [80, 300, 440, 350], 'x + y'),

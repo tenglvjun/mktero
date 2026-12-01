@@ -160,13 +160,29 @@ test('keeps raw markup inside display math inert and retains a matching source h
     assert.equal(document.querySelector('img, [onerror]'), null);
 });
 
-test('renders one EPUB equation number when OCR repeats an identical adjacent tag', () => {
-    const markdown = '$$x^2 + y^2 = z^2 \\tag{3}\\tag{3}$$';
-    const html = renderMarkdownHTML(markdown, { target: 'epub' });
-    assert.doesNotMatch(html, /katex-error|math-fallback/u);
-    assert.equal((html.match(/<mtext>\(3\)<\/mtext>/gu) || []).length, 1);
-    assert.match(renderMarkdownHTML(markdown), /math-fallback/u);
-    assert.match(renderMarkdownHTML('$$x^2 \\tag{3}\\tag{4}$$', { target: 'epub' }), /math-fallback/u);
+test('typesets display math with repeated or conflicting numeric tags', () => {
+    const body = String.raw`\begin{array}{l}x=1\\y=2\end{array}`;
+    for (const target of ['mktero', 'epub', 'zotero-note']) {
+        for (const [suffix, label] of [[String.raw`\tag{3}\tag {3}`, '(3)'], [String.raw`\tag {3}\tag{4}`, null]]) {
+            const { document } = parseHTML(renderMarkdownHTML('$$\n' + body + suffix + '\n$$', { target }));
+            assert.equal(document.querySelector('.math-fallback, .katex-error')?.textContent, undefined, target);
+            if (target === 'zotero-note') {
+                assert.equal(document.querySelector('pre.math')?.textContent, '$$' + body + (label ? '\\tag{3}' : '') + '$$');
+            }
+            else {
+                assert.equal(document.querySelectorAll('math mi').length, 2, target);
+                assert.equal(document.querySelector('.math-display-equation-number')?.textContent ?? null, label, target);
+            }
+        }
+    }
+});
+
+test('keeps the separate equation numbers of a valid align environment', () => {
+    const source = String.raw`\begin{align}x&=1\tag{3}\\y&=2\tag{4}\end{align}`;
+    const { document } = parseHTML(renderMarkdownHTML('$$\n' + source + '\n$$'));
+    assert.equal(document.querySelector('.math-fallback')?.textContent, undefined);
+    assert.equal(document.querySelectorAll('math mtr').length, 2);
+    assert.equal(document.querySelector('math annotation')?.textContent, source);
 });
 
 test('marks tagged display formulas so the equation number can align independently', () => {
@@ -400,10 +416,13 @@ test('keeps invalid LaTeX visible without failing Markdown rendering', () => {
     assert.match(html, /\\frac\{/);
 });
 
-test('keeps malformed and conflicting tags as escaped source for every render target', () => {
+test('keeps unrepairable tags as escaped source for every render target', () => {
     for (const source of [
         String.raw`x \tag{\(l(I(t))\}`,
-        String.raw`x \tag{3}\tag{4}`,
+        String.raw`x \tag{Appendix}\tag{4}`,
+        String.raw`x \tag{3} + y \tag{4}`,
+        String.raw`x \unsupported \tag{3}\tag{4}`,
+        String.raw`\def\x{1}x\tag{3}\tag{4}`,
         String.raw`x \tag{\(<img src=x onerror=alert(1)>\}`,
     ]) {
         for (const target of ['mktero', 'epub', 'zotero-note']) {
