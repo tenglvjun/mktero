@@ -25,6 +25,7 @@ import {
 } from '../markdown/markdown-figures.js';
 import { findAuthorNoteLatexCommands } from '../markdown/markdown-citations.js';
 import { stripMathDelimiters } from '../markdown/math-source.js';
+import { DISPLAY_MATH_BLOCK, displayMathBlockSource } from '../markdown/markdown-math-blocks.js';
 import {
     computeDocumentFigures,
     computeFigureReferences,
@@ -49,6 +50,7 @@ import {
 } from './translation-presentation.js';
 import {
     appendRenderedMarkdown,
+    appendSelectionMath,
     installPageMarkerButtons,
     installRenderedCitations,
     installRenderedImagePreview,
@@ -398,13 +400,22 @@ class RenderedMarkdownWidget extends WidgetType {
         applyTranslationPresentation(container, this.translationPresentation);
         container.dataset.markdownFrom = String(this.from);
         container.dataset.markdownTo = String(this.from + this.source.length);
-        appendRenderedMarkdown(
-            container,
-            this.renderSource,
-            this.resolveImageURL,
-            inline,
-            this.translate
-        );
+        if (this.display === 'math-display') {
+            appendSelectionMath(container, [{
+                type: 'math',
+                display: true,
+                tex: stripMathDelimiters(this.renderSource),
+            }]);
+        }
+        else {
+            appendRenderedMarkdown(
+                container,
+                this.renderSource,
+                this.resolveImageURL,
+                inline,
+                this.translate
+            );
+        }
         const table = container.querySelector('table');
         if (table && this.tableCaption && !table.querySelector('caption')) {
             table.prepend(createTableCaption(document, this.tableCaption));
@@ -477,7 +488,7 @@ class RenderedMarkdownWidget extends WidgetType {
             enhanceRenderedMathBlock(container, document, {
                 copyCode: this.copyCode,
                 translate: this.translate,
-                source: this.source,
+                source: this.renderSource,
             });
         }
         if (this.extraClassName.includes('cm-mktero-html-table')) {
@@ -1648,17 +1659,29 @@ function buildDecorations(state, context) {
             if (renderedGroups.some(group => rangeContains(group, node))) {
                 return false;
             }
+            if (node.name === DISPLAY_MATH_BLOCK) {
+                decorations.push(renderedMathRange(
+                    markdown.slice(node.from, node.to),
+                    node.from,
+                    node.to,
+                    'math-display',
+                    context,
+                    false,
+                    '',
+                    displayMathBlockSource(markdown, node.node)
+                ));
+                renderedMathRanges.push({ from: node.from, to: node.to });
+                return false;
+            }
             const result = decorateSyntaxNode(node, state, decorations, context);
             if (result === false) return false;
-            const paragraph = node.name === 'Paragraph';
-            if (paragraph || isHeadingNode(node.name)) {
+            if (node.name === 'Paragraph' || isHeadingNode(node.name)) {
                 decorateMath(
                     node,
                     state,
                     decorations,
                     excludedMathRanges,
                     context,
-                    paragraph,
                     renderedMathRanges
                 );
             }
@@ -2815,9 +2838,11 @@ function selectedRenderedMathAnnotation(view, container, chromeRanges) {
         || sourceTo > view.state.doc.length) {
         return null;
     }
-    const text = visibleMathAnnotationText(
-        view.state.sliceDoc(sourceFrom, sourceTo)
-    );
+    const node = syntaxTree(view.state).resolveInner(sourceFrom, 1);
+    const source = node.name === DISPLAY_MATH_BLOCK && node.from === sourceFrom && node.to === sourceTo
+        ? displayMathBlockSource(view.state.doc.toString(), node)
+        : view.state.sliceDoc(sourceFrom, sourceTo);
+    const text = visibleMathAnnotationText(source);
     if (!text || text.length > MAX_PDF_ANNOTATION_TEXT_LENGTH) return null;
     const ranges = subtractChromeRanges(
         { from: sourceFrom, to: sourceTo },
@@ -3857,38 +3882,16 @@ function decorateMath(
     decorations,
     excludedRanges,
     context,
-    renderDisplayMath,
     renderedMathRanges
 ) {
     const source = state.sliceDoc(node.from, node.to);
-    const displayMatches = findDisplayMathMatches(source);
-    const displayRanges = displayMatches.map(match => ({
-        from: node.from + match.start,
-        to: node.from + match.end,
-    }));
-    if (renderDisplayMath) {
-        for (const match of displayMatches) {
-            const matchFrom = node.from + match.start;
-            const matchTo = node.from + match.end;
-            decorations.push(renderedMathRange(
-                match.raw,
-                matchFrom,
-                matchTo,
-                'math-display',
-                context
-            ));
-            renderedMathRanges.push({ from: matchFrom, to: matchTo });
-        }
-    }
-
     for (const match of findInlineMathMatches(source)) {
         const matchFrom = node.from + match.start;
         const matchTo = node.from + match.end;
         // A formula may contain link-like source such as "[L_{v|u}\phi](v)".
         // Exclude it only when the math is inside code/image/URL syntax, never
         // when the parser merely found a link inside the formula.
-        if (rangeOverlapsAny(matchFrom, matchTo, displayRanges)
-            || rangeInsideAny(matchFrom, matchTo, excludedRanges)) continue;
+        if (rangeInsideAny(matchFrom, matchTo, excludedRanges)) continue;
         if (hasSuperscriptCitationMarkup(
             state,
             context,

@@ -1,5 +1,5 @@
-import { GFM, parser } from '@lezer/markdown';
 import { createVisibleMarkdownTextIndex } from '../markdown/markdown-visible-text.js';
+import { DISPLAY_MATH_BLOCK, markdownWithDisplayMath } from '../markdown/markdown-math-blocks.js';
 import {
     createNormalizedTextIndex,
     findTextOccurrences,
@@ -7,9 +7,6 @@ import {
     normalizeTolerantText,
     normalizeText,
 } from '../markdown/text-normalization.js';
-import { findDisplayMathMatches } from '../markdown/markdown-html.js';
-
-const MARKDOWN_PARSER = parser.configure(GFM);
 const MARKDOWN_IMAGE_DESTINATION_PATTERN = /^!\[[^\]\r\n]*\]\(\s*(<[^>\r\n]+>|[^)\s]+)(?:[^)]*)\)/u;
 const MIN_TEXT_MATCH_LENGTH = 12;
 const MATCH_BUDGET_EXHAUSTED = Symbol('match-budget-exhausted');
@@ -74,10 +71,9 @@ export function createMarkdownSourceMap(markdown, contentList, {
         );
         if (matchedRange === MATCH_BUDGET_EXHAUSTED) break;
         if (!matchedRange) continue;
-        const markdownRange = findContainingRange(
-            syntaxRanges.blocks,
-            matchedRange
-        );
+        const markdownRange = contentBlock.type === 'equation'
+            ? findContainingRange(syntaxRanges.equation, matchedRange)
+            : findContainingRange(syntaxRanges.blocks, matchedRange);
         if (!markdownRange) continue;
 
         const key = `${markdownRange.from}:${markdownRange.to}`;
@@ -103,7 +99,7 @@ export function createMarkdownSourceMap(markdown, contentList, {
 }
 
 function collectSyntaxRanges(markdown) {
-    const tree = MARKDOWN_PARSER.parse(markdown);
+    const tree = markdownWithDisplayMath.parse(markdown);
     const ranges = {
         blocks: [],
         code: [],
@@ -111,7 +107,6 @@ function collectSyntaxRanges(markdown) {
         image: [],
         table: [],
     };
-    const htmlRanges = [];
     for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
         if (node.to > node.from) ranges.blocks.push(nodeRange(node));
     }
@@ -119,9 +114,14 @@ function collectSyntaxRanges(markdown) {
         enter(node) {
             if (node.name === 'Image') ranges.image.push(nodeRange(node));
             if (node.name === 'Table') ranges.table.push(nodeRange(node));
+            if (node.name === DISPLAY_MATH_BLOCK) {
+                if (ranges.equation.length < DEFAULT_MAX_SOURCE_MAP_BLOCKS) {
+                    ranges.equation.push(nodeRange(node));
+                }
+                return false;
+            }
             if (node.name === 'HTMLBlock') {
                 const range = nodeRange(node);
-                htmlRanges.push(range);
                 if (isRawHTMLTable(markdown.slice(range.from, range.to))) {
                     ranges.table.push(range);
                 }
@@ -131,21 +131,11 @@ function collectSyntaxRanges(markdown) {
             }
         },
     });
-    const excludedEquationRanges = [...ranges.code, ...htmlRanges]
-        .sort((left, right) => left.from - right.from);
-    ranges.equation = findDisplayMathMatches(markdown)
-        .map(match => ({ from: match.start, to: match.end }))
-        .filter(range => !overlapsAnyRange(range, excludedEquationRanges))
-        .slice(0, DEFAULT_MAX_SOURCE_MAP_BLOCKS);
     return ranges;
 }
 
 function isRawHTMLTable(source) {
     return /^\s*<table(?:\s|>)[\s\S]*<\/table>\s*$/i.test(source);
-}
-
-function overlapsAnyRange(target, ranges) {
-    return ranges.some(range => target.from < range.to && target.to > range.from);
 }
 
 function matchContentBlock(

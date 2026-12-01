@@ -1,4 +1,3 @@
-import { GFM, parser } from '@lezer/markdown';
 import {
     findDisplayMathMatches,
     findInlineMathMatches,
@@ -7,10 +6,17 @@ import {
 import { analyzeMarkdownCitations } from './markdown-citations.js';
 import { analyzeMarkdownFootnotes } from './markdown-footnotes.js';
 import { footnoteMarkDisplayText } from './footnote-marks.js';
+import {
+    DISPLAY_MATH_BLOCK,
+    DISPLAY_MATH_PREFIX,
+    displayMathBlockSource,
+    markdownWithDisplayMath,
+} from './markdown-math-blocks.js';
+import { stripMathDelimiters } from './math-source.js';
 import { superscriptMarkGlyphs } from './pdf-annotation-text.js';
 import { isNumericCitationContent } from './text-normalization.js';
 
-const MARKDOWN_PARSER = parser.configure(GFM);
+const MARKDOWN_PARSER = markdownWithDisplayMath;
 const HIDDEN_NODE_NAMES = new Set([
     'CodeMark',
     'EmphasisMark',
@@ -19,6 +25,7 @@ const HIDDEN_NODE_NAMES = new Set([
     'ListMark',
     'QuoteMark',
     'StrikethroughMark',
+    DISPLAY_MATH_PREFIX,
 ]);
 // The marks of emphasis and strikethrough. Inside a formula `_`, `*` and `~`
 // are TeX, but the Markdown parser does not know about `$`, so it can pair
@@ -847,16 +854,23 @@ const MATH_PAIRABLE_PARENT_NAMES = new Set([
 // The source of every inline and display formula outside code and HTML.
 function formulaSourceRanges(source, tree) {
     const excluded = [];
+    const display = [];
     tree.iterate({
         enter(node) {
+            if (node.name === DISPLAY_MATH_BLOCK) {
+                display.push({ from: node.from, to: node.to });
+                excluded.push({ from: node.from, to: node.to });
+                return false;
+            }
             if (!MATH_EXCLUDED_NODE_NAMES.has(node.name)) return undefined;
             excluded.push({ from: node.from, to: node.to });
             return false;
         },
     });
-    return [...findInlineMathMatches(source), ...findDisplayMathMatches(source)]
+    const inline = findInlineMathMatches(source)
         .filter(match => !overlapsAnyRange(match, excluded))
         .map(match => ({ from: match.start, to: match.end }));
+    return [...display, ...inline];
 }
 
 function hiddenMarkChildren(node, markdown, labels) {
@@ -1068,6 +1082,23 @@ function collectHiddenRanges(
     const linkReferenceLabels = collectLinkReferenceLabels(tree, markdown);
     tree.iterate({
         enter(node) {
+            if (node.name === DISPLAY_MATH_BLOCK) {
+                const raw = displayMathBlockSource(markdown, node.node);
+                const mathRange = { from: node.from, to: node.to };
+                mathExcludedRanges.push(mathRange);
+                if (readerMarkup) citationExcludedRanges.push(mathRange);
+                // Range expansion includes the closing line break for an
+                // existing text selection. Formula copy ends at the TeX fence.
+                const end = node.to + Number(markdown[node.to] === '\n');
+                mathSourceRanges.push({ from: node.from, to: end });
+                formulas.push({
+                    from: node.from,
+                    to: node.from + markdown.slice(node.from, node.to).trimEnd().length,
+                    tex: stripMathDelimiters(raw),
+                    display: true,
+                    ...(node.node.parent?.name !== 'Document' ? { nested: true } : {}),
+                });
+            }
             if (MATH_EXCLUDED_NODE_NAMES.has(node.name)) {
                 mathExcludedRanges.push({ from: node.from, to: node.to });
             }
@@ -1158,18 +1189,6 @@ function collectHiddenRanges(
         if (contentTo < match.end) {
             ranges.push({ from: contentTo, to: match.end });
         }
-    }
-    for (const match of findDisplayMathMatches(markdown)) {
-        if (overlapsAnyRange(match, mathExcludedRanges)) continue;
-        mathSourceRanges.push({ from: match.start, to: match.end });
-        // A display formula's match runs through its closing line break; a
-        // selection that ends at the closing `$$` still holds all of it.
-        formulas.push({
-            from: match.start,
-            to: match.start + match.raw.trimEnd().length,
-            tex: match.text,
-            display: true,
-        });
     }
     // A pair with a mark inside a formula is TeX, not emphasis: the reader
     // typesets the formula and shows the other mark as written.

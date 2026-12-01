@@ -37,3 +37,18 @@ export function stripMathDelimiters(source) {
 function hasUnescapedDollar(source) {
     return /(^|[^\\])\$/u.test(source);
 }
+
+// `line` starts after any Markdown container prefix and opening indent.
+export function readDisplayMathOpening(line) {
+    const close = line.startsWith('$$') ? '$$' : line.startsWith('\\[') ? '\\]' : null;
+    if (!close) return null;
+    const rest = line.slice(2).trimEnd();
+    if (!rest) return { close, text: null };
+    if (!rest.endsWith(close)) return null;
+    const text = rest.slice(0, -close.length).trim();
+    return text ? { close, text } : null;
+}
+
+export function isDisplayMathCloser(line, close) {
+    return line.trim() === close;
+}

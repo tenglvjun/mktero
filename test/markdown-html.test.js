@@ -79,6 +79,87 @@ test('renders display LaTeX fractions as block MathML', () => {
     assert.match(html, /<annotation encoding="application\/x-tex">\\frac/);
 });
 
+test('keeps list-like TeX in display math between prose and a real list', () => {
+    const tex = String.raw`- j \omega \rho_0 v_n = \frac{\partial p}{\partial n}\tag{5}`;
+    const markdown = ['Before the equation', '$$', tex, '$$', '- A real item'].join('\n');
+    const { document } = parseHTML(renderMarkdownHTML(markdown));
+
+    assert.equal(document.querySelector('math annotation')?.textContent, tex);
+    assert.equal(document.querySelector('math mo')?.textContent, '−');
+    assert.equal(document.querySelector('.math-display-equation-number')?.textContent, '(5)');
+    assert.deepEqual([...document.querySelectorAll('li')].map(item => item.textContent.trim()), ['A real item']);
+});
+
+test('keeps display math inside its list item and quote and preserves adjacent items', () => {
+    const markdown = [
+        '1. Before',
+        '   > - \\[',
+        '   >   + x = y',
+        '   >   \\]',
+        '   > - Quoted item',
+        '2. After',
+        '$$',
+        '- z = w',
+        '$$',
+        '- Outside',
+    ].join('\n');
+    const { document } = parseHTML(renderMarkdownHTML(markdown));
+
+    assert.equal(document.querySelector('ol > li > blockquote > ul > li math annotation')?.textContent, '+ x = y');
+    assert.equal(document.querySelector('blockquote li:nth-child(2)')?.textContent.trim(), 'Quoted item');
+    assert.equal(document.querySelector('ol > li:nth-child(2)')?.textContent.trim(), 'After');
+    assert.equal(document.querySelectorAll('.math-display').length, 2);
+    assert.equal(document.querySelector('ol + .math-display math annotation')?.textContent, '- z = w');
+    assert.equal(document.querySelector('.math-display + ul li')?.textContent.trim(), 'Outside');
+});
+
+test('leaves code and unmatched display delimiters to Markdown', () => {
+    const markdown = [
+        '    $$',
+        '    - indented code',
+        '    $$',
+        '',
+        '`inline code',
+        '$$',
+        'x = y',
+        '$$',
+        'continues`',
+        '',
+        '> $$',
+        '> - Quoted item',
+        '',
+        '$$',
+        '- Before the fence',
+        '```text',
+        '$$',
+        '+ fenced code',
+        '$$',
+        '```',
+        '- After the fence',
+    ].join('\n');
+    const { document } = parseHTML(renderMarkdownHTML(markdown));
+
+    assert.equal(document.querySelector('math, .math-fallback'), null);
+    assert.deepEqual([...document.querySelectorAll('code')].map(code => code.textContent), [
+        '$$\n- indented code\n$$\n',
+        'inline code $$ x = y $$ continues',
+        '$$\n+ fenced code\n$$\n',
+    ]);
+    assert.deepEqual([...document.querySelectorAll('li')].map(item => item.textContent.trim()), [
+        'Quoted item', 'Before the fence', 'After the fence',
+    ]);
+});
+
+test('keeps raw markup inside display math inert and retains a matching source heading', () => {
+    const tex = String.raw`- \def\x{<img src=x onerror=alert(1)>}\x`;
+    const markdown = ['# mktero-display-math-0', '$$', tex, '$$'].join('\n');
+    const { document } = parseHTML(renderMarkdownHTML(markdown));
+
+    assert.equal(document.querySelector('h1')?.textContent, 'mktero-display-math-0');
+    assert.equal(document.querySelector('.math-fallback')?.textContent, tex);
+    assert.equal(document.querySelector('img, [onerror]'), null);
+});
+
 test('renders one EPUB equation number when OCR repeats an identical adjacent tag', () => {
     const markdown = '$$x^2 + y^2 = z^2 \\tag{3}\\tag{3}$$';
     const html = renderMarkdownHTML(markdown, { target: 'epub' });

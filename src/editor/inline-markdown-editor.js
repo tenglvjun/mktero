@@ -1,5 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { markdown } from '@codemirror/lang-markdown';
+import { commonmarkLanguage, markdown } from '@codemirror/lang-markdown';
+import { Language } from '@codemirror/language';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { GFM } from '@lezer/markdown';
@@ -20,6 +21,7 @@ import {
 import { createLocalization } from '../i18n/localization.js';
 import { normalizeChromeRanges, subtractChromeRanges } from '../markdown/chrome-ranges.js';
 import { createEvidenceSnippet } from '../markdown/markdown-evidence.js';
+import { displayMathExtension } from '../markdown/markdown-math-blocks.js';
 import {
     noteMathSegmentsText,
     noteSegmentTextKey,
@@ -91,6 +93,17 @@ import {
 import { readerPointerSelectionExtension } from './reader-selection-style.js';
 
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+// Configure display math before CodeMirror adds its mixed HTML parser.
+const readerMarkdownLanguage = markdown({
+    base: new Language(
+        commonmarkLanguage.data,
+        commonmarkLanguage.parser.configure(displayMathExtension),
+        [],
+        commonmarkLanguage.name
+    ),
+    extensions: [GFM],
+});
+
 // How long after a same-text refresh the editor's scroll is treated as
 // CodeMirror restoring its anchor rather than the reader scrolling.
 const SAME_TEXT_REFRESH_SCROLL_MS = 250;
@@ -847,7 +860,7 @@ export function createInlineMarkdownEditor({
         const state = EditorState.create({
             doc: initialMarkdown || '',
             extensions: [
-                markdown({ extensions: [GFM] }),
+                readerMarkdownLanguage,
                 Prec.highest(EditorView.domEventHandlers({
                     blur(event) {
                         // WebKit blurs the read-only surface to the body when

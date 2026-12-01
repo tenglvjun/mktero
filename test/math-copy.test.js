@@ -67,6 +67,88 @@ test('copies the rendered LaTeX from a display formula', async () => {
     dom.window.close();
 });
 
+test('copies a leading minus and equation number from the original display formula range', async t => {
+    const tex = String.raw`- j \omega \rho_0 v_n = \frac{\partial p}{\partial n}\tag{5}`;
+    const formula = ['$$', tex, '$$'].join('\n');
+    const markdown = ['Before', formula, '- A real item'].join('\n');
+    const { dom, document, editor, copies } = createEditor(markdown);
+    t.after(() => {
+        editor.destroy();
+        dom.window.close();
+    });
+
+    const block = document.querySelector('.cm-mktero-math-display');
+    assert.equal(block?.querySelector('math annotation')?.textContent, tex);
+    assert.equal(block.querySelector('math mo')?.textContent, '−');
+    assert.equal(block.querySelector('.math-display-equation-number')?.textContent, '(5)');
+    assert.equal(markdown.slice(Number(block.dataset.markdownFrom), Number(block.dataset.markdownTo)), formula);
+    assert.equal(document.querySelectorAll('.cm-mktero-list-bullet').length, 1);
+
+    await clickCopyButton(block.querySelector('.cm-mktero-math-copy'));
+    assert.equal(copies[0]?.[0], formula);
+});
+
+test('copies quoted list math without structural prefixes and keeps real bullets', async t => {
+    const markdown = ['> - $$', '>   + x = y', '>   $$', '> - Quoted item'].join('\n');
+    const { dom, document, editor, copies } = createEditor(markdown);
+    t.after(() => {
+        editor.destroy();
+        dom.window.close();
+    });
+
+    const block = document.querySelector('.cm-mktero-math-display');
+    assert.equal(block?.querySelector('math annotation')?.textContent, '+ x = y');
+    assert.equal(Number(block.dataset.markdownFrom), markdown.indexOf('$$'));
+    assert.equal(Number(block.dataset.markdownTo), markdown.lastIndexOf('$$') + 2);
+    assert.equal(document.querySelectorAll('.cm-mktero-list-bullet').length, 2);
+
+    await clickCopyButton(block.querySelector('.cm-mktero-math-copy'));
+    assert.equal(copies[0]?.[0], '$$\n+ x = y\n$$');
+});
+
+test('keeps code and unmatched display delimiters literal in the reader', t => {
+    const markdown = [
+        '    $$', '    x', '    $$', '',
+        '`inline code', '$$', 'x', '$$', 'continues`', '',
+        '> \\[', '> - Real item', '',
+        '```text', '$$', '- fenced code', '$$', '```',
+    ].join('\n');
+    const { dom, document, editor } = createEditor(markdown);
+    t.after(() => {
+        editor.destroy();
+        dom.window.close();
+    });
+
+    assert.equal(document.querySelector('.cm-mktero-math-display'), null);
+    assert.equal(document.querySelectorAll('.cm-mktero-code-block').length, 2);
+    assert.ok(document.querySelector('.cm-mktero-code')?.textContent.includes('inline code'));
+    assert.equal(document.querySelectorAll('.cm-mktero-list-bullet').length, 1);
+});
+
+test('reparses the opening of a display block when a distant delimiter changes', t => {
+    const markdown = '$$\n- x\n\n' + '% TeX comment\n\n'.repeat(50);
+    const { dom, document, editor } = createEditor(markdown);
+    t.after(() => {
+        editor.destroy();
+        dom.window.close();
+    });
+    const view = EditorView.findFromDOM(document.querySelector('.cm-editor'));
+    assert.equal(document.querySelector('.cm-mktero-math-display'), null);
+    assert.ok(document.querySelector('.cm-mktero-list-bullet'));
+
+    view.dispatch({ changes: { from: markdown.length, insert: '$$' } });
+    forceParsing(view, view.state.doc.length, 1000);
+    const block = document.querySelector('.cm-mktero-math-display');
+    assert.equal(Number(block?.dataset.markdownFrom), 0);
+    assert.equal(Number(block.dataset.markdownTo), markdown.length + 2);
+    assert.equal(document.querySelector('.cm-mktero-list-bullet'), null);
+
+    view.dispatch({ changes: { from: markdown.length, to: view.state.doc.length } });
+    forceParsing(view, view.state.doc.length, 1000);
+    assert.equal(document.querySelector('.cm-mktero-math-display'), null);
+    assert.ok(document.querySelector('.cm-mktero-list-bullet'));
+});
+
 test('does not offer formula copying for inline math', async () => {
     const { dom, document, editor } = createEditor('Value $a_i$ in prose');
 
