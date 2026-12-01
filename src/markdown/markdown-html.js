@@ -18,8 +18,14 @@ import {
     TEXT_FIGURE_MARKER,
 } from './markdown-figures.js';
 import { parseMarkdownDirective, SECTION_LABEL_KEYS } from './markdown-directives.js';
+import {
+    DISPLAY_MATH_BLOCK,
+    displayMathBlockSource,
+    markdownWithDisplayMath,
+} from './markdown-math-blocks.js';
 import { isNumericCitationContent } from './text-normalization.js';
 import { safeEpubLinkURL, safeMarkdownLinkURL } from './markdown-links.js';
+import { isDisplayMathCloser, readDisplayMathOpening, stripMathDelimiters } from './math-source.js';
 
 export { safeMarkdownLinkURL };
 
@@ -249,14 +255,54 @@ function renderStandaloneMinerUAlgorithm(markdown, parser) {
 
 function renderParsedMarkdown(markdown, parser) {
     if (!markdown) return '';
-    const tokens = parser.lexer(markdown);
+    const { source, mathBlocks } = protectDisplayMathBlocks(markdown);
+    const tokens = parser.lexer(source);
     const transformedTokens = transformBlockTokens(tokens, parser.Lexer, parser.defaults, {
         links: tokens.links,
+        mathBlocks,
     });
     const groupedTokens = groupTextFigureTokens(groupAcademicTableTokens(transformedTokens));
     annotateMarkdownDirectiveTokens(groupedTokens);
     groupedTokens.links = tokens.links;
     return parser.parser(groupedTokens);
+}
+
+function protectDisplayMathBlocks(markdown) {
+    const mathBlocks = new Map();
+    if (!markdown.includes('$$') && !markdown.includes('\\[')) {
+        return { source: markdown, mathBlocks };
+    }
+    // A heading line interrupts paragraphs and lazy list continuations in
+    // Marked. Keep its original container prefix so Marked places the math
+    // token in the same list item or quote. The placeholder never renders.
+    const parts = [];
+    let occupied;
+    let index = 0;
+    let from = 0;
+    markdownWithDisplayMath.parse(markdown).iterate({
+        enter(node) {
+            if (node.name !== DISPLAY_MATH_BLOCK) return;
+            occupied ??= new Set(Array.from(
+                markdown.matchAll(/mktero-display-math-\d+/gu),
+                match => match[0]
+            ));
+            let key;
+            do {
+                key = 'mktero-display-math-' + index++;
+            } while (occupied.has(key));
+            const raw = displayMathBlockSource(markdown, node.node);
+            mathBlocks.set(key, {
+                type: 'mkteroMathBlock',
+                raw,
+                text: stripMathDelimiters(raw),
+            });
+            parts.push(markdown.slice(from, node.from), '# ' + key);
+            from = node.to;
+            return false;
+        },
+    });
+    parts.push(markdown.slice(from));
+    return { source: parts.join(''), mathBlocks };
 }
 
 // Top-level HTML comments are the only directives. The class and the section
@@ -1012,21 +1058,16 @@ function transformBlockTokens(tokens, Lexer, options, context) {
     const transformed = [];
     for (const token of tokens) {
         if (token.type === 'paragraph' || token.type === 'text') {
-            const splitTokens = splitDisplayMathToken(
-                token,
-                Lexer,
-                options,
-                context
-            );
-            if (splitTokens) {
-                appendTokens(transformed, splitTokens);
-                continue;
-            }
             token.tokens = transformInlineTokens(token.tokens, Lexer, options, context);
             transformed.push(token);
             continue;
         }
         if (token.type === 'heading') {
+            const math = context.mathBlocks?.get(token.text);
+            if (math) {
+                transformed.push(math);
+                continue;
+            }
             token.tokens = transformInlineTokens(token.tokens, Lexer, options, context);
             transformed.push(token);
             continue;
@@ -1071,60 +1112,6 @@ function transformBlockTokens(tokens, Lexer, options, context) {
         transformed.push(token);
     }
     return transformed;
-}
-
-function splitDisplayMathToken(token, Lexer, options, context) {
-    const source = token.text;
-    const matches = findDisplayMathMatches(source);
-    if (!matches.length) return null;
-
-    const splitTokens = [];
-    let sourceIndex = 0;
-    for (const match of matches) {
-        appendBlockFragment(
-            splitTokens,
-            source.slice(sourceIndex, match.start),
-            token.type,
-            Lexer,
-            options,
-            context
-        );
-        splitTokens.push({
-            type: 'mkteroMathBlock',
-            raw: match.raw,
-            text: match.text,
-        });
-        sourceIndex = match.end;
-    }
-    appendBlockFragment(
-        splitTokens,
-        source.slice(sourceIndex),
-        token.type,
-        Lexer,
-        options,
-        context
-    );
-    return splitTokens;
-}
-
-function appendBlockFragment(target, source, parentType, Lexer, options, context) {
-    if (!source) return;
-    if (parentType === 'text') {
-        const tokens = lexInlineFragment(source, Lexer, options, context);
-        target.push({
-            type: 'text',
-            raw: source,
-            text: source,
-            tokens: transformInlineTokens(tokens, Lexer, options, context),
-        });
-        return;
-    }
-    const tokens = lexBlockFragment(source, Lexer, options, context);
-    const transformed = transformBlockTokens(tokens, Lexer, options, {
-        ...context,
-        links: tokens.links,
-    });
-    appendTokens(target, transformed);
 }
 
 function transformInlineTokens(tokens, Lexer, options, context = {}) {
@@ -1238,12 +1225,6 @@ function lexInlineFragment(source, Lexer, options, { inLink = false, links } = {
     return lexer.inlineTokens(source);
 }
 
-function lexBlockFragment(source, Lexer, options, { links } = {}) {
-    const lexer = new Lexer(options);
-    if (links) lexer.tokens.links = links;
-    return lexer.lex(source);
-}
-
 export function findDisplayMathMatches(source) {
     const dollarMatches = [];
     const bracketMatches = [];
@@ -1252,16 +1233,12 @@ export function findDisplayMathMatches(source) {
     const lines = splitSourceLines(source);
 
     for (const line of lines) {
-        const inlineDollar = /^\$\$[ \t]*(.*?)[ \t]*\$\$[ \t]*$/.exec(line.text);
-        if (inlineDollar?.[1].trim()) {
-            dollarMatches.push(createLineMathRange(
-                source,
-                line,
-                inlineDollar[1]
-            ));
-        }
-        else if (/^\$\$[ \t]*$/.test(line.text)) {
-            if (dollarOpener) {
+        const opening = readDisplayMathOpening(line.text);
+        if (opening?.close === '$$') {
+            if (opening.text !== null) {
+                dollarMatches.push(createLineMathRange(source, line, opening.text));
+            }
+            else if (dollarOpener) {
                 dollarMatches.push(createMultilineMathRange(
                     source,
                     dollarOpener,
@@ -1274,18 +1251,15 @@ export function findDisplayMathMatches(source) {
             }
         }
 
-        const inlineBracket = /^\\\[[ \t]*(.*?)[ \t]*\\\][ \t]*$/.exec(line.text);
-        if (inlineBracket?.[1].trim()) {
-            bracketMatches.push(createLineMathRange(
-                source,
-                line,
-                inlineBracket[1]
-            ));
+        if (opening?.close === '\\]') {
+            if (opening.text !== null) {
+                bracketMatches.push(createLineMathRange(source, line, opening.text));
+            }
+            else {
+                bracketOpener = line;
+            }
         }
-        else if (/^\\\[[ \t]*$/.test(line.text)) {
-            bracketOpener = line;
-        }
-        else if (bracketOpener && /^[ \t]*\\\][ \t]*$/.test(line.text)) {
+        else if (bracketOpener && isDisplayMathCloser(line.text, '\\]')) {
             bracketMatches.push(createMultilineMathRange(
                 source,
                 bracketOpener,

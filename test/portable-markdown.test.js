@@ -22,6 +22,11 @@ function wholeRange(markdown) {
     return { from: 0, to: markdown.length };
 }
 
+test('keeps the container prefixes when copying a passage with display math', () => {
+    const markdown = ['> - Example', '>   \\[', '>   + x = y', '>   \\]', '> - Next'].join('\n');
+    assert.equal(portableMarkdownForRange(markdown, wholeRange(markdown)), markdown);
+});
+
 test('a formula is `$\u2026$` inline and a `$$` block on lines of its own', () => {
     assert.equal(portableMathMarkdown('x_i'), '$x_i$');
     assert.equal(portableMathMarkdown(' a\n  + b '), '$a + b$');

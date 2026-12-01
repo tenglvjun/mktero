@@ -590,6 +590,22 @@ test('does not map typed MinerU blocks to incompatible Markdown syntax', () => {
     }]), []);
 });
 
+test('anchors list-like TeX to the display formula rather than its surrounding container', () => {
+    const tex = String.raw`- j \omega \rho_0 v_n = \frac{\partial p}{\partial n}\tag{5}`;
+    const markdown = ['> - Intro', '>   $$', '>   ' + tex, '>   $$', '> - Other item'].join('\n');
+    const from = markdown.indexOf('$$');
+    const to = markdown.lastIndexOf('$$') + 2;
+    const location = { pageIndex: 1, bbox: [100, 220, 900, 300] };
+    const sourceMap = createMarkdownSourceMap(markdown, [{ type: 'equation', text: tex, ...location }]);
+    assert.deepEqual(sourceMap, [{
+        type: 'equation',
+        markdownFrom: from,
+        markdownTo: to,
+        locations: [location],
+    }]);
+    assert.deepEqual(resolveSourceMapSelectionLocation(sourceMap, { from, to }, markdown.length), location);
+});
+
 test('bounds source-map memory and matching work independently of extraction', () => {
     const first = 'First source paragraph contains enough unique mapped text.';
     const second = 'Second source paragraph contains enough unique mapped text.';

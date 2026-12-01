@@ -97,6 +97,9 @@ export function portableMarkdownForRange(
     const edits = [...blocks];
     for (const formula of typesetFormulasInRange(source, range, { analyses })) {
         if (overlapsAny(formula, blocks)) continue;
+        // A passage that includes the list item or quote keeps its math
+        // indentation and quote markers.
+        if (formula.nested && range.from < formula.from) continue;
         const tex = portableMathSource(formula.tex);
         if (tex === null) continue;
         const text = portableMathMarkdown(tex, formula.display);
