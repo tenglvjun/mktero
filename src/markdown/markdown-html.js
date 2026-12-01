@@ -25,7 +25,7 @@ import {
 } from './markdown-math-blocks.js';
 import { isNumericCitationContent } from './text-normalization.js';
 import { safeEpubLinkURL, safeMarkdownLinkURL } from './markdown-links.js';
-import { isDisplayMathCloser, readDisplayMathOpening, stripMathDelimiters } from './math-source.js';
+import { isDisplayMathCloser, readDisplayMathOpening, stripMathDelimiters, trailingEquationTags } from './math-source.js';
 
 export { safeMarkdownLinkURL };
 
@@ -1546,25 +1546,16 @@ export function createMathRenderBudget() {
 }
 
 function renderMath(source, displayMode, mathBudget, target = 'mktero') {
-    let normalizedSource = normalizeOcrMathSource(String(source).trim());
-    if (target === 'epub') {
-        normalizedSource = normalizedSource.replace(
-            /(\\tag\*?\s*\{[^{}]*\})(?:\s*\1)+/gu,
-            '$1'
-        );
-    }
+    const normalizedSource = normalizeOcrMathSource(String(source).trim());
     if (UNSAFE_MATH_COMMAND.test(normalizedSource)
         || !mathBudget.claimSource(normalizedSource)) {
         return wrapMathFallback(normalizedSource, displayMode, target);
     }
     try {
+        const result = typesetMath(normalizedSource, displayMode, target, mathBudget);
         const rendered = target === 'zotero-note'
-            ? renderZoteroNoteMath(normalizedSource, displayMode)
-            : wrapMkteroMath(
-                renderMathML(normalizedSource, displayMode),
-                displayMode,
-                displayMode && /\\tag\*?\s*\{/.test(normalizedSource)
-            );
+            ? result.html
+            : wrapMkteroMath(result.html, displayMode, displayMode && /\\tag\*?\s*\{/.test(result.source));
         return rendered && mathBudget.claimOutput(rendered)
             ? rendered
             : wrapMathFallback(normalizedSource, displayMode, target);
@@ -1572,6 +1563,37 @@ function renderMath(source, displayMode, mathBudget, target = 'mktero') {
     catch {
         return wrapMathFallback(normalizedSource, displayMode, target);
     }
+}
+
+function typesetMath(source, displayMode, target, mathBudget = null) {
+    const render = target === 'zotero-note' ? renderZoteroNoteMath : renderMathML;
+    try {
+        return { html: render(source, displayMode), source };
+    }
+    catch (error) {
+        if (!displayMode || !(error instanceof katex.ParseError) || error.rawMessage !== 'Multiple \\tag') throw error;
+        const repair = repairTrailingEquationTags(source, target);
+        if (!repair || (mathBudget && !mathBudget.claimSource(repair))) throw error;
+        return { source: repair, html: render(repair, true) };
+    }
+}
+
+function repairTrailingEquationTags(source, target) {
+    const trailing = trailingEquationTags(source);
+    if (!trailing) return null;
+    const { body, tags } = trailing;
+    const first = tags[0];
+    if (tags.every(tag => tag.number)) {
+        const sameLabel = tags.every(tag => tag.number === first.number && tag.starred === first.starred);
+        return sameLabel ? source.slice(0, first.end) : body.trimEnd();
+    }
+    // Retain the EPUB recovery for identical plain-text tags.
+    const firstTag = source.slice(first.start, first.end);
+    if (target === 'epub' && !/[{}]/u.test(first.inner)
+        && tags.every(tag => source.slice(tag.start, tag.end) === firstTag)) {
+        return source.slice(0, first.end);
+    }
+    return null;
 }
 
 function renderMathML(source, displayMode, options = {}) {
@@ -1616,9 +1638,9 @@ export function zoteroNoteMathSource(source, displayMode = false) {
         return null;
     }
     try {
-        const rendered = renderZoteroNoteMath(normalizedSource, displayMode);
-        return rendered && rendered.length <= MAX_MATH_OUTPUT_LENGTH
-            ? normalizedSource
+        const result = typesetMath(normalizedSource, displayMode, 'zotero-note');
+        return result.html && result.html.length <= MAX_MATH_OUTPUT_LENGTH
+            ? result.source
             : null;
     }
     catch {
@@ -1627,11 +1649,9 @@ export function zoteroNoteMathSource(source, displayMode = false) {
 }
 
 /**
- * The TeX the reader typesets for `source`, with its OCR repairs, for a copy
- * of standard Markdown; null when the reader would not typeset it from this
- * text (an unsafe command, or a formula past the length budget), so the
- * caller keeps the source as written. It does not run KaTeX: a copy of a
- * whole paper stays quick.
+ * Normalize OCR TeX for standard Markdown copy without running KaTeX.
+ * Return null for unsafe or oversized formulas so callers can keep their
+ * source as written.
  */
 export function portableMathSource(source) {
     const normalizedSource = normalizeOcrMathSource(String(source ?? '').trim());

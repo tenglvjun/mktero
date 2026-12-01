@@ -3,12 +3,13 @@ import { BLOCK_KIND, blockPlainText, unionBBox } from './ir.js';
 import { columnOfBox } from './reading-order.js';
 import { itemsInBox, pdfLines, pdfTextItemsByPage } from './pdf-geometry.js';
 import { createMathCompactTextIndex, mathCompactText } from '../../markdown/math-compact-text.js';
+import { EQUATION_NUMBER_SOURCE, equationTags, trailingEquationTags } from '../../markdown/math-source.js';
 
-const NUMBER = '[A-Z]?\\d+(?:\\.\\d+)?[a-z]?';
-const EQUATION_NUMBER = new RegExp(`^\\(\\s*(${NUMBER})\\s*\\)$`, 'u');
-const TAG_NUMBERS = new RegExp(`^${NUMBER}(?:\\s*,\\s*${NUMBER})*$`, 'u');
+const EQUATION_NUMBER = new RegExp(`^\\(\\s*(${EQUATION_NUMBER_SOURCE})\\s*\\)$`, 'u');
+const TAG_NUMBERS = new RegExp(`^${EQUATION_NUMBER_SOURCE}(?:\\s*,\\s*${EQUATION_NUMBER_SOURCE})*$`, 'u');
 const MIN_VERTICAL_OVERLAP = 0.5;
 const HORIZONTAL_TOLERANCE = 4;
+const MAX_PRINTED_LABEL_LENGTH = 32;
 const MAX_REPAIR_SOURCE = 10_000;
 const MAX_REPAIR_TOTAL = 100_000;
 const MAX_REPAIR_OUTPUT = 250_000;
@@ -26,15 +27,25 @@ export function attachEquationNumbers(ir, pdfText = null) {
         byPage.get(block.pageIndex).push(block);
     }
     const proposals = [];
+    const itemsByPage = pdfTextItemsByPage(ir, pdfText);
+    const budget = { remaining: MAX_REPAIR_TOTAL };
+    const verifiedNumbers = new Map();
     for (const blocks of byPage.values()) {
         const equations = blocks.filter(block => block.kind === BLOCK_KIND.EQUATION && block.bbox
             && typeof block.latex === 'string' && block.latex.trim());
         if (!equations.length) continue;
+        const page = pages.get(blocks[0].pageIndex);
+        const items = itemsByPage.get(blocks[0].pageIndex);
+        if (items?.length) {
+            for (const equation of equations) {
+                const number = repairConflictingTags(equation, page, items, budget);
+                if (number !== null) verifiedNumbers.set(equation, number);
+            }
+        }
         for (const block of blocks) {
             if (block.kind !== BLOCK_KIND.TEXT || !block.bbox || block.fragments.length !== 1) continue;
             const match = blockPlainText(block).trim().match(EQUATION_NUMBER);
             if (!match) continue;
-            const page = pages.get(block.pageIndex);
             const column = columnOfBox(block.bbox, page);
             const candidates = equations
                 .filter(candidate => candidate.bbox[2] <= block.bbox[0] + HORIZONTAL_TOLERANCE
@@ -49,11 +60,10 @@ export function attachEquationNumbers(ir, pdfText = null) {
     }
     const counts = new Map();
     for (const { equation } of proposals) counts.set(equation, (counts.get(equation) || 0) + 1);
-    const itemsByPage = pdfTextItemsByPage(ir, pdfText);
     const numbered = new Set();
-    const budget = { remaining: MAX_REPAIR_TOTAL };
     for (const { equation, block, number, share } of proposals) {
         if (share < MIN_VERTICAL_OVERLAP && counts.get(equation) !== 1) continue;
+        if (verifiedNumbers.has(equation) && verifiedNumbers.get(equation) !== number) continue;
         const latex = withTag(equation, number, block.bbox, pages.get(equation.pageIndex),
             itemsByPage.get(equation.pageIndex), budget);
         if (latex === null) continue;
@@ -65,6 +75,64 @@ export function attachEquationNumbers(ir, pdfText = null) {
     }
     if (numbered.size) ir.blocks = ir.blocks.filter(block => !numbered.has(block));
     return ir;
+}
+
+function repairConflictingTags(equation, page, items, budget) {
+    const source = equation.latex;
+    if (source.length > MAX_REPAIR_SOURCE || source.length > budget.remaining || UNSAFE_MATH_COMMAND.test(source)) return null;
+    const trailing = trailingEquationTags(source);
+    if (!trailing || !trailing.tags.every(tag => tag.number)) return null;
+    budget.remaining -= source.length;
+
+    const number = printedEquationNumber(equation.bbox, page, items);
+    const confirmed = trailing.tags.find(tag => tag.number === number && !tag.starred);
+    if (!confirmed) return null;
+    const repaired = trailing.body + source.slice(confirmed.start, confirmed.end);
+    if (!validRepair(repaired)) return null;
+    equation.latex = repaired;
+    return number;
+}
+
+function printedEquationNumber(bbox, page, items) {
+    const column = columnOfBox(bbox, page);
+    // A printed number can partly overlap the right edge of the OCR box.
+    // Look at the PDF text line and require a gap after the equation body.
+    const local = itemsInBox([bbox[0], bbox[1], 1000, bbox[3]], items).filter(item => (
+        sameColumn(column, columnOfBox(item.bbox, page)) && verticalShare(item.bbox, bbox) >= MIN_VERTICAL_OVERLAP
+    ));
+    let number = null;
+    for (const line of pdfLines(local)) {
+        const label = lineEndEquationNumber(line, bbox);
+        if (!label) continue;
+        if (number !== null) return null;
+        number = label;
+    }
+    return number;
+}
+
+function lineEndEquationNumber({ items, height }, equationBox) {
+    let start = items.length - 1;
+    let text = items[start].text;
+    if (!text.endsWith(')')) return null;
+    while (start > 0 && !text.startsWith('(')) {
+        const previous = items[start - 1];
+        if (text.length + previous.text.length > MAX_PRINTED_LABEL_LENGTH
+            || items[start].bbox[0] - previous.bbox[2] > height / 2
+            || !/^[A-Za-z0-9.(]+$/u.test(previous.text)) {
+            return null;
+        }
+        text = previous.text + text;
+        start--;
+    }
+    const number = text.length <= MAX_PRINTED_LABEL_LENGTH ? text.match(EQUATION_NUMBER)?.[1] : null;
+    if (!number || start === 0) return null;
+
+    const labelLeft = items[start].bbox[0];
+    const labelHeight = items[start].bbox[3] - items[start].bbox[1];
+    const bodyRight = items.slice(0, start).reduce((right, item) => Math.max(right, item.bbox[2]), 0);
+    if (labelLeft < equationBox[2] - 2 * labelHeight || bodyRight > equationBox[2] + HORIZONTAL_TOLERANCE
+        || labelLeft - bodyRight < labelHeight || EQUATION_NUMBER.test(items[start - 1].text)) return null;
+    return number;
 }
 
 function association(equation, number, blocks) {
@@ -115,57 +183,6 @@ function withTag(equation, number, numberBox, page, items, budget) {
         if (fragment.pageIndex === equation.pageIndex) fragment.bbox = unionBBox([fragment.bbox, printed.bbox]);
     }
     return restored;
-}
-
-// Scan real TeX groups, including ordinary math groups around a tag:
-// escaped braces, comments, and escaped command names do not add tags.
-function equationTags(source) {
-    const tags = [];
-    let depth = 0;
-    for (let index = 0; index < source.length;) {
-        const character = source[index];
-        if (character === '%') {
-            const newline = source.indexOf('\n', index);
-            index = newline < 0 ? source.length : newline + 1;
-            continue;
-        }
-        if (character === '\\') {
-            const command = /^\\(?:[A-Za-z]+|[^])/u.exec(source.slice(index, index + 64));
-            const name = command?.[0] || '\\';
-            if (name === '\\tag') {
-                const start = index;
-                index += name.length;
-                const starred = source[index] === '*';
-                if (starred) index++;
-                while (/\s/u.test(source[index] || '') && index < source.length) index++;
-                if (source[index] !== '{') return null;
-                const open = index++;
-                let groupDepth = 1;
-                while (index < source.length && groupDepth) {
-                    if (source[index] === '\\') index += 2;
-                    else if (source[index] === '%') {
-                        const newline = source.indexOf('\n', index);
-                        index = newline < 0 ? source.length : newline + 1;
-                    }
-                    else {
-                        if (source[index] === '{') groupDepth++;
-                        else if (source[index] === '}') groupDepth--;
-                        index++;
-                    }
-                }
-                const closed = groupDepth === 0;
-                tags.push({ start, open, end: index, depth, starred, closed,
-                    inner: source.slice(open + 1, closed ? index - 1 : index) });
-                continue;
-            }
-            index += name.length;
-            continue;
-        }
-        if (character === '{') depth++;
-        else if (character === '}' && --depth < 0) return null;
-        index++;
-    }
-    return depth === 0 ? tags : null;
 }
 
 function wrappedMathTail(tag) {
