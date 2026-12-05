@@ -292,7 +292,7 @@ test('configures the Markdown reader font size from preferences', async () => {
     assert.equal(withoutServiceSourceWrites(writes).length, 6);
 });
 
-test('persists the double-click correction switch and reloads its saved value', async t => {
+test('defaults double-click correction to off and remembers a manual choice', async t => {
     const markup = await readFile(new URL('../ui/preferences.xhtml', import.meta.url), 'utf8');
     const { window } = new JSDOM(markup, { contentType: 'application/xhtml+xml' });
     const { document } = window;
@@ -320,23 +320,23 @@ test('persists the double-click correction switch and reloads its saved value', 
     const input = document.querySelector('#mktero-general-section #mktero-reader-double-click-correction');
     assert.ok(input, 'The switch is available under General');
     assert.match(input.labels[0].textContent, /Double-click to correct while reading/);
-    assert.equal(input.checked, true);
-    input.click();
     assert.equal(input.checked, false);
-    assert.deepEqual(writes, [{ value: false, global: true }]);
+    input.click();
+    assert.equal(input.checked, true);
+    assert.deepEqual(writes, [{ value: true, global: true }]);
     controller.destroy();
 
     input.click();
-    assert.equal(prefs.get(pref), false);
-    await controller.init();
-    assert.equal(input.checked, false);
-    input.click();
-    assert.deepEqual(writes, [{ value: false, global: true }, { value: true, global: true }]);
-
-    controller.destroy();
-    prefs.set(pref, 'invalid');
+    assert.equal(prefs.get(pref), true);
     await controller.init();
     assert.equal(input.checked, true);
+    input.click();
+    assert.deepEqual(writes, [{ value: true, global: true }, { value: false, global: true }]);
+
+    controller.destroy();
+    prefs.set(pref, 'true');
+    await controller.init();
+    assert.equal(input.checked, false);
 });
 
 test('switches one conversion API key field with the selected provider', async () => {

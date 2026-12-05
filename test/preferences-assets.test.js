@@ -77,7 +77,7 @@ test('ships conversion, AI, cache preferences, and localized Markdown UI assets'
         /pref\("extensions\.mktero\.readerFont", "system-serif"\)/
     );
     assert.match(prefs, /pref\("extensions\.mktero\.readerSourcePeek", true\)/);
-    assert.match(prefs, /pref\("extensions\.mktero\.readerDoubleClickCorrection", true\)/);
+    assert.match(prefs, /pref\("extensions\.mktero\.readerDoubleClickCorrection", false\)/);
     assert.match(
         prefs,
         /pref\("extensions\.mktero\.readerLineHeight", "standard"\)/

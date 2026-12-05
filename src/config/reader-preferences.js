@@ -236,13 +236,13 @@ export function getMarkdownReaderDoubleClickCorrection(zotero) {
     return zotero?.Prefs?.get?.(
         MARKDOWN_READER_DOUBLE_CLICK_CORRECTION_PREF,
         true
-    ) !== false;
+    ) === true;
 }
 
 export function setMarkdownReaderDoubleClickCorrection(zotero, value) {
     zotero?.Prefs?.set?.(
         MARKDOWN_READER_DOUBLE_CLICK_CORRECTION_PREF,
-        value !== false,
+        value === true,
         true
     );
 }

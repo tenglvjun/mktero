@@ -41,7 +41,7 @@ export class RenderedTableWidget extends WidgetType {
         annotations = [],
         correctionBlock = null,
         correctionManagementEnabled = false,
-        canStartCorrectionOnDoubleClick = () => true,
+        canStartCorrectionOnDoubleClick = () => correctionManagementEnabled,
         corrected = false,
         translationPresentation = {},
         commitCorrection,

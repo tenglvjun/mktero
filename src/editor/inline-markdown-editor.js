@@ -420,7 +420,7 @@ export function createInlineMarkdownEditor({
     revealTranslationSource = null,
     setTranslationView = null,
     translateOriginalBlockText = null,
-    isDoubleClickCorrectionEnabled = () => true,
+    isDoubleClickCorrectionEnabled = () => false,
     onCommitCorrection,
     onRestoreCorrection,
     onCorrectionError,

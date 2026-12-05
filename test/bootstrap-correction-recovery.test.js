@@ -164,7 +164,6 @@ test('saves an open correction when its tab closes and opens past damaged correc
     // Closing the tab without pressing Save keeps the open correction.
     const first = await openTab('tab-1', 'Body text');
     const doubleClickPref = 'extensions.mktero.readerDoubleClickCorrection';
-    prefs.set(doubleClickPref, false);
     assert.equal(doubleClickFirstBlock(first), true);
     assert.equal(first.querySelector('.cm-content').getAttribute('contenteditable'), 'false');
     editFirstBlock(first, 'Unsaved body');
