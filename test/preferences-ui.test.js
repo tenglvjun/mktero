@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import * as preferencesUI from '../src/ui/preferences.js';
 import {
@@ -289,6 +290,53 @@ test('configures the Markdown reader font size from preferences', async () => {
     sourcePeek.checked = true;
     sourcePeek.dispatchEvent(new dom.window.Event('change'));
     assert.equal(withoutServiceSourceWrites(writes).length, 6);
+});
+
+test('persists the double-click correction switch and reloads its saved value', async t => {
+    const markup = await readFile(new URL('../ui/preferences.xhtml', import.meta.url), 'utf8');
+    const { window } = new JSDOM(markup, { contentType: 'application/xhtml+xml' });
+    const { document } = window;
+    const pref = 'extensions.mktero.readerDoubleClickCorrection';
+    const prefs = new Map();
+    const writes = [];
+    const controller = createPreferencesController({
+        document,
+        zotero: {
+            Prefs: {
+                get: key => prefs.get(key),
+                set(key, value, global) {
+                    prefs.set(key, value);
+                    if (key === pref) writes.push({ value, global });
+                },
+            },
+            logError: assert.fail,
+        },
+        cache: { getStats: async () => ({ entries: 0, sizeBytes: 0 }) },
+        accountFetch: assert.fail,
+    });
+    t.after(() => { controller.destroy(); window.close(); });
+
+    await controller.init();
+    const input = document.querySelector('#mktero-general-section #mktero-reader-double-click-correction');
+    assert.ok(input, 'The switch is available under General');
+    assert.match(input.labels[0].textContent, /Double-click to correct while reading/);
+    assert.equal(input.checked, true);
+    input.click();
+    assert.equal(input.checked, false);
+    assert.deepEqual(writes, [{ value: false, global: true }]);
+    controller.destroy();
+
+    input.click();
+    assert.equal(prefs.get(pref), false);
+    await controller.init();
+    assert.equal(input.checked, false);
+    input.click();
+    assert.deepEqual(writes, [{ value: false, global: true }, { value: true, global: true }]);
+
+    controller.destroy();
+    prefs.set(pref, 'invalid');
+    await controller.init();
+    assert.equal(input.checked, true);
 });
 
 test('switches one conversion API key field with the selected provider', async () => {

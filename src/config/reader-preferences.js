@@ -8,6 +8,8 @@ export const MARKDOWN_READER_FONT_DEFAULT = 'system-serif';
 export const MARKDOWN_READER_SOURCE_PEEK_PREF
     = 'extensions.mktero.readerSourcePeek';
 export const MARKDOWN_READER_SOURCE_PEEK_DEFAULT = true;
+export const MARKDOWN_READER_DOUBLE_CLICK_CORRECTION_PREF
+    = 'extensions.mktero.readerDoubleClickCorrection';
 export const MARKDOWN_READER_LINE_HEIGHT_PREF
     = 'extensions.mktero.readerLineHeight';
 export const MARKDOWN_READER_LINE_HEIGHT_DEFAULT = 'standard';
@@ -228,6 +230,21 @@ export function normalizeMarkdownReaderSourcePeek(value) {
     if (value === false || value === 0 || value === 'false') return false;
     if (value === true || value === 1 || value === 'true') return true;
     return MARKDOWN_READER_SOURCE_PEEK_DEFAULT;
+}
+
+export function getMarkdownReaderDoubleClickCorrection(zotero) {
+    return zotero?.Prefs?.get?.(
+        MARKDOWN_READER_DOUBLE_CLICK_CORRECTION_PREF,
+        true
+    ) !== false;
+}
+
+export function setMarkdownReaderDoubleClickCorrection(zotero, value) {
+    zotero?.Prefs?.set?.(
+        MARKDOWN_READER_DOUBLE_CLICK_CORRECTION_PREF,
+        value !== false,
+        true
+    );
 }
 
 export function getMarkdownReaderLineHeight(zotero) {

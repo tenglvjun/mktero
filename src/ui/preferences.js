@@ -100,6 +100,7 @@ import {
 } from '../config/runtime-config.js';
 import {
     getMarkdownReaderAlignment,
+    getMarkdownReaderDoubleClickCorrection,
     getMarkdownReaderFont,
     getMarkdownReaderFontSize,
     getMarkdownReaderLineHeight,
@@ -108,6 +109,7 @@ import {
     MARKDOWN_READER_FONT_SIZE_MAX,
     MARKDOWN_READER_FONT_SIZE_MIN,
     setMarkdownReaderAlignment,
+    setMarkdownReaderDoubleClickCorrection,
     setMarkdownReaderFont,
     setMarkdownReaderFontSize,
     setMarkdownReaderLineHeight,
@@ -214,6 +216,9 @@ export function createPreferencesController({
     );
     const readerSourcePeekInput = document.getElementById(
         'mktero-reader-source-peek'
+    );
+    const readerDoubleClickCorrectionInput = document.getElementById(
+        'mktero-reader-double-click-correction'
     );
     const accountEmailInput = document.getElementById('mktero-account-email');
     const accountPasswordInput = document.getElementById('mktero-account-password');
@@ -524,6 +529,24 @@ export function createPreferencesController({
         if (!readerSourcePeekInput) return;
         readerSourcePeekInput.checked = getMarkdownReaderSourcePeek(zotero);
         readerSourcePeekInput.addEventListener('change', updateReaderSourcePeek);
+    }
+
+    function updateReaderDoubleClickCorrection() {
+        setMarkdownReaderDoubleClickCorrection(
+            zotero,
+            readerDoubleClickCorrectionInput.checked
+        );
+    }
+
+    function initializeReaderDoubleClickCorrection() {
+        if (!readerDoubleClickCorrectionInput) return;
+        readerDoubleClickCorrectionInput.checked = getMarkdownReaderDoubleClickCorrection(
+            zotero
+        );
+        readerDoubleClickCorrectionInput.addEventListener(
+            'change',
+            updateReaderDoubleClickCorrection
+        );
     }
 
     function initializeObsidianExport() {
@@ -1792,6 +1815,7 @@ export function createPreferencesController({
         initializeReaderWidth();
         initializeReaderAlignment();
         initializeReaderSourcePeek();
+        initializeReaderDoubleClickCorrection();
         updateServiceSources();
         initializeObsidianExport();
     }
@@ -2017,6 +2041,10 @@ export function createPreferencesController({
             readerSourcePeekInput?.removeEventListener(
                 'change',
                 updateReaderSourcePeek
+            );
+            readerDoubleClickCorrectionInput?.removeEventListener(
+                'change',
+                updateReaderDoubleClickCorrection
             );
             obsidianVaultBrowse?.removeEventListener(
                 'click',

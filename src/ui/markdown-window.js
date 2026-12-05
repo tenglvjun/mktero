@@ -37,6 +37,7 @@ import {
 } from '../config/ai-preferences.js';
 import {
     getMarkdownReaderAlignmentCss,
+    getMarkdownReaderDoubleClickCorrection,
     getMarkdownReaderFontFamily,
     getMarkdownReaderLineHeightCss,
     getMarkdownReaderWidthCss,
@@ -716,6 +717,9 @@ class MarkdownTabView {
             ),
             onSubscribeReferenceUpdates: listener => (
                 this.model.onSubscribeReferenceUpdates?.(listener)
+            ),
+            isDoubleClickCorrectionEnabled: () => (
+                getMarkdownReaderDoubleClickCorrection(this.zotero)
             ),
             onCommitCorrection: correction => (
                 this.commitCorrection(correction)

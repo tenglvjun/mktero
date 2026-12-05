@@ -77,6 +77,7 @@ test('ships conversion, AI, cache preferences, and localized Markdown UI assets'
         /pref\("extensions\.mktero\.readerFont", "system-serif"\)/
     );
     assert.match(prefs, /pref\("extensions\.mktero\.readerSourcePeek", true\)/);
+    assert.match(prefs, /pref\("extensions\.mktero\.readerDoubleClickCorrection", true\)/);
     assert.match(
         prefs,
         /pref\("extensions\.mktero\.readerLineHeight", "standard"\)/
@@ -253,9 +254,9 @@ test('ships responsive settings cards and a cache switch', async () => {
     ]);
 
     assert.match(pane, /class="mktero-settings-card"/);
-    assert.equal((pane.match(/class="mktero-switch-input"/g) || []).length, 5);
-    assert.equal((pane.match(/class="mktero-switch" aria-hidden="true"/g) || []).length, 5);
-    assert.equal((pane.match(/role="switch"/g) || []).length, 5);
+    assert.equal((pane.match(/class="mktero-switch-input"/g) || []).length, 6);
+    assert.equal((pane.match(/class="mktero-switch" aria-hidden="true"/g) || []).length, 6);
+    assert.equal((pane.match(/role="switch"/g) || []).length, 6);
     assert.match(pane, /data-i18n="preferences\.ai\.autoTranslateSelectionLabel"/);
     assert.match(pane, /data-i18n="preferences\.ai\.autoTranslateSelectionHelp"/);
     assert.match(pane, /id="mktero-ai-streaming"/);

@@ -133,13 +133,20 @@ test('saves an open correction when its tab closes and opens past damaged correc
         await waitFor(() => !shadow.querySelector('#mktero-export-epub').disabled);
         return shadow;
     };
-    const editFirstBlock = (shadow, replacement, replacedLength = 4) => {
-        shadow.querySelector('#mktero-correction-toggle').click();
+    const doubleClickFirstBlock = shadow => {
         const editorView = EditorView.findFromDOM(shadow.querySelector('.cm-editor'));
         editorView.posAtCoords = () => 2;
         const content = shadow.querySelector('.cm-content');
-        content.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0 }));
+        return content.dispatchEvent(new window.MouseEvent('dblclick', {
+            bubbles: true, cancelable: true, button: 0,
+        }));
+    };
+    const editFirstBlock = (shadow, replacement, replacedLength = 4) => {
+        shadow.querySelector('#mktero-correction-toggle').click();
+        assert.equal(doubleClickFirstBlock(shadow), false);
+        const content = shadow.querySelector('.cm-content');
         assert.equal(content.getAttribute('contenteditable'), 'true');
+        const editorView = EditorView.findFromDOM(shadow.querySelector('.cm-editor'));
         editorView.dispatch({ changes: { from: 0, to: replacedLength, insert: replacement } });
     };
 
@@ -156,9 +163,14 @@ test('saves an open correction when its tab closes and opens past damaged correc
 
     // Closing the tab without pressing Save keeps the open correction.
     const first = await openTab('tab-1', 'Body text');
+    const doubleClickPref = 'extensions.mktero.readerDoubleClickCorrection';
+    prefs.set(doubleClickPref, false);
+    assert.equal(doubleClickFirstBlock(first), true);
+    assert.equal(first.querySelector('.cm-content').getAttribute('contenteditable'), 'false');
     editFirstBlock(first, 'Unsaved body');
     owner.Zotero_Tabs.close('tab-1');
-    await openTab('tab-2', 'Unsaved body');
+    const second = await openTab('tab-2', 'Unsaved body');
+    assert.equal(doubleClickFirstBlock(second), true);
     const saved = await store.load(cacheKey);
     assert.equal(saved.corrections.length, 1);
     assert.match(saved.corrections[0].replacementMarkdown, /^Unsaved body/);
@@ -221,14 +233,16 @@ test('saves an open correction when its tab closes and opens past damaged correc
     globalThis.onMainWindowUnload({ window: owner });
     assert.equal(tabs.has('tab-5'), true);
     currentOwner = createOwner();
-    await openTab('tab-6', 'Window body');
+    const reopened = await openTab('tab-6', 'Window body');
     assert.match((await store.load(cacheKey)).corrections[0].replacementMarkdown, /^Window body/);
+    assert.equal(doubleClickFirstBlock(reopened), true);
+    prefs.set(doubleClickPref, true);
+    assert.equal(doubleClickFirstBlock(reopened), false);
+    reopened.querySelector('.mktero-correction-editor-cancel').click();
 
     // Shutdown closes the tabs before their revision sessions are destroyed,
     // and returns the saves so Zotero waits for them.
-    const reopenedRecovered = tabs.get('tab-6').container
-        .querySelector('.mktero-tab-host').shadowRoot;
-    editFirstBlock(reopenedRecovered, 'Shutdown', 'Window'.length);
+    editFirstBlock(reopened, 'Shutdown', 'Window'.length);
     await globalThis.shutdown();
     const shutdownSave = await store.load(cacheKey);
     assert.equal(shutdownSave.corrections.length, 1);

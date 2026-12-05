@@ -420,6 +420,7 @@ export function createInlineMarkdownEditor({
     revealTranslationSource = null,
     setTranslationView = null,
     translateOriginalBlockText = null,
+    isDoubleClickCorrectionEnabled = () => true,
     onCommitCorrection,
     onRestoreCorrection,
     onCorrectionError,
@@ -558,6 +559,9 @@ export function createInlineMarkdownEditor({
     ];
     const editingMode = new Compartment();
     let correctionManagementEnabled = false;
+    const canStartCorrectionOnDoubleClick = () => (
+        correctionManagementEnabled || isDoubleClickCorrectionEnabled()
+    );
     let correctionBlocks = [];
     let correctedBlockIDs = [];
     let correctionAnnotationRanges = [];
@@ -897,6 +901,7 @@ export function createInlineMarkdownEditor({
                     activateTableReference,
                     activateFigureReference,
                     activateFootnoteJump,
+                    canStartCorrectionOnDoubleClick,
                     commitCorrection: correction => (
                         onCommitCorrection?.(correction)
                     ),
@@ -1272,7 +1277,8 @@ export function createInlineMarkdownEditor({
             || event.target?.closest?.('.cm-mktero-table')
             || correctionToolbar?.contains?.(event.target)
             || interactionPopups.some(popup => popup.contains(event.target))
-            || isCorrectionInteractionTarget(event.target)) {
+            || isCorrectionInteractionTarget(event.target)
+            || !canStartCorrectionOnDoubleClick()) {
             return;
         }
         activateDOMGlobals(ownerWindow);

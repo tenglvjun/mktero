@@ -19,6 +19,7 @@ pref("extensions.mktero.translationAttachmentSync", false);
 pref("extensions.mktero.readerFontSize", 18);
 pref("extensions.mktero.readerFont", "system-serif");
 pref("extensions.mktero.readerSourcePeek", true);
+pref("extensions.mktero.readerDoubleClickCorrection", true);
 pref("extensions.mktero.readerLineHeight", "standard");
 pref("extensions.mktero.readerWidth", "standard");
 pref("extensions.mktero.readerAlignment", "start");
