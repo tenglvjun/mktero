@@ -1461,8 +1461,10 @@ export function createInlineMarkdownEditor({
         activateDOMGlobals(ownerWindow);
         const from = point.ranges[0].from;
         const to = point.ranges.at(-1).to;
-        view.dispatch({ selection: { anchor: from, head: to } });
+        // Let the transaction sync focus before restoring the native range.
+        // A deferred focus update can move a table selection to the widget edge.
         view.focus();
+        view.dispatch({ selection: { anchor: from, head: to } });
         const selectionEpoch = annotationSelectionClearEpoch;
         const restoredDocument = view.state.doc;
         const isCurrent = () => !destroyed && view.state.doc === restoredDocument
