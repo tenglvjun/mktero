@@ -19,6 +19,10 @@ export function isZoteroAnnotationColor(value) {
     return ZOTERO_ANNOTATION_COLORS.some(option => option.value === color);
 }
 
+export function isPDFTextAnnotationType(type) {
+    return type === 'highlight' || type === 'underline';
+}
+
 export function normalizePDFAnnotationTextQuote(value) {
     if (value === undefined || value === null) return null;
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -77,9 +81,7 @@ export function comparePdfAnnotations(left, right) {
         );
 }
 
-// The localization key that explains a local highlight's Zotero sync state,
-// or null when it is synchronized. Shared by the highlight in the text and the
-// note list, so both say the same thing.
+// The text decoration and annotation list share the sync state label.
 export function annotationSynchronizationLabelKey(synchronization) {
     if (synchronization?.status === 'pending') return 'annotation.syncPending';
     if (synchronization?.status !== 'failed') return null;

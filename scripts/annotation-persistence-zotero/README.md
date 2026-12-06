@@ -25,22 +25,23 @@ same isolation and normal-exit checks twice without a product XPI or fixtures;
 Markdown caches without launching Zotero.
 
 The installed product is opened from its item menu. Native mouse drags select
-text; the selection popup's Add Comment and Save controls create annotations.
-The accessible highlight's focus/ArrowDown entry opens its actions popup,
-whose color swatch is clicked natively. The sidebar's delete and retry controls
-are clicked natively. The driver imports PDF attachments and seeds one legacy
-local draft, but never creates the tested Zotero annotation items directly and
-never replaces synchronization, persistence, or grouping APIs.
+text. The selection popup's Add Comment and Save controls create annotations.
+The driver opens the underline actions from its sidebar card and the highlight
+actions with ArrowDown on the marked text. It clicks the color, delete, and
+retry controls natively. The driver imports PDF attachments and seeds one
+legacy local draft. The installed product creates the tested Zotero annotation
+items through its normal synchronization, persistence, and grouping APIs.
 
 The four synthetic cases are:
 
 - `retain`: a portrait two-page PDF with body text crossing the page boundary.
   Four identical, separated margin lines exceed 240 characters, sit within
   the top 5% of each page, and follow the body in PDF content-stream order.
-  A product-created two-part highlight has its existing primary comment edited,
-  is recolored from its second member, reopened, checked across two normal
-  restarts, and recolored again using the restored group. Only the primary part
-  keeps the edited comment; the other annotation fields remain unchanged.
+  The driver selects Underline before saving the comment and checks that both
+  Zotero items are underlines with solid marks in Markdown. It edits the
+  primary comment, recolors from the second member, and checks both marks
+  after reopening the tab and after two normal restarts. It then recolors again
+  using the restored group. Only the primary part receives the edited comment.
 - `delete`: a two-part highlight is created and recolored, then its second
   member's sidebar control deletes both members and the group. Reopening and
   both restarts verify that neither the items nor their group return.

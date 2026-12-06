@@ -37,9 +37,150 @@ function createPopupFixture(options = {}) {
     return { dom, document, parent, anchor, popup, openSelection };
 }
 
-const colorButtons = parent => [
-    ...parent.querySelectorAll('.mktero-annotation-color-button'),
-];
+const creationButtons = parent => [...parent.querySelectorAll('[data-action^="annotation-type-"]')];
+
+test('creates an underline with one press and keeps the same popup for consecutive color changes', async t => {
+    const saved = [];
+    const recolored = [];
+    const pending = deferred();
+    const { dom, document, parent, popup, openSelection } = createPopupFixture({
+        async createMarkdownAnnotation(draft) {
+            saved.push(draft);
+            await pending.promise;
+            return { ...draft, id: 'mktero-line' };
+        },
+        async changeAnnotationColor(id, color) { recolored.push({ id, color }); },
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+
+    openSelection();
+    const dialog = parent.querySelector('[role="dialog"]');
+    const toolbar = dialog.querySelector('.mktero-markdown-selection-toolbar');
+    assert.equal(parent.querySelectorAll('[data-color]').length, 0);
+    for (const name of ['Add highlight', 'Add underline']) {
+        const button = parent.querySelector(`button[aria-label="${name}"]`);
+        assert.ok(button);
+        assert.equal(button.parentElement, toolbar);
+        assert.equal(button.title, name);
+        assert.equal(button.textContent, '');
+        assert.ok(button.querySelector('svg[aria-hidden="true"][focusable="false"]'));
+    }
+    const underline = parent.querySelector('button[aria-label="Add underline"]');
+    underline.focus();
+    underline.click();
+    underline.click();
+    assert.equal(underline.disabled, true);
+    pending.resolve();
+    await flush();
+    assert.deepEqual(saved.map(({ type, color }) => ({ type, color })), [
+        { type: 'underline', color: '#ffd400' },
+    ]);
+    assert.equal(parent.querySelector('[role="dialog"]'), dialog);
+    const palette = dialog.querySelector('.mktero-annotation-color-palette');
+    assert.ok(palette);
+    assert.equal(palette.parentElement.firstElementChild, palette);
+    assert.equal(palette.getAttribute('aria-label'), 'Change underline color');
+    assert.equal(dialog.querySelector('[role="img"], [data-action^="annotation-type-"]'), null);
+    assert.equal(document.activeElement, dialog.querySelector('[data-color="#ffd400"]'));
+    assert.equal(document.activeElement.getAttribute('aria-pressed'), 'true');
+
+    for (const color of ['#2ea8e5', '#5fb236']) {
+        const swatch = dialog.querySelector(`[data-color="${color}"]`);
+        swatch.focus();
+        swatch.click();
+        await flush();
+        assert.equal(parent.querySelector('[role="dialog"]'), dialog);
+        assert.equal(dialog.querySelector('[aria-pressed="true"]'), swatch);
+        assert.equal(document.activeElement, swatch);
+    }
+    assert.deepEqual(recolored, [
+        { id: 'mktero-line', color: '#2ea8e5' },
+        { id: 'mktero-line', color: '#5fb236' },
+    ]);
+});
+
+test('keeps the same saved actions through the overlay gap and recolors using the local ID', async t => {
+    const localID = 'mktero-line';
+    const recolored = [];
+    let aliases;
+    const { dom, parent, popup, openSelection } = createPopupFixture({
+        createMarkdownAnnotation: async draft => ({ ...draft, id: localID }),
+        getSynchronizedAnnotationIDs: id => id === localID ? aliases : null,
+        changeAnnotationColor: async (id, color) => { recolored.push({ id, color }); },
+        openAnnotationInPDF: async () => {},
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+    openSelection();
+    parent.querySelector('[data-action="annotation-type-underline"]').click();
+    await flush();
+    const dialog = parent.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    assert.equal(dialog.querySelector('[data-action="view-in-pdf"]'), null);
+
+    aliases = ['PAGE0001', 'PAGE0002'];
+    popup.refreshOverlay({ matched: [], unmatched: [] });
+    assert.equal(parent.querySelector('[role="dialog"]'), dialog);
+    assert.equal(dialog.querySelector('[aria-pressed="true"]').dataset.color, '#ffd400');
+
+    popup.refreshOverlay({ matched: [{
+        id: 'PAGE0001', source: 'zotero', type: 'underline', color: '#ff6666',
+    }], unmatched: [] });
+    assert.equal(parent.querySelector('[role="dialog"]'), dialog);
+    assert.equal(dialog.querySelector('[aria-pressed="true"]').dataset.color, '#ff6666');
+    assert.ok(dialog.querySelector('[data-action="view-in-pdf"]'));
+    dialog.querySelector('[data-color="#5fb236"]').click();
+    await flush();
+    assert.deepEqual(recolored, [{ id: localID, color: '#5fb236' }]);
+    assert.equal(dialog.querySelector('[aria-pressed="true"]').dataset.color, '#5fb236');
+});
+
+for (const kind of ['create', 'recolor']) {
+    test(`completing a pending ${kind} respects focus moved outside the popup`, async t => {
+        const pending = deferred();
+        const { dom, document, parent, anchor, popup, openSelection } = createPopupFixture({
+            async createMarkdownAnnotation(draft) {
+                await pending.promise;
+                return { ...draft, id: 'mktero-line' };
+            },
+            changeAnnotationColor: () => pending.promise,
+        });
+        t.after(() => { popup.destroy(); dom.window.close(); });
+        const outside = document.createElement('button');
+        document.body.append(outside);
+        let control;
+        if (kind === 'create') {
+            openSelection();
+            control = parent.querySelector('[data-action="annotation-type-underline"]');
+        }
+        else {
+            popup.openActions({ anchor, annotation: { id: 'LINE0001', type: 'underline', color: '#ffd400' } });
+            control = parent.querySelector('[data-color="#2ea8e5"]');
+        }
+        control.focus();
+        control.click();
+        assert.equal(control.disabled, true);
+        outside.focus();
+        pending.resolve();
+        await flush();
+        assert.equal(document.activeElement, outside);
+    });
+}
+
+test('can save a comment directly from a new selection using the default highlight', async t => {
+    const saved = [];
+    const { dom, parent, popup, openSelection } = createPopupFixture({
+        createMarkdownAnnotation: async draft => { saved.push(draft); },
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+    openSelection();
+    parent.querySelector('button[aria-label="Add comment"]').click();
+    parent.querySelector('textarea').value = 'Check this term';
+    parent.querySelector('button[type="submit"]').click();
+    await flush();
+    assert.equal(saved[0]?.type, 'highlight');
+    assert.equal(saved[0]?.color, '#ffd400');
+    assert.equal(saved[0]?.comment, 'Check this term');
+});
 
 test('typesets completed streamed math and retains literal text when the stream ends early', async t => {
     const request = deferred();
@@ -79,7 +220,7 @@ test('typesets completed streamed math and retains literal text when the stream 
     assert.ok(result.querySelector('msub'));
 });
 
-test('keeps highlight colors disabled when an automatic translation finishes during a create', async () => {
+test('keeps both creation icons disabled when an automatic translation finishes during a save', async () => {
     const creates = [];
     const translation = deferred();
     const fixture = createPopupFixture({
@@ -100,20 +241,20 @@ test('keeps highlight colors disabled when an automatic translation finishes dur
     dom.window.clearTimeout = () => {};
     fixture.openSelection();
 
-    colorButtons(parent)[0].click();
+    creationButtons(parent)[0].click();
     assert.equal(creates.length, 1);
     // The automatic translation was scheduled when the popup opened.
     for (const callback of timers.splice(0)) callback();
     translation.resolve({ text: 'Translated' });
     await flush();
 
-    assert.ok(colorButtons(parent).every(button => button.disabled));
-    colorButtons(parent)[2].click();
+    assert.ok(creationButtons(parent).every(button => button.disabled));
+    creationButtons(parent)[1].click();
     assert.equal(creates.length, 1);
 
     creates[0].reject(new Error('store failed'));
     await flush();
-    assert.ok(colorButtons(parent).every(button => !button.disabled));
+    assert.ok(creationButtons(parent).every(button => !button.disabled));
     assert.equal(
         parent.querySelector('.mktero-annotation-action-error').hidden,
         false
@@ -134,7 +275,7 @@ test('reports a highlight create failure after its popup was closed', async () =
     });
     const { dom, parent, popup, openSelection } = fixture;
     openSelection();
-    colorButtons(parent)[0].click();
+    creationButtons(parent)[0].click();
 
     // An annotation refresh or an outside click closed the popup.
     popup.close();
@@ -160,7 +301,7 @@ test('keeps a newer popup open when an older highlight create finishes', async (
     });
     const { dom, parent, popup, openSelection } = fixture;
     openSelection();
-    colorButtons(parent)[0].click();
+    creationButtons(parent)[0].click();
 
     const nextAnchor = dom.window.document.createElement('span');
     parent.appendChild(nextAnchor);
@@ -189,7 +330,7 @@ test('shows a localized hint when a selection has no original text', () => {
     assert.ok(hint);
     assert.equal(
         hint.textContent,
-        'Highlights, comments and translation work on the original text only.'
+        'Annotations and translation need original text.'
     );
     assert.equal(
         parent.querySelector('.mktero-markdown-selection-actions'),
@@ -224,7 +365,7 @@ test('announces the original-text hint through a status region that already exis
     );
     assert.equal(
         status.textContent,
-        'Highlights, comments and translation work on the original text only.'
+        'Annotations and translation need original text.'
     );
     assert.equal(
         parent.querySelector('.mktero-annotation-selection-hint')
@@ -272,6 +413,55 @@ test('keeps a newer popup open when an older draft note save finishes', async ()
     dom.window.close();
 });
 
+test('restores only available annotation actions after a color change fails', async t => {
+    const pending = deferred();
+    const { dom, parent, anchor, popup } = createPopupFixture({
+        changeAnnotationColor: () => pending.promise,
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+    popup.openActions({ anchor, annotation: { id: 'LINE0001', type: 'underline' } });
+    const comment = parent.querySelector('[data-action="add-note"]');
+    const remove = parent.querySelector('.mktero-annotation-delete-button');
+    assert.equal(remove.disabled, true);
+    parent.querySelector('[data-color="#2ea8e5"]').click();
+    assert.equal(comment.disabled, true);
+    comment.click();
+    assert.equal(popup.isNoteOpen(), false);
+
+    pending.reject(new Error('Color change failed'));
+    await flush();
+    assert.equal(comment.disabled, false);
+    assert.equal(remove.disabled, true);
+    assert.equal(parent.querySelector('[aria-pressed="true"]').dataset.color, '#ffd400');
+    assert.equal(parent.querySelector('.mktero-annotation-action-error').hidden, false);
+});
+
+test('reports a detached PDF navigation failure without logging it again', async t => {
+    const pending = deferred();
+    const logged = [];
+    const reported = [];
+    const { dom, parent, anchor, popup, openSelection } = createPopupFixture({
+        openAnnotationInPDF: () => pending.promise,
+        onSourceNavigationError: error => logged.push(error),
+        onDetachedActionError: (key, error) => {
+            reported.push(key);
+            if (error) logged.push(error);
+        },
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+    popup.openActions({ anchor, annotation: { id: 'LINE0001', type: 'underline' } });
+    parent.querySelector('[data-action="view-in-pdf"]').click();
+    popup.close();
+    openSelection();
+
+    const failure = new Error('PDF navigation failed');
+    pending.reject(failure);
+    await flush();
+    assert.deepEqual(logged, [failure]);
+    assert.deepEqual(reported, ['source.navigationFailed']);
+    assert.equal(popup.isSelectionOpen(), true);
+});
+
 test('logs a PDF source failure once after its popup was closed', async () => {
     const pending = deferred();
     const logged = [];
@@ -316,14 +506,14 @@ test('shows a localized message for a selection with too many segments', async (
     });
     const { dom, parent, popup, openSelection } = fixture;
     openSelection();
-    colorButtons(parent)[0].click();
+    creationButtons(parent)[0].click();
     await flush();
 
     const error = parent.querySelector('.mktero-annotation-action-error');
     assert.equal(error.hidden, false);
     assert.equal(
         error.textContent,
-        'This selection has too many separate parts to highlight. Select a shorter passage.'
+        'This selection has too many separate parts to annotate. Select a shorter passage.'
     );
 
     popup.destroy();
@@ -509,6 +699,34 @@ test('maps an Add to Note failure in both popups', async () => {
             finishPopup(fixture);
         }
     }
+});
+
+test('refreshes the saved annotation’s Add to Note destination without moving focus', async t => {
+    const annotation = { id: 'HIGH0001', source: 'zotero', color: '#ffd400' };
+    const destinations = [];
+    let note = { status: 'disabled', reasonKey: 'notes.addToNoteNeedsNote' };
+    const { dom, document, parent, anchor, popup } = createPopupFixture({
+        addToNoteState: () => note,
+        addAnnotationToNote: async (id, target) => { destinations.push({ id, target }); },
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+    popup.openActions({ anchor, annotation });
+    const button = addToNoteButton(parent);
+    button.focus();
+    assert.equal(button.getAttribute('aria-disabled'), 'true');
+
+    note = { status: 'enabled', targetTitle: 'Question A', targetIdentity: 'note:8' };
+    popup.refreshOverlay({ matched: [annotation], unmatched: [] });
+    assert.equal(addToNoteButton(parent), button);
+    assert.equal(document.activeElement, button);
+    assert.equal(button.getAttribute('aria-disabled'), 'false');
+    assert.equal(button.title, 'Add to note: Question A');
+
+    // A change that has not yet reached the UI must not retarget the action.
+    note = { status: 'enabled', targetTitle: 'Question B', targetIdentity: 'note:9' };
+    button.click();
+    await flush();
+    assert.deepEqual(destinations, [{ id: 'HIGH0001', target: 'note:8' }]);
 });
 
 function dispatchClipboardCopy(window, target) {

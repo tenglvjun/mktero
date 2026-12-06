@@ -173,8 +173,27 @@ export function createAnchoredPopup(parent, {
         close,
         scheduleClose,
         cancelClose,
+        setAnchor(nextAnchor) {
+            if (!popup || !nextAnchor || nextAnchor === anchor) return;
+            if (anchor.getAttribute?.('aria-describedby') === popup.id) {
+                anchor.removeAttribute('aria-describedby');
+            }
+            anchor = nextAnchor;
+            anchor.setAttribute?.('aria-describedby', popup.id);
+            reposition();
+        },
         isOpen() {
             return Boolean(popup);
+        },
+        focusFirstControl() {
+            if (!popup) return false;
+            const root = popup.getRootNode();
+            for (const control of popup.querySelectorAll('button:not([disabled]), [tabindex="0"]')) {
+                if (control.closest('[hidden]') || control.tabIndex < 0) continue;
+                control.focus({ preventScroll: true });
+                if (root.activeElement === control) return true;
+            }
+            return false;
         },
         contains(element) {
             return Boolean(element && popup?.contains(element));

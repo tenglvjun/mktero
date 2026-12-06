@@ -901,7 +901,7 @@ main {
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    padding-right: 80px;
+    padding-right: 104px;
     margin-bottom: 6px;
     color: var(--muted);
     font-size: 10.5px;
@@ -915,6 +915,12 @@ main {
     border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
     border-radius: 50%;
     background: var(--mktero-annotation-color);
+}
+
+.markdown-note-color[data-annotation-type="underline"] {
+    height: 3px;
+    border: 0;
+    border-radius: 2px;
 }
 
 .markdown-note-unavailable {
@@ -943,6 +949,7 @@ main {
 
 .markdown-note-sync-retry,
 .markdown-note-add-to-note,
+.markdown-note-actions,
 .markdown-note-open-pdf,
 .markdown-note-delete {
     display: inline-grid;
@@ -962,10 +969,12 @@ main {
 
 .markdown-note-item > :nth-last-child(2):not(.markdown-note-link) { right: 32px; }
 .markdown-note-item > :nth-last-child(3):not(.markdown-note-link) { right: 59px; }
+.markdown-note-item > :nth-last-child(4):not(.markdown-note-link) { right: 86px; }
 
 .markdown-note-sync-retry { color: var(--warning); }
 
 .markdown-note-add-to-note,
+.markdown-note-actions,
 .markdown-note-open-pdf,
 .markdown-note-delete { color: var(--muted); }
 
@@ -994,6 +1003,7 @@ main {
     background: color-mix(in srgb, var(--danger, var(--warning)) 9%, transparent);
 }
 
+.markdown-note-actions:hover,
 .markdown-note-open-pdf:hover:not(:disabled) {
     border-color: color-mix(in srgb, var(--accent) 30%, transparent);
     color: var(--accent);
@@ -1010,6 +1020,7 @@ main {
     outline-offset: -2px;
 }
 
+.markdown-note-actions:focus-visible,
 .markdown-note-open-pdf:focus-visible {
     outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
     outline-offset: -2px;
@@ -3883,7 +3894,7 @@ blockquote.mktero-note,
 
 /* A local highlight not yet in the PDF: a quiet dashed edge. One whose sync
    failed: a warning-colored dotted edge. The fill stays the user's color. */
-.markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation--sync-pending {
+.markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation--highlight.cm-mktero-pdf-annotation--sync-pending {
     text-decoration-line: underline;
     text-decoration-style: dashed;
     text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent);
@@ -3891,7 +3902,7 @@ blockquote.mktero-note,
     text-underline-offset: 3px;
 }
 
-.markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation--sync-failed {
+.markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation--highlight.cm-mktero-pdf-annotation--sync-failed {
     text-decoration-line: underline;
     text-decoration-style: dotted;
     text-decoration-color: var(--warning);
@@ -3901,6 +3912,7 @@ blockquote.mktero-note,
 
 .markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation--underline {
     text-decoration-line: underline;
+    text-decoration-style: solid;
     text-decoration-color: var(--mktero-annotation-color);
     text-decoration-thickness: 2px;
     text-underline-offset: 3px;
@@ -4214,8 +4226,10 @@ blockquote.mktero-note,
     display: flex;
     align-items: center;
     gap: 4px;
+    flex-wrap: wrap;
 }
 
+.mktero-annotation-type-button,
 .mktero-annotation-color-button,
 .mktero-annotation-delete-button,
 .mktero-annotation-note-button,
@@ -4246,6 +4260,7 @@ blockquote.mktero-note,
     content: "";
 }
 
+.mktero-annotation-type-button:hover,
 .mktero-annotation-color-button:hover,
 .mktero-annotation-delete-button:hover,
 .mktero-annotation-note-button:hover,
@@ -4261,6 +4276,7 @@ blockquote.mktero-note,
     box-shadow: 0 0 0 1px var(--surface) inset;
 }
 
+.mktero-annotation-type-button:focus-visible,
 .mktero-annotation-color-button:focus-visible,
 .mktero-annotation-delete-button:focus-visible,
 .mktero-annotation-note-button:focus-visible,
@@ -4271,6 +4287,7 @@ blockquote.mktero-note,
     outline-offset: 2px;
 }
 
+.mktero-annotation-type-button:disabled,
 .mktero-annotation-color-button:disabled,
 .mktero-annotation-delete-button:disabled,
 .mktero-annotation-note-button:disabled,
@@ -4307,13 +4324,12 @@ blockquote.mktero-note,
     height: 16px;
 }
 
-.mktero-annotation-note-button {
+.mktero-annotation-color-palette + .mktero-annotation-note-button {
     position: relative;
     margin-left: 2px;
-    border-radius: 6px;
 }
 
-.mktero-annotation-note-button::before {
+.mktero-annotation-color-palette + .mktero-annotation-note-button::before {
     position: absolute;
     top: 3px;
     bottom: 3px;
@@ -4324,21 +4340,21 @@ blockquote.mktero-note,
     pointer-events: none;
 }
 
-.mktero-annotation-note-button:hover {
-    color: var(--accent);
-}
-
 .mktero-annotation-note-action-icon {
     width: 16px;
     height: 16px;
 }
 
+.mktero-annotation-type-button,
+.mktero-annotation-note-button,
 .mktero-annotation-add-to-note-button,
 .mktero-annotation-source-button,
 .mktero-annotation-copy-button {
     border-radius: 6px;
 }
 
+.mktero-annotation-type-button:hover,
+.mktero-annotation-note-button:hover,
 .mktero-annotation-add-to-note-button:hover,
 .mktero-annotation-source-button:hover,
 .mktero-annotation-copy-button:hover {

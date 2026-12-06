@@ -1,5 +1,6 @@
 import { MAX_PDF_ANNOTATION_GROUP_MEMBERS } from '../core/pdf-annotation-groups.js';
 import {
+    isPDFTextAnnotationType,
     isZoteroAnnotationColor,
     MAX_PDF_ANNOTATION_TEXT_LENGTH,
     normalizePDFAnnotationTextQuote,
@@ -85,6 +86,10 @@ export function createZoteroAnnotationActions(zotero, {
             const reader = context?.reader || null;
             const signal = context?.signal;
             throwIfAborted(signal);
+            const { type = 'highlight' } = draft || {};
+            if (!isPDFTextAnnotationType(type)) {
+                throw new Error('Unsupported PDF text annotation type');
+            }
             const {
                 text,
                 comment,
@@ -134,7 +139,7 @@ export function createZoteroAnnotationActions(zotero, {
             try {
                 for (const [index, part] of parts.entries()) {
                     const json = {
-                        type: 'highlight',
+                        type,
                         text: part.text,
                         comment: index === 0 ? comment : '',
                         color,
@@ -142,8 +147,8 @@ export function createZoteroAnnotationActions(zotero, {
                         sortIndex: part.sortIndex,
                         position: part.position,
                     };
-                    // A multipart highlight owns its parts. Separate user
-                    // highlights at the same positions keep their own identity.
+                    // A multipart selection owns its parts. Existing user
+                    // annotations at the same positions keep their identity.
                     const existing = await findMatchingAnnotation(
                         zotero,
                         attachment,
@@ -284,8 +289,8 @@ export function createZoteroAnnotationActions(zotero, {
     };
 }
 
-// The fields a highlight draft and a note-insertion draft share. A note
-// insertion has no color of its own, so only highlight creation requires one.
+// Note-insertion drafts share these fields, but only annotation creation
+// requires a color.
 function normalizeTextDraft(draft, { requireColor }) {
     const text = String(draft?.text || '');
     const comment = String(draft?.comment || '');

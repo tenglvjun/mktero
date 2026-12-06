@@ -15,7 +15,7 @@ const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const translate = (key, variables = {}) => {
     if (key === 'annotation.page') return `Page ${variables.page}`;
-    if (key === 'annotation.edit') return `Edit ${variables.text}`;
+    if (key === 'annotation.openActions') return `Edit ${variables.text}`;
     if (key === 'annotation.actionFailed') return 'Update failed';
     if (key === 'annotation.noteSaveFailed') return 'Note save failed';
     if (key === 'annotation.pdfTextAmbiguous') return 'PDF text is ambiguous';
@@ -935,7 +935,7 @@ test('explains when selected Markdown text is ambiguous in the PDF', async () =>
         });
     });
 
-    parent.querySelector('[data-color="#ffd400"]').click();
+    parent.querySelector('[data-action="annotation-type-highlight"]').click();
     await errorShown;
 
     assert.equal(error.textContent, 'PDF text is ambiguous');
@@ -969,6 +969,6 @@ test('marks a local highlight that has not reached the PDF', () => {
     // The title is the description; the name stays the action, so a screen
     // reader does not announce the state twice.
     assert.equal(failed.title, 'annotation.syncFailed.textNotFound');
-    assert.equal(failed['aria-label'], 'annotation.edit:Result');
+    assert.equal(failed['aria-label'], 'annotation.openActions:Result');
     assert.equal('title' in annotationAttributes({ ...base, id: 'ZOTERO01' }, keyTranslate), false);
 });

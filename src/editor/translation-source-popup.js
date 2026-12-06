@@ -38,9 +38,14 @@ export function createTranslationSourcePopup(parent, {
                 container.addEventListener('mousedown', event => {
                     if (event.button === 0 && event.target.closest?.('button')) event.preventDefault();
                 });
+                let savedActions = null;
                 let pending = false;
                 let deferred = null;
                 const refresh = next => {
+                    if (savedActions) {
+                        reposition();
+                        return;
+                    }
                     if (pending) {
                         deferred = next;
                         return;
@@ -53,6 +58,10 @@ export function createTranslationSourcePopup(parent, {
                     const originalResult = createOriginalResult(document, t, next, context, copySource);
                     const content = renderSelectionActions(context, {
                         ...next,
+                        onEdit(actions) {
+                            savedActions = actions;
+                            deferred = null;
+                        },
                         originalResult: {
                             element: originalResult,
                             blockOnly: next.blockOnly,
@@ -84,14 +93,30 @@ export function createTranslationSourcePopup(parent, {
                     content.querySelector('.mktero-translation-source-scroll').scrollTop = scrollTop;
                     reposition();
                 };
-                current = { anchor: options.anchor, refresh, reposition };
+                current = {
+                    anchor: options.anchor,
+                    refresh,
+                    reposition,
+                    isEditing: () => Boolean(savedActions),
+                    refreshAnnotation() {
+                        if (savedActions && !savedActions.refresh()) popup.close();
+                    },
+                    refreshNoteTarget: () => savedActions?.refreshNoteTarget(),
+                };
                 refresh(options);
                 return container;
             },
         });
     }
 
-    return { ...popup, open, reposition: () => current?.reposition() };
+    return {
+        ...popup,
+        open,
+        isEditing: () => current?.isEditing() === true,
+        refreshAnnotation: () => current?.refreshAnnotation(),
+        refreshNoteTarget: () => current?.refreshNoteTarget(),
+        reposition: () => current?.reposition(),
+    };
 }
 
 function createOriginalResult(document, t, {

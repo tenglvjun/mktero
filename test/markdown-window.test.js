@@ -6675,6 +6675,43 @@ test('uses the previous block ranges when a retry changes translation lengths', 
     view.destroy();
 });
 
+test('opens actions for the specific sidebar annotation when a highlight and underline overlap', () => {
+    const opened = [];
+    const markdown = 'A result.';
+    const position = { text: markdown, ranges: [{ from: 0, to: markdown.length }], color: '#ffd400' };
+    const { view, shadow } = createView(createModel({
+        status: 'ready', progress: 100, markdown,
+        annotationOverlay: {
+            matched: [
+                { ...position, id: 'HIGHLIGHT', type: 'highlight', comment: 'First' },
+                { ...position, id: 'UNDERLINE', type: 'underline', comment: 'Second' },
+            ],
+            unmatched: [],
+        },
+    }), {}, {
+        editorFactory(options) {
+            return {
+                ...createTestInlineEditor(options),
+                openAnnotationActions: ({ annotation }) => opened.push(annotation.id),
+            };
+        },
+    });
+
+    try {
+        const actions = shadow.querySelectorAll('.markdown-note-actions');
+        assert.equal(actions.length, 2);
+        for (const id of ['UNDERLINE', 'HIGHLIGHT']) {
+            const button = shadow.querySelector(`.markdown-note-actions[data-annotation-id="${id}"]`);
+            assert.match(button.getAttribute('aria-label'), new RegExp(id, 'i'));
+            button.click();
+        }
+        assert.deepEqual(opened, ['UNDERLINE', 'HIGHLIGHT']);
+    }
+    finally {
+        view.destroy();
+    }
+});
+
 test('shows PDF notes safely and jumps matched notes to Markdown', () => {
     const scrolledOffsets = [];
     const annotationOverlay = {
@@ -10392,10 +10429,10 @@ test('a mixed translated selection reports its saved range and skipped block cou
     assert.equal(created.length, 1);
     assert.deepEqual(created[0].ranges, draft.ranges);
     assert.equal(created[0].skippedBlockCount, undefined, 'counts belong to the save confirmation only');
-    assert.match(status.textContent, /Highlighted 2 .*1 skipped.*Saved in Mktero/);
+    assert.match(status.textContent, /Annotated 2 .*1 skipped.*Saved in Mktero/);
     synchronized = true;
     view.render(model);
-    assert.match(status.textContent, /Highlighted 2 .*1 skipped.*Saved as a Zotero PDF annotation/);
+    assert.match(status.textContent, /Annotated 2 .*1 skipped.*Saved as a Zotero PDF annotation/);
 
     await assert.rejects(editorOptions.createMarkdownAnnotation({ ...draft, text: 'Unrelated quote' }, {
         side: 'source', rangesAreSource: true, skippedBlockCount: 4,
@@ -10453,7 +10490,7 @@ for (const tracksPDF of [false, true]) {
             text: model.markdown, ranges: [{ from: 0, to: model.markdown.length }], color: '#ffd400',
         }, { side: 'source', rangesAreSource: true });
         const status = shadow.querySelector('.markdown-reader-action-status');
-        assert.match(status.textContent, tracksPDF ? /Locating/ : /Highlight added to this reader/);
+        assert.match(status.textContent, tracksPDF ? /Locating/ : /Annotation added to this reader/);
         await view.deleteAnnotation(saved.id);
         assert.equal(status.hidden, true);
         view.render(view.model);
@@ -10811,7 +10848,7 @@ test('shows a highlight failure the selection popup could no longer show', () =>
 
         const status = shadow.querySelector('.markdown-reader-action-status');
         assert.equal(status.hidden, false);
-        assert.equal(status.textContent, 'The highlight could not be saved.');
+        assert.equal(status.textContent, 'The annotation could not be saved.');
         assert.deepEqual(logged, [failure]);
         runManualTimer(timers.timers);
         assert.equal(status.hidden, true);
@@ -10885,6 +10922,36 @@ test('recolors every page part a cross-page color change reached', async () => {
         ['#ff6666', '#ff6666']
     );
     view.destroy();
+});
+
+test('updates both PDF parts when a local recolor finishes after synchronization', async t => {
+    const write = Promise.withResolvers();
+    const local = { id: 'mktero-local-1', source: 'markdown', type: 'underline',
+        text: 'First. Second.', color: '#ffd400', ranges: [{ from: 0, to: 14 }] };
+    let aliases = null;
+    const { view, shadow, editorOptions } = createAnnotationWindow({
+        markdown: local.text,
+        annotationOverlay: { matched: [local], unmatched: [] },
+        onGetSynchronizedAnnotationIDs: id => id === local.id ? aliases : null,
+        onUpdateMarkdownAnnotation: () => write.promise,
+    });
+    t.after(() => view.destroy());
+
+    const changing = editorOptions.changeAnnotationColor(local.id, '#5fb236');
+    aliases = ['PAGE0001', 'PAGE0002'];
+    view.render({ ...view.model, annotationOverlay: { matched: [
+        { ...local, source: 'zotero', id: aliases[0], ranges: [{ from: 0, to: 6 }] },
+        { ...local, source: 'zotero', id: aliases[1], ranges: [{ from: 7, to: 14 }] },
+    ], unmatched: [] } });
+    write.resolve(null);
+    await changing;
+
+    assert.deepEqual(view.model.annotationOverlay.matched.map(({ id, color }) => [id, color]), [
+        ['PAGE0001', '#5fb236'], ['PAGE0002', '#5fb236'],
+    ]);
+    for (const button of shadow.querySelectorAll('.markdown-note-link')) {
+        assert.match(button.getAttribute('style'), /#5fb236/);
+    }
 });
 
 test('removes every page part a cross-page delete reached', async () => {

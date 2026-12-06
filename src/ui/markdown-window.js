@@ -625,6 +625,7 @@ class MarkdownTabView {
             createMarkdownAnnotation: (annotation, selectionContext) => (
                 this.createMarkdownAnnotation(annotation, selectionContext)
             ),
+            getSynchronizedAnnotationIDs: id => this.model.onGetSynchronizedAnnotationIDs?.(id),
             changeAnnotationColor: (annotationID, color) => (
                 this.changeAnnotationColor(annotationID, color)
             ),
@@ -1320,10 +1321,12 @@ class MarkdownTabView {
     }
 
     async changeAnnotationColor(annotationID, color) {
+        const { itemID, sourceItemID } = this.model;
         const annotation = findOverlayAnnotation(
             this.model.annotationOverlay,
             annotationID
         );
+        let reached;
         if (isMarkdownAnnotation(annotation)) {
             if (typeof this.model.onUpdateMarkdownAnnotation !== 'function') {
                 throw new Error('Markdown annotation changes are unavailable');
@@ -1332,53 +1335,54 @@ class MarkdownTabView {
                 annotationID,
                 annotationUpdate(annotation, { color })
             );
-            this.replaceVisibleAnnotation(annotationID, saved || {
-                ...annotation,
-                color,
-            });
-            return;
+            color = saved?.color || color;
+            if (!this.destroyed && this.model.itemID === itemID && this.model.sourceItemID === sourceItemID) {
+                // The local store can redirect the write to the PDF while the
+                // reader still shows a local row (or vice versa).
+                reached = [annotationID, ...(this.model.onGetSynchronizedAnnotationIDs?.(annotationID) || [])];
+            }
         }
-        if (typeof this.model.onChangeAnnotationColor !== 'function') {
-            throw new Error('PDF annotation color changes are unavailable');
+        else {
+            if (typeof this.model.onChangeAnnotationColor !== 'function') {
+                throw new Error('PDF annotation color changes are unavailable');
+            }
+            reached = await this.model.onChangeAnnotationColor(annotationID, color);
         }
-        const reached = await this.model.onChangeAnnotationColor(
-            annotationID,
-            color
-        );
-        // A cross-page highlight is recolored on every page part it reached.
-        for (const id of reachedAnnotationIDs(reached, annotationID)) {
-            this.model.annotationOverlay = mapAnnotationOverlay(
-                this.model.annotationOverlay,
-                id,
-                annotation => ({ ...annotation, color })
-            );
-        }
+        if (this.destroyed || this.model.itemID !== itemID || this.model.sourceItemID !== sourceItemID) return;
+        // A cross-page annotation is recolored on every page part it reached.
+        const ids = new Set(reachedAnnotationIDs(reached, annotationID));
+        this.model.annotationOverlay = transformAnnotationOverlay(this.model.annotationOverlay, rows => (
+            rows.map(row => ids.has(String(row.id)) ? { ...row, color } : row)
+        ));
         this.render(this.model);
     }
 
     async deleteAnnotation(annotationID) {
+        const { itemID, sourceItemID } = this.model;
         const annotation = findOverlayAnnotation(
             this.model.annotationOverlay,
             annotationID
         );
+        let reached;
         if (isMarkdownAnnotation(annotation)) {
             if (typeof this.model.onDeleteMarkdownAnnotation !== 'function') {
                 throw new Error('Markdown annotation deletion is unavailable');
             }
-            await this.model.onDeleteMarkdownAnnotation(annotationID);
-            this.removeVisibleAnnotation(annotationID);
-            return;
+            const deleted = await this.model.onDeleteMarkdownAnnotation(annotationID);
+            reached = [annotationID, ...(Array.isArray(deleted) ? deleted : [])];
         }
-        if (typeof this.model.onDeleteAnnotation !== 'function') {
-            throw new Error('PDF annotation deletion is unavailable');
+        else {
+            if (typeof this.model.onDeleteAnnotation !== 'function') {
+                throw new Error('PDF annotation deletion is unavailable');
+            }
+            reached = await this.model.onDeleteAnnotation(annotationID);
         }
-        const reached = await this.model.onDeleteAnnotation(annotationID);
-        for (const id of reachedAnnotationIDs(reached, annotationID)) {
-            this.model.annotationOverlay = filterAnnotationOverlay(
-                this.model.annotationOverlay,
-                id
-            );
-        }
+        if (this.destroyed || this.model.itemID !== itemID || this.model.sourceItemID !== sourceItemID) return;
+        const ids = new Set(reachedAnnotationIDs(reached, annotationID));
+        if (ids.has(this.translatedAnnotationFeedback?.localID)) this.clearDocumentActionStatus();
+        this.model.annotationOverlay = transformAnnotationOverlay(this.model.annotationOverlay, rows => (
+            rows.filter(row => !ids.has(String(row.id)))
+        ));
         this.render(this.model);
     }
 
@@ -1628,6 +1632,7 @@ class MarkdownTabView {
         )) {
             this.syncAddToNoteButton(button);
         }
+        this.editor?.refreshAnnotationNoteTarget?.();
     }
 
     syncAddToNoteButton(button, annotation = findOverlayAnnotation(
@@ -1791,16 +1796,8 @@ class MarkdownTabView {
         });
     }
 
-    removeVisibleAnnotation(annotationID) {
-        if (this.translatedAnnotationFeedback?.localID === annotationID) this.clearDocumentActionStatus();
-        this.model.annotationOverlay = filterAnnotationOverlay(
-            this.model.annotationOverlay,
-            annotationID
-        );
-        this.render(this.model);
-    }
-
     async updateAnnotationComment(annotationID, comment) {
+        const { itemID, sourceItemID } = this.model;
         const annotation = findOverlayAnnotation(
             this.model.annotationOverlay,
             annotationID
@@ -1813,21 +1810,19 @@ class MarkdownTabView {
                 annotationID,
                 annotationUpdate(annotation, { comment })
             );
-            this.replaceVisibleAnnotation(annotationID, saved || {
-                ...annotation,
-                comment,
-            });
-            return;
+            comment = saved?.comment ?? comment;
         }
-        if (typeof this.model.onUpdateAnnotationComment !== 'function') {
-            throw new Error('PDF annotation comment changes are unavailable');
+        else {
+            if (typeof this.model.onUpdateAnnotationComment !== 'function') {
+                throw new Error('PDF annotation comment changes are unavailable');
+            }
+            await this.model.onUpdateAnnotationComment(annotationID, comment);
         }
-        await this.model.onUpdateAnnotationComment(annotationID, comment);
-        this.model.annotationOverlay = mapAnnotationOverlay(
-            this.model.annotationOverlay,
-            annotationID,
-            annotation => ({ ...annotation, comment })
-        );
+        if (this.destroyed || this.model.itemID !== itemID || this.model.sourceItemID !== sourceItemID) return;
+        const [primaryID] = this.model.onGetSynchronizedAnnotationIDs?.(annotationID) || [];
+        this.model.annotationOverlay = transformAnnotationOverlay(this.model.annotationOverlay, rows => (
+            rows.map(row => row.id === annotationID || row.id === primaryID ? { ...row, comment } : row)
+        ));
         this.render(this.model);
     }
 
@@ -4015,6 +4010,22 @@ class MarkdownTabView {
             event.preventDefault();
         });
         this.listen(this.elements.notesList, 'click', event => {
+            const actions = event.target?.closest?.('.markdown-note-actions');
+            if (actions && this.elements.notesList.contains(actions)) {
+                const annotation = findOverlayAnnotation(
+                    this.displayedAnnotationOverlay,
+                    actions.getAttribute('data-annotation-id')
+                );
+                if (annotation) {
+                    this.editor.openAnnotationActions?.({
+                        anchor: actions,
+                        annotation,
+                        findAnchor: id => [...this.elements.notesList.querySelectorAll('.markdown-note-actions')]
+                            .find(button => button.dataset.annotationId === id),
+                    });
+                }
+                return;
+            }
             const addToNote = event.target?.closest?.(
                 '.markdown-note-add-to-note'
             );
@@ -7950,6 +7961,7 @@ class MarkdownTabView {
             }
         }
         this.syncActiveNavigation(this.activeNavigationOffset);
+        this.editor?.refreshAnnotationAnchor?.();
     }
 
     createNotesEmpty(reason) {
@@ -8380,6 +8392,19 @@ class MarkdownTabView {
             class: 'markdown-note-item',
         });
         item.appendChild(button);
+        const type = annotation.type === 'underline' ? 'underline' : 'highlight';
+        const actionsLabel = this.t('annotation.actionsForType', {
+            type: this.t(`annotation.type.${type}`),
+        });
+        const actions = this.createElement('button', {
+            class: 'markdown-note-actions',
+            type: 'button',
+            'data-annotation-id': String(annotation.id || ''),
+            'aria-label': actionsLabel,
+            title: actionsLabel,
+        });
+        actions.appendChild(createLucideIcon(this.document, LUCIDE_ICONS.moreHorizontal, { size: 15 }));
+        item.appendChild(actions);
         if (this.zoteroNotesPanel?.available) {
             const addToNote = this.createElement('button', {
                 class: 'markdown-note-add-to-note',
@@ -8500,6 +8525,7 @@ class MarkdownTabView {
         });
         metadata.appendChild(this.createElement('span', {
             class: 'markdown-note-color',
+            'data-annotation-type': annotation.type === 'underline' ? 'underline' : 'highlight',
             style: `--mktero-annotation-color: ${safeAnnotationColor(
                 annotation.color
             )};`,
@@ -9355,15 +9381,6 @@ function annotationUpdate(annotation, changes) {
         text: annotation.text,
         ranges: annotation.ranges,
     };
-}
-
-function filterAnnotationOverlay(annotationOverlay, annotationID) {
-    const targetID = String(annotationID || '');
-    const keep = annotation => String(annotation?.id || '') !== targetID;
-    return transformAnnotationOverlay(
-        annotationOverlay,
-        annotations => annotations.filter(keep)
-    );
 }
 
 function transformAnnotationOverlay(annotationOverlay, transform) {

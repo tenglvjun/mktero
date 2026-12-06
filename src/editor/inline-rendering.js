@@ -2526,13 +2526,7 @@ function referenceInteraction(event, view, context) {
                 anchor: annotation,
                 annotation: target,
                 focus,
-            });
-        };
-        const openNote = () => {
-            closeReferencePopupsExcept(context, context.annotationPopup);
-            context.annotationPopup?.openNote({
-                anchor: annotation,
-                annotation: target,
+                findAnchor: annotationAnchorLookup(view, annotation),
             });
         };
         return {
@@ -2542,6 +2536,7 @@ function referenceInteraction(event, view, context) {
                 context.annotationPopup?.scheduleOpenActions?.({
                     anchor: annotation,
                     annotation: target,
+                    findAnchor: annotationAnchorLookup(view, annotation),
                     beforeOpen: () => closeReferencePopupsExcept(
                         context,
                         context.annotationPopup
@@ -2553,11 +2548,34 @@ function referenceInteraction(event, view, context) {
             ),
             openImmediately: () => openActions(false),
             focusPopup: () => openActions(true),
-            activate: openNote,
+            activate: () => openActions(true),
             allowTextSelection: true,
         };
     }
     return null;
+}
+
+function annotationAnchorLookup(view, original) {
+    const offset = view.posAtDOM(original, 0);
+    const origin = original.getBoundingClientRect();
+    return id => {
+        let nearest = null;
+        let nearestOffset = Infinity;
+        let nearestDistance = Infinity;
+        for (const mark of view.contentDOM.querySelectorAll('.cm-mktero-pdf-annotation')) {
+            if (mark.dataset.annotationId !== id) continue;
+            const offsetDistance = Math.abs(view.posAtDOM(mark, 0) - offset);
+            if (offsetDistance > nearestOffset) continue;
+            // Marks inside one rendered widget can share a CodeMirror offset.
+            const rect = mark.getBoundingClientRect();
+            const distance = Math.hypot(rect.top - origin.top, rect.left - origin.left);
+            if (offsetDistance === nearestOffset && distance >= nearestDistance) continue;
+            nearest = mark;
+            nearestOffset = offsetDistance;
+            nearestDistance = distance;
+        }
+        return nearest;
+    };
 }
 
 // The click that ends a drag sees a selection touching the reference and
@@ -3527,7 +3545,8 @@ function closeReferencePopupsExcept(context, retainedPopup) {
 function selectionActionsLocked(context) {
     return Boolean(context.annotationPopup?.isSelectionOpen?.()
         || context.annotationPopup?.isSelectionHintOpen?.()
-        || context.annotationPopup?.isNoteOpen?.());
+        || context.annotationPopup?.isNoteOpen?.()
+        || context.annotationPopup?.isEditing?.());
 }
 
 function footnoteReferenceTypes(context) {

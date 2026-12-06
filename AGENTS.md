@@ -128,7 +128,7 @@ documentation-only. Report any command that could not be run.
 ## Annotations and Zotero notes
 
 - Displayed terms follow Zotero: annotation (`注释`) for a Zotero PDF
-  annotation or a local Markdown highlight not yet in the PDF, comment
+  annotation or a local Markdown highlight or underline, comment
   (`评论`) for its text, note (`笔记`) only for a Zotero note item, and
   footnote (`脚注`) for a paper's footnote. Internal i18n keys and CSS classes
   such as `viewer.notes*` and `.markdown-note-*` keep their historical names.

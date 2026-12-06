@@ -61,12 +61,12 @@ export async function runSmoke(config) {
             await changeView(view);
             await selectExcerpt();
             const popup = await wait(() => root.querySelector('.mktero-translation-source-popup'), 'original text popup');
-            const colors = popup.querySelectorAll('.mktero-annotation-color-button');
+            const types = popup.querySelectorAll('[data-action^="annotation-type-"]');
             check(!popup.querySelector('input[type="checkbox"], [data-action="translate-selection"], [data-action="preview-source"]'),
                 'Unexpected extra step in translated selection');
             if (fixture.kind !== 'unaligned') {
-                check(colors.length === 8 && popup.querySelector('[data-action="add-note"]'), 'Missing shared selection toolbar');
-                check(sourceText() === fixture.sentences[1] && !colors[0].disabled, 'Incorrect automatic sentence match');
+                check(types.length === 2 && popup.querySelector('[data-action="add-note"]'), 'Missing shared selection toolbar');
+                check(sourceText() === fixture.sentences[1] && !types[0].disabled, 'Incorrect automatic sentence match');
                 if (caption) check(/full caption|整段图注/.test(popup.textContent), 'Missing full-caption label');
                 if (view === 'translated') {
                     mouseClick(popup.querySelector('[data-action="locate-source"]'));
@@ -87,7 +87,7 @@ export async function runSmoke(config) {
                         'The displayed fraction differs from the source');
                 }
                 check((fixture.formula ? sourceText().startsWith(fixture.sentences.join(' ')) : sourceText() === fixture.markdown)
-                    && !colors.length && !popup.querySelector('[data-action="add-note"]'),
+                    && !types.length && !popup.querySelector('[data-action="add-note"]'),
                     'A whole-block preview must not offer direct annotation');
                 check(['前往原文标注', 'Annotate in original'].includes(locate?.textContent), 'Missing visible original annotation action');
                 mouseClick(locate);
@@ -97,7 +97,7 @@ export async function runSmoke(config) {
                 const start = original.textContent.indexOf(fixture.sentences[1]);
                 selection().setBaseAndExtent(original, start, original, start + fixture.sentences[1].length);
                 original.parentElement.dispatchEvent(new win.MouseEvent('mouseup', { bubbles: true, composed: true, button: 0 }));
-                await wait(() => root.querySelector('.mktero-annotation-popup:not(.mktero-translation-source-popup) [data-color]:enabled'),
+                await wait(() => root.querySelector('.mktero-annotation-popup:not(.mktero-translation-source-popup) [data-action="annotation-type-highlight"]:enabled'),
                     'ordinary annotation actions for the selected original');
             }
             check(Services.io.offline, 'Gecko went online during reader validation');
@@ -186,10 +186,10 @@ export async function runSmoke(config) {
             check(!rows().length && !highlights().length, 'Synthetic document already shows annotations');
 
             await selectExcerpt(mixed ? '123. ' + fixture.units[1].slice(0, -2) : excerpt);
-            const color = await wait(() => root.querySelector('.mktero-translation-source-popup [data-color="#ffd400"]'), 'yellow highlight');
+            const highlight = await wait(() => root.querySelector('.mktero-translation-source-popup [data-action="annotation-type-highlight"]'), 'add highlight');
             check(sourceText() === (mixed ? fixture.markdown : fixture.sentences[1]) && !rows().length,
                 'Opening the original must show its context without saving');
-            mouseClick(color);
+            mouseClick(highlight);
             await wait(() => rows().length === 1 && highlights().length, 'one durable highlight and sidebar row');
             check(!hasTemporarySelection(), 'Confirmation left a temporary selection over the highlight');
 
@@ -213,7 +213,7 @@ export async function runSmoke(config) {
             }, ambiguous ? 'local-only annotation with retry' : 'Zotero PDF highlight with matching sidebar ID');
             const normalize = text => String(text).replace(/\s+/g, ' ').trim();
             if (mixed) {
-                await wait(() => /Highlighted 1 .*1 skipped|已高亮 1 处，另有 1 段/u.test(status.textContent)
+                await wait(() => /Annotated 1 .*1 skipped|已标注 1 处，另有 1 段/u.test(status.textContent)
                     && /Zotero PDF/u.test(status.textContent), 'partial-save counts and PDF confirmation');
             }
             check(saved.type === 'highlight' && saved.color?.toLowerCase() === '#ffd400'

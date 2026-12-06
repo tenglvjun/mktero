@@ -21,8 +21,6 @@ import {
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 const MAX_RENDERED_MATCH_CANDIDATES = 10_000;
 
-// A local highlight that has not reached the PDF yet, or could not, is marked
-// in the text as well as in the note list: it otherwise looks synchronized.
 export function annotationClassName(annotation) {
     const type = annotation.type === 'underline' ? 'underline' : 'highlight';
     const status = annotation.synchronization?.status;
@@ -40,7 +38,7 @@ export function annotationHasComment(annotation) {
 }
 
 export function annotationAttributes(annotation, translate) {
-    const label = translate('annotation.edit', {
+    const label = translate('annotation.openActions', {
         text: accessibleAnnotationText(annotation.text),
     });
     const syncKey = annotationSynchronizationLabelKey(annotation.synchronization);

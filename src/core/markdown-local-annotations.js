@@ -1,5 +1,6 @@
 import {
     isPDFAnnotationUnavailableError,
+    isPDFTextAnnotationType,
     isZoteroAnnotationColor,
     leadingCodePoints,
     MAX_PDF_ANNOTATION_TEXT_LENGTH,
@@ -247,7 +248,7 @@ export class MarkdownLocalAnnotations {
                 ...draft,
                 id: `mktero-${this.createID()}`,
                 source: 'markdown',
-                type: 'highlight',
+                type: draft?.type === undefined ? 'highlight' : draft.type,
             });
             const annotations = await this.#readCollection(itemID);
             if (annotations.length >= MAX_LOCAL_ANNOTATIONS) {
@@ -301,7 +302,7 @@ export class MarkdownLocalAnnotations {
                 ...changes,
                 id: targetID,
                 source: 'markdown',
-                type: 'highlight',
+                type: annotations[index].type,
             });
             const updated = annotations.map((existing, annotationIndex) => (
                 annotationIndex === index ? annotation : existing
@@ -592,6 +593,7 @@ export class MarkdownLocalAnnotations {
                 return;
             }
             const saved = await this.createPDFAnnotation(itemID, {
+                type: annotation.type,
                 text: annotation.text,
                 comment: annotation.comment,
                 color: annotation.color,
@@ -1231,6 +1233,7 @@ function synchronizationFailureReason(error) {
 
 function sameAnnotation(left, right) {
     return left.id === right.id
+        && left.type === right.type
         && left.text === right.text
         && left.comment === right.comment
         && left.color === right.color
@@ -1267,6 +1270,7 @@ function normalizeStoredCollection(value) {
 
 function normalizeAnnotation(value) {
     const id = String(value?.id || '');
+    const type = value?.type;
     const text = String(value?.text || '');
     const comment = String(value?.comment || '');
     const color = String(value?.color || DEFAULT_ANNOTATION_COLOR).toLowerCase();
@@ -1304,7 +1308,7 @@ function normalizeAnnotation(value) {
     }
     if (!LOCAL_ANNOTATION_ID.test(id)
         || value?.source !== 'markdown'
-        || value?.type !== 'highlight'
+        || !isPDFTextAnnotationType(type)
         || !text.trim()
         || text.length > MAX_PDF_ANNOTATION_TEXT_LENGTH
         || comment.length > MAX_PDF_ANNOTATION_TEXT_LENGTH
@@ -1321,7 +1325,7 @@ function normalizeAnnotation(value) {
     return {
         id,
         source: 'markdown',
-        type: 'highlight',
+        type,
         text,
         comment,
         color,

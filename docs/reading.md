@@ -132,18 +132,18 @@ Dotted identifiers such as section numbers, model versions and decimals stay tog
 
 In `Translation` and on the translated side of `Bilingual`, drag to select text. When you release the mouse, the selection toolbar opens with the matching original beneath it. Selecting part of a translated sentence shows the complete source sentence or group. You can select across paragraphs, list items and table cells. Long passages scroll inside the popup. The original keeps its inline formulas and any display equations that the selection crosses.
 
-- Choose one of the eight colors to highlight the matching original, or use the comment button to add a comment to the quotation. Each annotation can cover up to eight original blocks.
+- Click `Add highlight` or `Add underline` to save a yellow annotation on the matching original. Choose a color circle or add a comment in the same popup. Saving a comment directly from the selection creates a yellow highlight. Each annotation can cover up to eight original blocks.
 - Use `Add to Note` to insert the original into an open Zotero note when its PDF position can be found. When source information is available, you can also open the PDF location or copy with a source link.
 - The copy icon below the result copies the displayed original. To copy the selected translation, use the usual keyboard copy shortcut while the reader selection is active.
 - Choose `Go to original` to read the passage in context. In Bilingual, this goes to the original in the same view. In Translation, it switches to Original. `Return to translation` restores the previous view, reading position and selection.
 
-Looking up the original works offline using the saved translation. A selection can show both confirmed sentences and whole paragraphs for context. Highlights, comments and additions to notes use the confirmed passages. After you save a highlight or comment, the reader reports how many passages it highlighted and how many it skipped. When the entire selection can only be located at paragraph level, choose `Annotate in original` below the text and select the words you want to mark.
+Looking up the original works offline using the saved translation. A selection can show both confirmed sentences and whole paragraphs for context. Annotations and additions to notes use the confirmed passages. After you save an annotation, the reader reports how many passages it marked and how many it skipped. When the entire selection can only be located at paragraph level, choose `Annotate in original` below the text and select the words you want to mark.
 
-Drag across a translated figure caption to see its original. If the saved translation lacks sentence alignment, Mktero can confirm the whole caption by its protected figure label and image path. The popup shows the original caption text that the color action will annotate.
+Drag across a translated figure caption to see its original. If the saved translation lacks sentence alignment, Mktero can confirm the whole caption by its protected figure label and image path. The highlight and underline icons annotate the original caption shown in the popup.
 
 Separate original fragments keep their own ranges. Mktero saves the annotation locally while it locates the original in the PDF. Once all fragments have a Zotero annotation, the reader confirms the PDF save. If a match fails, choose `View annotation` in the message to open the entry in the left sidebar, see the reason and retry.
 
-After saving, the highlight appears on the matching passage in Translation and only on the original side in Bilingual. The left column's `Annotations` segment lists the same annotation across views. Annotations stay anchored to the source for PDF location. A highlight that expands to a whole translated sentence or caption is labeled in the sidebar.
+After saving, the annotation appears on the matching passage in Translation and on the original side in Bilingual. The left column's `Annotations` segment lists the same annotation across views. Annotations stay anchored to the source for PDF location. When the mark expands to a whole translated sentence or caption, the sidebar shows how it was located.
 
 ## Details
 
