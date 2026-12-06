@@ -401,6 +401,44 @@ test('hides the GitHub repository button when the paper has none', async () => {
     }
 });
 
+test('opens Mktero settings directly from the reader toolbar', async () => {
+    let opened = 0;
+    const model = createModel({
+        status: 'ready',
+        progress: 100,
+        markdown: '# Paper',
+        onReparse: () => {},
+        onOpenSettings: () => { opened++; },
+    });
+    const { view, shadow } = createView(model);
+    const preview = createView({ ...model, onOpenSettings: null });
+    const settings = shadow.querySelector('#mktero-reader-settings');
+
+    try {
+        assert.ok(shadow.querySelector('.markdown-reader-toolbar').contains(settings));
+        assert.equal(settings.hidden, false);
+        assert.equal(settings.getAttribute('aria-label'), 'Open Mktero settings');
+        assert.equal(settings.getAttribute('title'), 'Open Mktero settings');
+        assert.equal(settings.querySelector('svg')?.getAttribute('data-lucide'), 'settings');
+        assert.equal(preview.shadow.querySelector('#mktero-reader-settings').hidden, true);
+
+        const typography = shadow.querySelector('#mktero-typography-toggle');
+        typography.click();
+        assert.equal(typography.getAttribute('aria-expanded'), 'true');
+        settings.click();
+        assert.equal(opened, 1);
+        assert.equal(typography.getAttribute('aria-expanded'), 'false');
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    finally {
+        view.destroy();
+        preview.view.destroy();
+    }
+
+    settings.click();
+    assert.equal(opened, 1);
+});
+
 test('opens the current-paper citation graph from the reader toolbar', async () => {
     const opened = [];
     const { view, shadow } = createView(createModel({

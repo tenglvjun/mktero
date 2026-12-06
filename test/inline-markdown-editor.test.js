@@ -3194,7 +3194,7 @@ test('keeps inline formulas in the prose flow without block paragraph wrappers',
     dom.window.close();
 });
 
-test('keeps rendered Markdown read-only on double-click', () => {
+test('keeps a correctable paragraph read-only on double-click by default', t => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
     });
@@ -3204,6 +3204,16 @@ test('keeps rendered Markdown read-only on double-click', () => {
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
         resolveImageURL: () => null,
+        onCommitCorrection: assert.fail,
+    });
+    t.after(() => { editor.destroy(); dom.window.close(); });
+    editor.setCorrectionState({
+        blocks: [{
+            id: 'bold-paragraph',
+            type: 'paragraph',
+            from: markdown.indexOf('**Bold'),
+            to: markdown.length,
+        }],
     });
     const view = EditorView.findFromDOM(document.querySelector('.cm-editor'));
     const content = document.querySelector('.cm-content');
@@ -3240,9 +3250,6 @@ test('keeps rendered Markdown read-only on double-click', () => {
     assert.doesNotMatch(document.querySelector('.cm-content').textContent, /\*\*Bold\*\*/);
     assert.equal(content.getAttribute('contenteditable'), 'false');
     assert.equal(editor.getMarkdown(), markdown);
-
-    editor.destroy();
-    dom.window.close();
 });
 
 test('commits one paragraph block directly from read-only mode', async () => {
@@ -3265,6 +3272,7 @@ test('commits one paragraph block directly from read-only mode', async () => {
     const editor = createInlineMarkdownEditor({
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async correction => commits.push(correction),
     });
     editor.setCorrectionState({
@@ -3494,6 +3502,7 @@ test('does not start direct correction from an interactive link', () => {
     const editor = createInlineMarkdownEditor({
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async () => {},
     });
     editor.setCorrectionState({
@@ -3564,6 +3573,7 @@ test('uses the clicked rendered line when CodeMirror coordinates lag behind',
     const editor = createInlineMarkdownEditor({
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async correction => submissions.push(correction),
     });
     editor.setCorrectionState({
@@ -3634,6 +3644,7 @@ test('does not start correction from an open selection actions popup', () => {
     const editor = createInlineMarkdownEditor({
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async () => {},
     });
     editor.setCorrectionState({
@@ -3730,6 +3741,68 @@ test('deletes a whole correction block after removing its final character', asyn
     dom.window.close();
 });
 
+test('uses the current reading preference for double-clicks on text', async t => {
+    const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
+        pretendToBeVisual: true,
+    });
+    const { window } = dom;
+    const parent = window.document.querySelector('#editor');
+    const markdown = 'The sample included 5O people.';
+    let doubleClickCorrection = false;
+    const submissions = [];
+    const editor = createInlineMarkdownEditor({
+        parent,
+        initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => doubleClickCorrection,
+        onCommitCorrection: async correction => submissions.push(correction),
+    });
+    t.after(() => { editor.destroy(); window.close(); });
+    const blocks = [{
+        id: 'sample', type: 'paragraph', from: 0, to: markdown.length, markdown,
+    }];
+    editor.setCorrectionState({ enabled: false, blocks });
+    const view = EditorView.findFromDOM(parent.querySelector('.cm-editor'));
+    view.posAtCoords = () => 2;
+    const content = view.contentDOM;
+    const toolbar = parent.querySelector('.mktero-correction-editor-toolbar');
+    let bubbled = 0;
+    parent.addEventListener('dblclick', () => { bubbled++; });
+    const doubleClick = () => content.dispatchEvent(new window.MouseEvent(
+        'dblclick', { bubbles: true, cancelable: true, button: 0 }
+    ));
+
+    assert.equal(doubleClick(), true);
+    assert.equal(bubbled, 1);
+    assert.equal(content.getAttribute('contenteditable'), 'false');
+    assert.equal(toolbar.hidden, true);
+
+    editor.setCorrectionState({ enabled: true, blocks });
+    assert.equal(doubleClick(), false);
+    assert.equal(toolbar.hidden, false);
+    toolbar.querySelector('.mktero-correction-editor-cancel').click();
+
+    editor.setCorrectionState({ enabled: false, blocks });
+    assert.equal(doubleClick(), true);
+    assert.equal(bubbled, 2);
+    assert.equal(toolbar.hidden, true);
+    dispatchKey(content, window, 'F2');
+    assert.equal(content.getAttribute('contenteditable'), 'true');
+    toolbar.querySelector('.mktero-correction-editor-cancel').click();
+
+    doubleClickCorrection = true;
+    assert.equal(doubleClick(), false);
+    const typo = markdown.indexOf('5O');
+    view.dispatch({ changes: { from: typo, to: typo + 2, insert: '50' } });
+    doubleClickCorrection = false;
+    assert.equal(content.getAttribute('contenteditable'), 'true');
+    toolbar.querySelector('.mktero-correction-editor-save').click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(submissions, [{
+        blockID: 'sample', replacementMarkdown: 'The sample included 50 people.',
+    }]);
+    assert.equal(doubleClick(), true);
+});
+
 test('opens block correction actions directly from read-only mode', async () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
@@ -3740,6 +3813,7 @@ test('opens block correction actions directly from read-only mode', async () => 
     const editor = createInlineMarkdownEditor({
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async correction => submissions.push(correction),
     });
     editor.setCorrectionState({
@@ -4340,7 +4414,7 @@ test('renders paper tables, cached images, page markers, and safe links inline',
     dom.window.close();
 });
 
-test('keeps rendered GFM table cells read-only', () => {
+test('keeps correctable GFM table cells read-only on double-click by default', t => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
     });
@@ -4360,7 +4434,9 @@ test('keeps rendered GFM table cells read-only', () => {
         initialMarkdown: markdown,
         resolveImageURL: () => null,
         openLink: () => {},
+        onCommitCorrection: assert.fail,
     });
+    t.after(() => { editor.destroy(); dom.window.close(); });
     const view = EditorView.findFromDOM(document.querySelector('.cm-editor'));
     assert.equal(forceParsing(view, view.state.doc.length, 1000), true);
     const valueCell = document.querySelector('.cm-mktero-table tbody td:last-child');
@@ -4378,8 +4454,79 @@ test('keeps rendered GFM table cells read-only', () => {
     assert.equal(valueCell.textContent, '42');
     assert.equal(editor.getMarkdown(), markdown);
 
-    editor.destroy();
-    dom.window.close();
+    editor.setCorrectionState({
+        blocks: [{
+            id: 'scores',
+            type: 'table',
+            from: markdown.indexOf('| Name'),
+            to: markdown.indexOf('\n\nAfter'),
+        }],
+    });
+    const correctableCell = document.querySelector('.cm-mktero-table tbody td:last-child');
+    enterTableCellEditing(correctableCell, dom.window);
+    assert.equal(correctableCell.getAttribute('contenteditable'), 'false');
+});
+
+test('uses the current reading preference for double-clicks in a table', async t => {
+    const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
+        pretendToBeVisual: true,
+    });
+    const { window } = dom;
+    const parent = window.document.querySelector('#editor');
+    const markdown = '| Name | Value |\n| --- | --- |\n| Score | 42 |';
+    let doubleClickCorrection = false;
+    const submissions = [];
+    const editor = createInlineMarkdownEditor({
+        parent,
+        initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => doubleClickCorrection,
+        onCommitCorrection: async correction => submissions.push(correction),
+    });
+    t.after(() => { editor.destroy(); window.close(); });
+    const blocks = [{
+        id: 'scores', type: 'table', from: 0, to: markdown.length, markdown,
+    }];
+    const valueCell = () => parent.querySelector('.cm-mktero-table tbody td:last-child');
+    const toolbar = parent.querySelector('.mktero-correction-editor-toolbar');
+    let bubbled = 0;
+    parent.addEventListener('dblclick', () => { bubbled++; });
+    const doubleClick = () => valueCell().dispatchEvent(new window.MouseEvent(
+        'dblclick', { bubbles: true, cancelable: true, button: 0 }
+    ));
+
+    editor.setCorrectionState({ enabled: false, blocks });
+    assert.equal(doubleClick(), true);
+    assert.equal(bubbled, 1);
+    assert.equal(valueCell().getAttribute('contenteditable'), 'false');
+    assert.equal(toolbar.hidden, true);
+
+    editor.setCorrectionState({ enabled: true, blocks });
+    assert.equal(doubleClick(), false);
+    assert.equal(valueCell().getAttribute('contenteditable'), 'true');
+    toolbar.querySelector('.mktero-correction-editor-cancel').click();
+
+    editor.setCorrectionState({ enabled: false, blocks });
+    assert.equal(doubleClick(), true);
+    assert.equal(bubbled, 2);
+    assert.equal(toolbar.hidden, true);
+    dispatchKey(valueCell(), window, 'Enter');
+    assert.equal(valueCell().getAttribute('contenteditable'), 'true');
+    toolbar.querySelector('.mktero-correction-editor-cancel').click();
+
+    const cell = valueCell();
+    doubleClickCorrection = true;
+    assert.equal(doubleClick(), false);
+    assert.equal(valueCell(), cell);
+    cell.textContent = '43';
+    cell.dispatchEvent(new window.Event('input', { bubbles: true }));
+    doubleClickCorrection = false;
+    assert.equal(cell.getAttribute('contenteditable'), 'true');
+    toolbar.querySelector('.mktero-correction-editor-save').click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(submissions, [{
+        blockID: 'scores', replacementMarkdown: '| Name | Value |\n| --- | --- |\n| Score | 43 |',
+    }]);
+    assert.equal(doubleClick(), true);
 });
 
 test('commits a rendered GFM table cell directly from read-only mode', async () => {
@@ -4396,6 +4543,7 @@ test('commits a rendered GFM table cell directly from read-only mode', async () 
     const editor = createInlineMarkdownEditor({
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async correction => commits.push(correction),
     });
     editor.setCorrectionState({
@@ -4774,6 +4922,7 @@ test('does not open a text correction while a table edit is active', () => {
     const editor = createInlineMarkdownEditor({
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async () => {},
     });
     editor.setCorrectionState({
@@ -7846,6 +7995,7 @@ test('does not start correction from the image preview stage', () => {
         parent: document.querySelector('#editor'),
         initialMarkdown: markdown,
         resolveImageURL: () => 'blob:mktero-preview-figure',
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async () => {},
     });
     editor.setCorrectionState({
@@ -12098,6 +12248,7 @@ test('editing a paragraph hides its footnote link and does not break the note', 
     );
     const paragraphEnd = markdown.indexOf('\n');
     const { dom, document, editor, view, window } = createFootnoteEditor(markdown, {
+        isDoubleClickCorrectionEnabled: () => true,
         onCommitCorrection: async () => {},
     });
     editor.setCorrectionState({

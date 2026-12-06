@@ -34,6 +34,7 @@ Use the lightning icon (`Test connection`) next to the AI provider to validate a
 | Body text font and size | Optional | Choose the reading font and a 14–28 px body size |
 | Line height, column width, and alignment | Optional | Choose tight/standard/loose spacing, a narrow/standard/wide measure, and left-aligned or justified text. Left aligned is the default. The column follows the window width, up to 45rem (narrow), 80rem (standard), or 120rem (wide). Text, figures, tables, and code share that width |
 | PDF source thumbnail | Optional, on by default | Show a live PDF crop of the current paragraph. The same switch is in the reader's `Typography` panel |
+| Double-click to correct while reading | Optional, off by default | Enable to open a correction by double-clicking text or an editable table cell while reading. Changes apply to open Markdown tabs |
 
 For controls inside the reader, see [Adjust the reading view](./reading.md#adjust-the-reading-view).
 

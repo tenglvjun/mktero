@@ -88,6 +88,8 @@ To collect the PDF's annotations, choose `Add Note from Annotations` in the `Ann
 
 ## Correct recognition errors
 
+By default, a double-click selects a word while reading. Turn on `Double-click to correct while reading` under `General` in Mktero settings to edit a paragraph, heading, or editable GFM table cell with a double-click during reading. You can also press `F2` or `Enter` when focused on editable text or a cell.
+
 1. In the document actions menu (`⋯` at the end of the toolbar), choose `Manage corrections`. A banner below the toolbar explains the controls.
 2. Double-click an existing paragraph, heading, or GFM table cell to edit it. Choose `Save changes`, or discard the edit with `Escape` or `Cancel`.
 3. In correction mode, existing paragraphs and headings can also be deleted and restored.

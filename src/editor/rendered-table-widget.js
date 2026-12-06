@@ -41,6 +41,7 @@ export class RenderedTableWidget extends WidgetType {
         annotations = [],
         correctionBlock = null,
         correctionManagementEnabled = false,
+        canStartCorrectionOnDoubleClick = () => correctionManagementEnabled,
         corrected = false,
         translationPresentation = {},
         commitCorrection,
@@ -69,6 +70,7 @@ export class RenderedTableWidget extends WidgetType {
         this.annotationKey = JSON.stringify(annotations);
         this.correctionBlock = correctionBlock;
         this.correctionManagementEnabled = correctionManagementEnabled;
+        this.canStartCorrectionOnDoubleClick = canStartCorrectionOnDoubleClick;
         this.corrected = corrected;
         this.translationPresentation = normalizeTranslationPresentation(
             translationPresentation
@@ -363,7 +365,8 @@ export class RenderedTableWidget extends WidgetType {
             return true;
         };
         cell.addEventListener('dblclick', event => {
-            if (isCorrectionInteractionTarget(event.target)) return;
+            if (isCorrectionInteractionTarget(event.target)
+                || !this.canStartCorrectionOnDoubleClick()) return;
             event.preventDefault();
             event.stopPropagation();
             begin();

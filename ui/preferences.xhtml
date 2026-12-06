@@ -164,6 +164,25 @@
             </html:label>
 
             <html:label class="mktero-setting-row mktero-switch-row"
+                        for="mktero-reader-double-click-correction">
+                <html:span class="mktero-setting-copy">
+                    <html:strong id="mktero-reader-double-click-correction-label"
+                                 data-i18n="preferences.reader.doubleClickCorrectionLabel"></html:strong>
+                    <html:small id="mktero-reader-double-click-correction-help"
+                                data-i18n="preferences.reader.doubleClickCorrectionHelp"></html:small>
+                </html:span>
+                <html:span class="mktero-switch-control">
+                    <html:input id="mktero-reader-double-click-correction"
+                                class="mktero-switch-input"
+                                type="checkbox"
+                                role="switch"
+                                aria-labelledby="mktero-reader-double-click-correction-label"
+                                aria-describedby="mktero-reader-double-click-correction-help" />
+                    <html:span class="mktero-switch" aria-hidden="true"></html:span>
+                </html:span>
+            </html:label>
+
+            <html:label class="mktero-setting-row mktero-switch-row"
                         for="mktero-translation-attachment-sync">
                 <html:span class="mktero-setting-copy">
                     <html:strong data-i18n="preferences.translationSync.label"></html:strong>
