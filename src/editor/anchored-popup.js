@@ -176,6 +176,16 @@ export function createAnchoredPopup(parent, {
         isOpen() {
             return Boolean(popup);
         },
+        focusFirstControl() {
+            if (!popup) return false;
+            const root = popup.getRootNode();
+            for (const control of popup.querySelectorAll('button:not([disabled]), [tabindex="0"]')) {
+                if (control.closest('[hidden]') || control.tabIndex < 0) continue;
+                control.focus({ preventScroll: true });
+                if (root.activeElement === control) return true;
+            }
+            return false;
+        },
         contains(element) {
             return Boolean(element && popup?.contains(element));
         },

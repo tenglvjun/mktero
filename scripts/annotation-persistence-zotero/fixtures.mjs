@@ -77,11 +77,12 @@ export async function prepareFixtures(run, profile) {
         const cacheKey = await createMarkdownCacheKey(initialPDF, { parserProfile: MISTRAL_PARSER_PROFILE_ID });
         const recoveryCacheKey = await createMarkdownCacheKey(pdf, { parserProfile: MISTRAL_PARSER_PROFILE_ID });
         fixtures.push({ label, pages, text, markdown, pdfPath, cacheKey, recoveryCacheKey, recoveryPath,
+            annotationType: label === 'retain' ? 'underline' : 'highlight',
             geometry: { width: portrait ? 600 : 900, height: portrait ? 840 : 180, baseline: portrait ? 600 : 120 },
             notice: portrait ? NOTICE_LINES : [],
             comment: `Persisted ${label} comment: page one keeps this text after recoloring and restart.`,
             ...(label === 'retain' ? {
-                editedComment: 'Edited after PDF synchronization: only the selected primary highlight receives this replacement comment.',
+                editedComment: 'Edited after PDF synchronization: only the selected primary annotation receives this replacement comment.',
             } : {}) });
     }
     const captionLines = [

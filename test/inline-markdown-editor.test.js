@@ -12575,6 +12575,44 @@ test('keeps an open selection popup when an annotation refresh keeps the Markdow
     dom.window.close();
 });
 
+test('keeps newer annotation actions open when an earlier recolor refreshes the reader', async t => {
+    const dom = new JSDOM('<!doctype html><div id="editor"></div><button id="first"></button><button id="second"></button>', {
+        pretendToBeVisual: true,
+    });
+    const { document } = dom.window;
+    const markdown = 'Important result.';
+    const first = refreshedAnnotationOverlay().matched[0];
+    const second = { ...first, id: 'LINE0002', type: 'underline' };
+    let finishRecolor;
+    const pending = new Promise(resolve => { finishRecolor = resolve; });
+    const editor = createInlineMarkdownEditor({
+        parent: document.querySelector('#editor'),
+        initialMarkdown: markdown,
+        async changeAnnotationColor(annotationID, color) {
+            assert.equal(annotationID, first.id);
+            await pending;
+            editor.setDocument({ markdown, annotationOverlay: {
+                matched: [{ ...first, color }, { ...second }], unmatched: [],
+            } });
+        },
+    });
+    t.after(() => { editor.destroy(); dom.window.close(); });
+    editor.setDocument({ markdown, annotationOverlay: { matched: [first, second], unmatched: [] } });
+    editor.openAnnotationActions({ anchor: document.querySelector('#first'), annotation: first });
+    document.querySelector('[data-color="#ff6666"]').click();
+    editor.openAnnotationActions({ anchor: document.querySelector('#second'), annotation: second });
+    const actions = document.querySelector('.mktero-annotation-popup');
+    assert.ok(actions);
+
+    finishRecolor();
+    await settle();
+    assert.equal(document.querySelector('.mktero-annotation-popup'), actions);
+    assert.equal(actions.querySelector('[aria-pressed="true"]').dataset.color, second.color);
+
+    editor.setDocument({ markdown, annotationOverlay: { matched: [first], unmatched: [] } });
+    assert.equal(document.querySelector('.mktero-annotation-popup'), null);
+});
+
 test('reports a highlight failure when its selection popup already closed', async () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
@@ -12788,7 +12826,7 @@ test('explains that a translated-only comparison selection has no actions', () =
     );
     assert.equal(
         document.querySelector('.mktero-annotation-selection-hint')?.textContent,
-        'Highlights, comments and translation work on the original text only.'
+        'Annotations and translation need original text.'
     );
 
     editor.destroy();
@@ -13691,6 +13729,9 @@ for (const translationView of ['compare', 'translated']) {
             'Original second sentence.'
         );
         assert.equal(created.length, 0);
+        if (!compare) {
+            preview.querySelector('[data-action="annotation-type-underline"]').click();
+        }
         const button = preview.querySelector('[data-color="#ffd400"]');
         assert.equal(button.disabled, false);
         button.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
@@ -13703,6 +13744,7 @@ for (const translationView of ['compare', 'translated']) {
             to: source.length,
         }]);
         assert.equal(created[0].annotation.text, 'Original second sentence.');
+        assert.equal(created[0].annotation.type, compare ? 'highlight' : 'underline');
         assert.deepEqual(created[0].selectionContext, {
             side: 'source',
             rangesAreSource: true,

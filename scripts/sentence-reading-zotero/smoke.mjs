@@ -213,7 +213,7 @@ export async function runSmoke(config) {
             }, ambiguous ? 'local-only annotation with retry' : 'Zotero PDF highlight with matching sidebar ID');
             const normalize = text => String(text).replace(/\s+/g, ' ').trim();
             if (mixed) {
-                await wait(() => /Highlighted 1 .*1 skipped|已高亮 1 处，另有 1 段/u.test(status.textContent)
+                await wait(() => /Annotated 1 .*1 skipped|已标注 1 处，另有 1 段/u.test(status.textContent)
                     && /Zotero PDF/u.test(status.textContent), 'partial-save counts and PDF confirmation');
             }
             check(saved.type === 'highlight' && saved.color?.toLowerCase() === '#ffd400'

@@ -76,6 +76,7 @@ export function createAnnotationPopup(parent, {
     let activeSelectionTranslationCancel = null;
     let saveNoteBeforeDismiss = null;
     let selectionHintOpen = false;
+    let actionsAnnotation = null;
     // A live region inserted together with its text may never be announced.
     // This one exists for the popup's whole life, so a hint only changes the
     // text of a region the screen reader already tracks.
@@ -101,6 +102,10 @@ export function createAnnotationPopup(parent, {
     const isSelectionHintOpen = () => (
         selectionHintOpen && anchoredPopup.isOpen()
     );
+    const keepActionsOnRefresh = overlay => Boolean(actionsAnnotation && (
+        overlay?.matched?.some(annotation => sameActionTarget(actionsAnnotation, annotation))
+        || overlay?.unmatched?.some(annotation => sameActionTarget(actionsAnnotation, annotation))
+    ));
 
     const cancelActiveSelectionTranslation = () => {
         const cancel = activeSelectionTranslationCancel;
@@ -231,12 +236,14 @@ export function createAnnotationPopup(parent, {
     const renderSelectionActions = ({ document, close, reposition }, {
         anchor, selection, selectionContext, copyTarget, sourceLocation,
         canCopySource, onOpenNote, originalResult, getTranslationMath, canAnnotate = true, registerPopupCancel,
+        annotationTypeState = { type: 'highlight' },
     }) => {
         popupGeneration++;
         const annotation = selection && {
             ...selection, source: 'markdown', type: 'highlight', comment: '', color: '#ffd400',
         };
         return createMarkdownSelectionActions(document, annotation, t, {
+            annotationTypeState,
             selectionContext,
             createMarkdownAnnotation: annotation && canAnnotate && typeof createMarkdownAnnotation === 'function'
                 ? draft => createMarkdownAnnotation(draft, selectionContext) : undefined,
@@ -262,11 +269,11 @@ export function createAnnotationPopup(parent, {
                     state: annotation ? noteState(addToNoteState, null) : { status: 'hidden' },
                     run: targetIdentity => addSelectionToNote(annotation, selectionContext, targetIdentity),
                 } : undefined,
-            openNote() {
+            openNote(type) {
                 if (!annotation) return;
                 onOpenNote?.();
                 close();
-                openDraftNote({ anchor, annotation, selectionContext });
+                openDraftNote({ anchor, annotation: { ...annotation, type }, selectionContext });
             },
             originalResult, close, reposition, onDetachedActionError,
         });
@@ -317,14 +324,17 @@ export function createAnnotationPopup(parent, {
         selectionHintOpen = anchoredPopup.isOpen();
         if (selectionHintOpen) status.textContent = message;
     };
-    const openActions = ({ anchor, annotation, focus = false }) => {
+    const openActions = ({ anchor, annotation, focus = false, keepOnRefresh = false }) => {
         if (!annotation) return;
         cancelScheduledOpen();
+        const canReportNavigationError = typeof onSourceNavigationError === 'function';
         openPopup({
             anchor,
             label: t('annotation.actions'),
             popupClassName: 'mktero-annotation-popup--actions',
+            onClose: () => { actionsAnnotation = null; },
             renderContent({ document, close, reposition }) {
+                actionsAnnotation = keepOnRefresh ? annotation : null;
                 return createAnnotationActions(document, annotation, t, {
                     changeAnnotationColor,
                     deleteAnnotation,
@@ -347,6 +357,8 @@ export function createAnnotationPopup(parent, {
                             }
                         }
                         : undefined,
+                    viewInPDFReportsErrors: canReportNavigationError,
+                    onDetachedActionError,
                     close,
                     reposition,
                 });
@@ -385,12 +397,30 @@ export function createAnnotationPopup(parent, {
         isSelectionOpen,
         isSelectionHintOpen,
         isNoteOpen,
+        keepActionsOnRefresh,
+        focusSelection: () => isSelectionOpen() && anchoredPopup.focusFirstControl(),
         contains: anchoredPopup.contains,
         destroy() {
             close();
             status.remove();
         },
     };
+}
+
+function sameActionTarget(previous, annotation) {
+    if (previous === annotation) return true;
+    if (!annotation || previous.id !== annotation.id
+        || previous.source !== annotation.source
+        || previous.type !== annotation.type
+        || previous.text !== annotation.text
+        || previous.color !== annotation.color
+        || previous.comment !== annotation.comment
+        || annotationPageLabel(previous) !== annotationPageLabel(annotation)) return false;
+    const previousRanges = previous.ranges || [];
+    const ranges = annotation.ranges || [];
+    return previousRanges.length === ranges.length && previousRanges.every((range, index) => (
+        range.from === ranges[index].from && range.to === ranges[index].to
+    ));
 }
 
 function createVisuallyHiddenStatus(document) {
@@ -545,8 +575,8 @@ function createAnnotationNoteEditor(
     form.addEventListener('submit', save);
     saveButton.addEventListener('click', save);
     // Dismissing the editor without Save keeps what the reader typed, but an
-    // untouched editor writes nothing. A new draft is otherwise saved as a
-    // highlight with no note, which nobody asked for by clicking away.
+    // untouched editor writes nothing. A new draft would otherwise create
+    // an annotation when the reader clicks away.
     const storedComment = String(annotation.comment || '').trim();
     const saveIfChanged = () => {
         const draft = input.value.trim();
@@ -561,6 +591,7 @@ function createMarkdownSelectionActions(
     annotation,
     translate,
     {
+        annotationTypeState,
         createMarkdownAnnotation,
         selectionContext,
         translateSelection,
@@ -733,9 +764,7 @@ function createMarkdownSelectionActions(
         reposition?.();
     };
 
-    // A pending action (a highlight create) and a running translation each
-    // keep the controls disabled. A translation that finishes first must not
-    // re-enable a color that would create the same highlight twice.
+    // A translation that finishes during a save must not re-enable its controls.
     let actionPending = false;
     let translationBusy = false;
     const syncControlsDisabled = () => {
@@ -882,25 +911,9 @@ function createMarkdownSelectionActions(
             if (content.isConnected) close?.();
         }
         catch (cause) {
-            if (!content.isConnected) {
-                // A refresh or an outside click closed this popup while the
-                // action ran. Its error element is detached, so the failure
-                // has to be shown somewhere the reader can still see.
-                // An action that already logged its failure passes no
-                // error, so the reader sees the message without a second log.
-                onDetachedActionError?.(
-                    annotationErrorKey(cause, errorKey),
-                    errorReported ? undefined : cause
-                );
-                return;
-            }
-            error.textContent = annotationErrorMessage(
-                cause,
-                translate,
-                errorKey
-            );
-            error.hidden = false;
-            reposition?.();
+            reportActionError(content, error, cause, errorKey, {
+                translate, reposition, onDetachedActionError, errorReported,
+            });
         }
         finally {
             actionPending = false;
@@ -913,26 +926,62 @@ function createMarkdownSelectionActions(
         const palette = document.createElementNS(XHTML_NAMESPACE, 'div');
         palette.className = 'mktero-annotation-color-palette';
         palette.setAttribute('role', 'group');
-        palette.setAttribute('aria-label', translate('annotation.addHighlight'));
+        const swatches = [];
         for (const option of ZOTERO_ANNOTATION_COLORS) {
             const button = document.createElementNS(XHTML_NAMESPACE, 'button');
             button.className = 'mktero-annotation-color-button';
             button.type = 'button';
             button.dataset.color = option.value;
             button.style.setProperty('--mktero-annotation-color', option.value);
-            button.setAttribute('aria-label', translate('annotation.highlightColor', {
-                color: translate(`annotation.color.${option.name}`),
-            }));
-            button.setAttribute('title', translate('annotation.highlightColor', {
-                color: translate(`annotation.color.${option.name}`),
-            }));
             button.disabled = !canCreate;
             button.addEventListener('click', () => run(() => (
-                createMarkdownAnnotation({ ...annotation, color: option.value })
+                createMarkdownAnnotation({ ...annotation, type: annotationTypeState.type, color: option.value })
             ), 'annotation.createFailed'));
             controls.push({ button, enabled: canCreate });
+            swatches.push({ button, color: translate(`annotation.color.${option.name}`) });
             palette.appendChild(button);
         }
+        const updateType = () => {
+            const { type } = annotationTypeState;
+            palette.dataset.annotationType = type;
+            palette.setAttribute('aria-label', translate(type === 'underline'
+                ? 'annotation.addUnderline' : 'annotation.addHighlight'));
+            for (const { button, color } of swatches) {
+                const label = translate(`annotation.${type}Color`, { color });
+                button.setAttribute('aria-label', label);
+                button.setAttribute('title', label);
+            }
+        };
+        if (canCreate) {
+            const picker = document.createElementNS(XHTML_NAMESPACE, 'div');
+            picker.className = 'mktero-annotation-type-picker';
+            picker.setAttribute('role', 'group');
+            picker.setAttribute('aria-label', translate('annotation.type'));
+            for (const type of ['highlight', 'underline']) {
+                const button = document.createElementNS(XHTML_NAMESPACE, 'button');
+                button.type = 'button';
+                button.dataset.action = `annotation-type-${type}`;
+                const label = translate(`annotation.type.${type}`);
+                button.textContent = label;
+                button.setAttribute('aria-label', label);
+                button.setAttribute('aria-pressed', String(type === annotationTypeState.type));
+                // Pointer interaction keeps the native selection anchored in the reader.
+                button.addEventListener('mousedown', event => {
+                    if (event.button === 0) event.preventDefault();
+                });
+                button.addEventListener('click', () => {
+                    annotationTypeState.type = type;
+                    for (const choice of picker.children) {
+                        choice.setAttribute('aria-pressed', String(choice === button));
+                    }
+                    updateType();
+                });
+                controls.push({ button, enabled: true });
+                picker.appendChild(button);
+            }
+            toolbar.appendChild(picker);
+        }
+        updateType();
         toolbar.appendChild(palette);
 
         const noteButton = document.createElementNS(XHTML_NAMESPACE, 'button');
@@ -948,7 +997,7 @@ function createMarkdownSelectionActions(
             { className: 'mktero-annotation-note-action-icon', size: 16 }
         ));
         noteButton.addEventListener('click', () => {
-            if (content.isConnected && !noteButton.disabled) openNote();
+            if (content.isConnected && !noteButton.disabled) openNote(annotationTypeState.type);
         });
         controls.push({ button: noteButton, enabled: canCreate });
         toolbar.appendChild(noteButton);
@@ -1081,6 +1130,8 @@ function createAnnotationActions(
         openNote,
         addToNote,
         viewInPDF,
+        viewInPDFReportsErrors,
+        onDetachedActionError,
         close,
         reposition,
     }
@@ -1099,24 +1150,25 @@ function createAnnotationActions(
     error.setAttribute('aria-live', 'polite');
     error.hidden = true;
 
-    const run = async (action, errorKey = 'annotation.actionFailed') => {
-        for (const control of controls) control.disabled = true;
+    let actionPending = false;
+    const run = async (action, errorKey = 'annotation.actionFailed', { errorReported = false } = {}) => {
+        if (actionPending || !content.isConnected) return;
+        actionPending = true;
+        const enabled = controls.filter(control => !control.disabled);
+        for (const control of enabled) control.disabled = true;
         error.hidden = true;
         try {
             await action();
-            close?.();
+            if (content.isConnected) close?.();
         }
         catch (cause) {
-            error.textContent = annotationErrorMessage(
-                cause,
-                translate,
-                errorKey
-            );
-            error.hidden = false;
-            reposition?.();
+            reportActionError(content, error, cause, errorKey, {
+                translate, reposition, onDetachedActionError, errorReported,
+            });
         }
         finally {
-            for (const control of controls) control.disabled = false;
+            actionPending = false;
+            for (const control of enabled) control.disabled = false;
         }
     };
 
@@ -1152,7 +1204,10 @@ function createAnnotationActions(
         LUCIDE_ICONS.messageSquarePlus,
         { className: 'mktero-annotation-note-action-icon', size: 16 }
     ));
-    noteButton.addEventListener('click', openNote);
+    noteButton.addEventListener('click', () => {
+        if (content.isConnected && !actionPending) openNote();
+    });
+    controls.push(noteButton);
     content.appendChild(noteButton);
 
     const addToNoteButton = createAddToNoteButton(document, translate, addToNote, {
@@ -1185,7 +1240,8 @@ function createAnnotationActions(
         ));
         sourceButton.addEventListener('click', () => run(
             viewInPDF,
-            'source.navigationFailed'
+            'source.navigationFailed',
+            { errorReported: viewInPDFReportsErrors }
         ));
         controls.push(sourceButton);
         content.appendChild(sourceButton);
@@ -1268,4 +1324,19 @@ function annotationErrorKey(error, fallbackKey) {
 
 function annotationErrorMessage(error, translate, fallbackKey) {
     return translate(annotationErrorKey(error, fallbackKey));
+}
+
+function reportActionError(content, status, error, fallbackKey, {
+    translate, reposition, onDetachedActionError, errorReported,
+}) {
+    const key = annotationErrorKey(error, fallbackKey);
+    if (!content.isConnected) {
+        // The toolbar can show a detached popup's failure. Skip logging if
+        // the action's own handler already logged it.
+        onDetachedActionError?.(key, errorReported ? undefined : error);
+        return;
+    }
+    status.textContent = translate(key);
+    status.hidden = false;
+    reposition?.();
 }

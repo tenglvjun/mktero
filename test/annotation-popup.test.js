@@ -41,6 +41,44 @@ const colorButtons = parent => [
     ...parent.querySelectorAll('.mktero-annotation-color-button'),
 ];
 
+test('switches the selected annotation type for color and comment saves and defaults each new selection to highlight', async t => {
+    const saved = [];
+    const { dom, parent, popup, openSelection } = createPopupFixture({
+        createMarkdownAnnotation: async draft => { saved.push(draft); },
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+
+    openSelection();
+    const underline = parent.querySelector('button[aria-label="Underline"]');
+    assert.ok(underline);
+    underline.focus();
+    underline.click();
+    assert.equal(underline.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(saved, []);
+    const blue = parent.querySelector('button[aria-label="Underline in Blue"]');
+    assert.ok(blue);
+    blue.click();
+    await flush();
+    assert.deepEqual(saved.map(({ type, color }) => ({ type, color })), [
+        { type: 'underline', color: '#2ea8e5' },
+    ]);
+
+    openSelection();
+    assert.equal(parent.querySelector('button[aria-label="Highlight"]').getAttribute('aria-pressed'), 'true');
+    colorButtons(parent)[0].click();
+    await flush();
+    assert.equal(saved[1]?.type, 'highlight');
+
+    openSelection();
+    parent.querySelector('button[aria-label="Underline"]').click();
+    parent.querySelector('button[aria-label="Add comment"]').click();
+    parent.querySelector('textarea').value = 'Check this term';
+    parent.querySelector('button[type="submit"]').click();
+    await flush();
+    assert.equal(saved[2]?.type, 'underline');
+    assert.equal(saved[2]?.comment, 'Check this term');
+});
+
 test('typesets completed streamed math and retains literal text when the stream ends early', async t => {
     const request = deferred();
     let emit;
@@ -189,7 +227,7 @@ test('shows a localized hint when a selection has no original text', () => {
     assert.ok(hint);
     assert.equal(
         hint.textContent,
-        'Highlights, comments and translation work on the original text only.'
+        'Annotations and translation need original text.'
     );
     assert.equal(
         parent.querySelector('.mktero-markdown-selection-actions'),
@@ -224,7 +262,7 @@ test('announces the original-text hint through a status region that already exis
     );
     assert.equal(
         status.textContent,
-        'Highlights, comments and translation work on the original text only.'
+        'Annotations and translation need original text.'
     );
     assert.equal(
         parent.querySelector('.mktero-annotation-selection-hint')
@@ -270,6 +308,54 @@ test('keeps a newer popup open when an older draft note save finishes', async ()
 
     popup.destroy();
     dom.window.close();
+});
+
+test('restores only available annotation actions after a color change fails', async t => {
+    const pending = deferred();
+    const { dom, parent, anchor, popup } = createPopupFixture({
+        changeAnnotationColor: () => pending.promise,
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+    popup.openActions({ anchor, annotation: { id: 'LINE0001', type: 'underline' } });
+    const comment = parent.querySelector('[data-action="add-note"]');
+    const remove = parent.querySelector('.mktero-annotation-delete-button');
+    assert.equal(remove.disabled, true);
+    colorButtons(parent)[0].click();
+    assert.equal(comment.disabled, true);
+    comment.click();
+    assert.equal(popup.isNoteOpen(), false);
+
+    pending.reject(new Error('Color change failed'));
+    await flush();
+    assert.equal(comment.disabled, false);
+    assert.equal(remove.disabled, true);
+    assert.equal(parent.querySelector('.mktero-annotation-action-error').hidden, false);
+});
+
+test('reports a detached PDF navigation failure without logging it again', async t => {
+    const pending = deferred();
+    const logged = [];
+    const reported = [];
+    const { dom, parent, anchor, popup, openSelection } = createPopupFixture({
+        openAnnotationInPDF: () => pending.promise,
+        onSourceNavigationError: error => logged.push(error),
+        onDetachedActionError: (key, error) => {
+            reported.push(key);
+            if (error) logged.push(error);
+        },
+    });
+    t.after(() => { popup.destroy(); dom.window.close(); });
+    popup.openActions({ anchor, annotation: { id: 'LINE0001', type: 'underline' } });
+    parent.querySelector('[data-action="view-in-pdf"]').click();
+    popup.close();
+    openSelection();
+
+    const failure = new Error('PDF navigation failed');
+    pending.reject(failure);
+    await flush();
+    assert.deepEqual(logged, [failure]);
+    assert.deepEqual(reported, ['source.navigationFailed']);
+    assert.equal(popup.isSelectionOpen(), true);
 });
 
 test('logs a PDF source failure once after its popup was closed', async () => {
@@ -323,7 +409,7 @@ test('shows a localized message for a selection with too many segments', async (
     assert.equal(error.hidden, false);
     assert.equal(
         error.textContent,
-        'This selection has too many separate parts to highlight. Select a shorter passage.'
+        'This selection has too many separate parts to annotate. Select a shorter passage.'
     );
 
     popup.destroy();

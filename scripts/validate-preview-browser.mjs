@@ -168,7 +168,7 @@ async function runPlaywright(name, playwright) {
         const main = await open();
         await screenshot(main.page, 'reader-en-1280');
         report.selfTest = await main.page.evaluate(() => window.__mkteroPreview.selfTest());
-        report.interactions = await runInteractions(main.page);
+        report.interactions = await runInteractions(main.page, engine);
         await screenshot(main.page, 'after-interactions');
         for (const tab of ['library', 'pdf']) {
             await main.page.evaluate(value => window.__mkteroPreview.shell.activate(value), tab);
@@ -276,8 +276,10 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
 
 // Real pointer, wheel and keyboard input, which the in-page self-test cannot
 // produce.
-async function runInteractions(page) {
+async function runInteractions(page, engine) {
     const results = [];
+    // macOS WebKit uses Option-Tab for sequential focus on buttons.
+    const tabToButton = process.platform === 'darwin' && engine === 'webkit' ? 'Alt+Tab' : 'Tab';
     const step = async (name, run) => {
         try {
             results.push({ name, passed: true, detail: await run() });
@@ -452,9 +454,9 @@ async function runInteractions(page) {
         return { notesBefore, notesAfter: await page.locator('.markdown-note-item').count(), selection };
     });
 
-    for (const { name, text, backward } of [
-        { name: 'reverse-body-highlight', text: 'Learned layout models', backward: true },
-        { name: 'forward-caption-highlight', text: 'Paragraph-order error by page layout.', backward: false },
+    for (const { name, text, backward, type = 'highlight', keyboard = false } of [
+        { name: 'reverse-body-keyboard-underline', text: 'Learned layout models', backward: true, type: 'underline', keyboard: true },
+        { name: 'forward-caption-underline', text: 'Paragraph-order error by page layout.', backward: false, type: 'underline' },
         { name: 'reverse-caption-highlight', text: 'methods widens as layouts become less regular.', backward: true },
     ]) {
         await step(name, async () => {
@@ -480,22 +482,32 @@ async function runInteractions(page) {
             }));
             const selected = await page.evaluate(() => document.getSelection()?.toString());
             if (selected !== text) throw new Error(`Wrong native selection: ${JSON.stringify(selected)}`);
-            await toolbar.locator('.mktero-annotation-color-button').first().click();
+            if (keyboard) await saveUnderlineWithKeyboard(page, toolbar, tabToButton);
+            else {
+                if (type === 'underline') {
+                    await toolbar.locator('[data-action="annotation-type-underline"]').click();
+                }
+                await toolbar.locator('.mktero-annotation-color-button').first().click();
+            }
             await page.waitForFunction(previous => window.__mkteroPreview.model.annotationOverlay.matched
                 .some(annotation => !previous.includes(annotation.id)), before, { timeout: 3000 });
             const saved = await page.evaluate(({ previous, text }) => {
                 const model = window.__mkteroPreview.model;
                 return {
                     annotations: model.annotationOverlay.matched.filter(annotation => !previous.includes(annotation.id))
-                        .map(annotation => ({ text: annotation.text, ranges: annotation.ranges })),
+                        .map(({ id, type, text, ranges }) => ({ id, type, text, ranges })),
                     expectedRange: { from: model.markdown.indexOf(text), to: model.markdown.indexOf(text) + text.length },
                 };
             }, { previous: before, text });
             if (saved.annotations.length !== 1 || saved.annotations[0].text !== text
+                || saved.annotations[0].type !== type
                 || JSON.stringify(saved.annotations[0].ranges) !== JSON.stringify([saved.expectedRange])) {
-                throw new Error(`Highlight differs from its source selection: ${JSON.stringify(saved)}`);
+                throw new Error(`Annotation differs from its source selection: ${JSON.stringify(saved)}`);
             }
-            return { text, backward, ranges: saved.annotations[0].ranges };
+            const annotation = saved.annotations[0];
+            const decoration = page.locator(`.cm-content .cm-mktero-pdf-annotation--${type}[data-annotation-id="${annotation.id}"]`).first();
+            await decoration.waitFor({ state: 'visible', timeout: 3000 });
+            return { text, type, backward, ranges: annotation.ranges };
         });
     }
 
@@ -591,13 +603,64 @@ async function runInteractions(page) {
         await page.waitForTimeout(250);
         return { returned: await page.evaluate(() => window.__mkteroPreview.shell.activeTab) };
     });
+
+    await step('translated-keyboard-underline', async () => {
+        const text = '科学 PDF 以定位后的字形保存文字';
+        const original = 'Scientific PDFs store text as positioned glyphs, not as an ordered stream.';
+        const before = await page.evaluate(() => {
+            const { model } = window.__mkteroPreview;
+            model.onSetTranslationView('translated');
+            return model.annotationOverlay.matched.map(annotation => annotation.id);
+        });
+        try {
+            const rect = await textRect(page, text, { center: true });
+            if (!rect?.inset) throw new Error('The translated selection is outside the reading viewport');
+            await page.mouse.move(rect.x0, rect.y0);
+            await page.mouse.down();
+            await page.mouse.move(rect.x1, rect.y1, { steps: 8 });
+            await page.mouse.up();
+            const popup = page.locator('.mktero-translation-source-popup');
+            await popup.waitFor({ state: 'visible', timeout: 3000 });
+            await saveUnderlineWithKeyboard(page, popup, tabToButton);
+            await page.waitForFunction(previous => window.__mkteroPreview.model.annotationOverlay.matched
+                .some(annotation => !previous.includes(annotation.id)), before, { timeout: 3000 });
+            const saved = await page.evaluate(previous => window.__mkteroPreview.model.annotationOverlay.matched
+                .filter(annotation => !previous.includes(annotation.id))
+                .map(({ text, type }) => ({ text, type })), before);
+            if (saved.length !== 1 || saved[0].text !== original || saved[0].type !== 'underline') {
+                throw new Error(`Translated underline did not save the original sentence: ${JSON.stringify(saved)}`);
+            }
+            return saved[0];
+        }
+        finally {
+            await page.evaluate(() => window.__mkteroPreview.model.onSetTranslationView('original'));
+        }
+    });
     return results;
+}
+
+async function saveUnderlineWithKeyboard(page, popup, tabToButton) {
+    const expectFocus = async selector => {
+        const control = popup.locator(selector).first();
+        if (!await control.evaluate(node => node.getRootNode().activeElement === node, undefined, { timeout: 2000 })) {
+            const focus = await page.evaluate(() => window.__mkteroPreview.view.host.shadowRoot.activeElement?.outerHTML.slice(0, 250));
+            throw new Error(`Tab did not reach ${selector}; focus is ${focus}`);
+        }
+    };
+    await page.keyboard.press('Tab');
+    await expectFocus('[data-action="annotation-type-highlight"]');
+    await page.keyboard.press(tabToButton);
+    await expectFocus('[data-action="annotation-type-underline"]');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press(tabToButton);
+    await expectFocus('.mktero-annotation-color-button');
+    await page.keyboard.press('Enter');
 }
 
 async function textRect(page, text, { center = false, navigate = true } = {}) {
     const rect = await page.evaluate(async ({ needle, center, navigate }) => {
         const preview = window.__mkteroPreview;
-        const offset = preview.model.markdown.indexOf(needle);
+        const offset = preview.view.editor.getMarkdown().indexOf(needle);
         if (navigate) {
             preview.view.editor.scrollToOffset(Math.max(0, offset - (center ? 0 : 260)), {
                 align: center ? 'center' : 'start',

@@ -85,6 +85,6 @@ reading position, and forced reparsing, see
 | Import a supported result already parsed by llm-for-zotero | [Import a local result](./conversion.md#import-a-local-llm-for-zotero-result) |
 | Check which items have readable Markdown | [Markdown availability](./conversion.md#see-which-items-already-have-markdown) |
 | Navigate, change the reading view, or translate | [Reading](./reading.md) |
-| Highlight, write Zotero notes, or correct recognition errors | [Annotations, notes, and corrections](./annotations.md) |
+| Annotate with highlights and underlines, write Zotero notes, or correct recognition errors | [Annotations, notes, and corrections](./annotations.md) |
 | Import a reference, save a snapshot, or export to a folder or Obsidian | [References and export](./references-and-export.md) |
 | Understand what cleanup retains or removes | [Local cache cleanup](./conversion.md#local-cache-cleanup) |

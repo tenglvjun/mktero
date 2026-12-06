@@ -6,7 +6,7 @@ This page groups the limits of conversion, reading, annotations, and local data.
 
 ## PDFs and conversion
 
-- Only local PDF attachments are supported. A scanned PDF may convert through OCR but still lacks the text layer needed for precise Zotero highlights.
+- Only local PDF attachments are supported. Scanned pages can be converted through OCR. Precise Zotero text annotations need a PDF text layer.
 - Hosted Mktero conversion and MinerU cloud accept at most 200 pages per PDF. Longer PDFs stop before upload, with a message to split the PDF or choose another provider. Cached Markdown and corrections still open.
 - The page count is read on this computer. If it cannot be read, as with an encrypted PDF, the PDF is sent and the service decides. Local MinerU and Mistral are not checked.
 
@@ -36,7 +36,7 @@ See [import retention and fallback rules](#local-llm-for-zotero-imports-1) befor
 
 - Markdown selections are matched against the PDF's text layer. Badly extracted text beyond the tolerated edit budget, scanned pages without a text layer, and repeated passages that context cannot separate stay as local Markdown annotations and can be retried.
 - Mktero displays text highlights and underlines. It does not display standalone note annotations, image/area annotations, or ink annotations.
-- `Add to Note` needs a PDF position. It refuses a local highlight not yet in the PDF, or a selection the local PDF index cannot locate or distinguish, and explains why. Mktero does not insert it without a source.
+- `Add to Note` needs a PDF position. The reader explains when a local annotation is awaiting sync or when it cannot locate the selection reliably.
 - A citation in a note opens Zotero's PDF reader. A standalone PDF without a parent item has no child notes.
 - The editor inside a Mktero tab is Zotero's note editor. If it cannot be shown there, the note opens in Zotero's note window.
 

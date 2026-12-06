@@ -9,7 +9,7 @@ This page lists what Mktero sends, where it keeps data, and what local cleanup r
 - A cache miss sends the complete PDF to your account's Mktero service, or to your selected MinerU or Mistral converter instead.
 - Before reusing a hosted cache, Mktero sends the PDF SHA-256, byte size, and content type to confirm the applicable parser profile. This lookup sends no PDF bytes and uses no conversion allowance.
 - Local llm-for-zotero imports leave the source unchanged. Import and reopening upload neither the PDF nor the result.
-- Credentials, tokens, caches, corrections, translations, reading positions, local highlights, and the research-note target preference are unencrypted in the active Zotero profile. Mktero does not sync them.
+- Credentials, tokens, caches, corrections, translations, reading positions, local annotations, and the research-note target preference are unencrypted in the active Zotero profile. Mktero does not sync them.
 - Opt-in translation sync uses a stored attachment in your personal Zotero library for each source and language. A completed retranslation updates that attachment. Zotero handles file sync.
 - PDF annotations, Zotero notes, and snapshots sync according to Zotero settings. Mktero does not send notes anywhere.
 - Reference, citation, and translation requests are bounded and local-first. Logs exclude API tokens, presigned URLs, PDF bytes, and authenticated responses.
@@ -51,7 +51,7 @@ The complete data inventory is grouped below by destination: [services](#sent-to
 | Import selection index: library ID, attachment key, PDF and imported-result hashes, cache keys, adapter version, import time, source-format category, and confirmation state; no source paths | Active Zotero profile, unencrypted, in `mktero-imports/v1` | No |
 | Markdown availability index: library ID, item key, attachment key, cache key, parser profile, and a non-expiring readiness marker | Active Zotero profile, unencrypted | No |
 | Cache ownership index: library ID, local attachment ID/key, PDF hash and byte length, resource keys, first-confirmed-absence time and whether attachment-private resources were cleaned; no titles, paths, PDF bytes or OCR text | Active Zotero profile, unencrypted, in `mktero-cache-owners/v1`; not sent to any service | No |
-| Local Markdown highlights not yet in the PDF, and the Zotero annotation keys of the page parts of a cross-page highlight | Active Zotero profile, unencrypted | No |
+| Local Markdown highlights and underlines awaiting PDF sync, and Zotero annotation keys for grouped selections | Active Zotero profile, unencrypted | No |
 | Pending MinerU cloud task record: a cache key derived from the PDF content hash and the parser profile, the batch ID, the task data ID, the submission time, and the parsing model fixed when that operation started; no PDF bytes or result | Active Zotero profile, unencrypted, in `mktero-conversions/v1`; not sent to any service | No |
 | Reader layout preferences: which columns are open, their widths, and the selected left segment | Active Zotero profile, unencrypted | No |
 | Research-note target preference: a library ID and its pinned note key; no note title or content | Active Zotero profile, unencrypted, in `extensions.mktero.researchNoteTargets`; not sent to any service | No |
@@ -170,7 +170,7 @@ Turn invitations off on the website account page, or with the link in an invitat
 
 ### Local retention
 
-Markdown and raw MinerU results are not evicted by count, total size or inactivity. Once a registered PDF attachment is confirmed permanently absent and its cache has no remaining references, background local checks can remove its orphaned results, matching corrections, PDF index, reading position, local highlights, highlight groups, import selections and availability markers. There is no extra retention period.
+Markdown and raw MinerU results are not evicted by count, total size or inactivity. Once a registered PDF attachment is confirmed permanently absent and its cache has no remaining references, background local checks can remove its orphaned results, matching corrections, PDF index, reading position, local annotations, annotation groups, import selections and availability markers. There is no extra retention period.
 
 Checks run:
 

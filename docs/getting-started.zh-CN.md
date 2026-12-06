@@ -56,6 +56,6 @@ Mktero 标签页只在当前会话中保留。关闭标签页、取消任务、�
 | 导入 llm-for-zotero 已解析的受支持结果 | [导入本地结果](./conversion.zh-CN.md#导入-llm-for-zotero-本地结果) |
 | 查看哪些条目已有可读的 Markdown | [Markdown 状态](./conversion.zh-CN.md#查看哪些条目已有-markdown) |
 | 导航、调整阅读视图或翻译 | [阅读](./reading.zh-CN.md) |
-| 高亮、写 Zotero 笔记或校对识别错误 | [注释、笔记与校对](./annotations.zh-CN.md) |
+| 添加高亮或下划线、写 Zotero 笔记或校对识别错误 | [注释、笔记与校对](./annotations.zh-CN.md) |
 | 导入参考文献、保存快照或导出到文件夹、Obsidian | [参考文献与导出](./references-and-export.zh-CN.md) |
 | 了解缓存清理会保留和移除哪些内容 | [本地缓存清理](./conversion.zh-CN.md#本地缓存清理) |

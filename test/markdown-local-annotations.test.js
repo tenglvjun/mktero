@@ -295,10 +295,63 @@ test('creates a Zotero PDF annotation for a Markdown highlight', async () => {
     await waitFor(() => createdPDFAnnotations.length === 1);
     assert.deepEqual(createdPDFAnnotations, [{
         itemID: 42,
-        annotation: draft,
+        annotation: { ...draft, type: 'highlight' },
     }]);
     await waitFor(async () => (await store.get(42)).length === 0);
     assert.deepEqual(synchronizationChanges, [42]);
+});
+
+test('preserves a local underline through editing, reopening, and a PDF retry', async () => {
+    const markdown = 'Selected text';
+    const store = createMemoryStore();
+    const firstReader = new MarkdownLocalAnnotations({
+        store,
+        createID: () => 'local-underline',
+    });
+    const created = await firstReader.create(42, {
+        type: 'underline', text: markdown, color: '#ffd400',
+        ranges: [{ from: 0, to: markdown.length }],
+    });
+    assert.equal(created.type, 'underline');
+    const edited = await firstReader.update(42, created.id, {
+        color: '#2ea8e5', comment: 'Check the source',
+    });
+    assert.equal(edited.type, 'underline');
+    firstReader.dispose();
+
+    const attempts = [];
+    const errors = [];
+    const reopened = new MarkdownLocalAnnotations({
+        store,
+        async createPDFAnnotation(_itemID, draft) {
+            attempts.push(draft);
+            if (attempts.length === 1) {
+                const error = new Error('Ambiguous PDF passage');
+                error.code = 'MKTERO_PDF_TEXT_AMBIGUOUS';
+                throw error;
+            }
+            return { id: 'UNDER001' };
+        },
+        onError: error => errors.push(error),
+    });
+
+    await reopened.resolve(42, markdown);
+    await waitFor(() => errors.length === 1);
+    const { matched: [local] } = await reopened.resolve(42, markdown);
+    assert.equal(local.type, 'underline');
+    assert.deepEqual(local.synchronization, { status: 'failed', reason: 'text-ambiguous' });
+
+    await reopened.retrySynchronization(42, created.id);
+    await waitFor(() => reopened.synchronizedAnnotationIDs(42, created.id)?.length === 1);
+    assert.deepEqual(reopened.synchronizedAnnotationIDs(42, created.id), ['UNDER001']);
+    assert.deepEqual(await store.get(42), []);
+    assert.equal(attempts.length, 2);
+    for (const draft of attempts) {
+        assert.equal(draft.type, 'underline');
+        assert.equal(draft.color, '#2ea8e5');
+        assert.equal(draft.comment, 'Check the source');
+    }
+    reopened.dispose();
 });
 
 test('persists a supplied PDF page hint before first synchronization', async () => {
@@ -660,6 +713,7 @@ test('migrates an existing local Markdown highlight into Zotero PDF', async () =
     assert.deepEqual(synchronized, [{
         itemID: 42,
         draft: {
+            type: 'highlight',
             text: local.text,
             comment: local.comment,
             color: local.color,

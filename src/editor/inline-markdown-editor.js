@@ -1565,6 +1565,9 @@ export function createInlineMarkdownEditor({
         if (resolved && resolved.key === cancelledTranslationKey) return;
         cancelledTranslationKey = null;
         if (!resolved) {
+            // WebKit may clear the native range when tabbing among buttons.
+            // Keep the resolved original while the reader uses its popup.
+            if (translationSourcePopup.contains(interactionRoot.activeElement)) return;
             invalidateTranslationSelection();
             view.dispatch({ effects: setTranslationSelection.of(null) });
             return;
@@ -1918,16 +1921,29 @@ export function createInlineMarkdownEditor({
                 || translationSourcePopup.isOpen())) {
             return;
         }
+        const active = interactionRoot.activeElement;
+        const wasInPopup = annotationPopup.contains(active) || translationSourcePopup.contains(active);
         event.preventDefault();
         event.stopPropagation();
         annotationPopup.close();
         translationSourcePopup.close();
+        if (wasInPopup) view.contentDOM.focus({ preventScroll: true });
     };
     ownerWindow.document.addEventListener(
         'keydown',
         closeSelectionActionsOnEscape,
         true
     );
+    const focusSelectionActions = event => {
+        if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing
+            || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+        // The toolbar follows the editor in the DOM. Inline references would
+        // take Tab first and dismiss it before the reader could use its actions.
+        if (annotationPopup.focusSelection() || translationSourcePopup.focusFirstControl()) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    };
     captionSelection = createCaptionSelectionController({
         parent,
         editorDOM: view.dom,
@@ -1945,6 +1961,7 @@ export function createInlineMarkdownEditor({
         [parent, 'mouseup', openSelectedMarkdownActions],
         [parent, 'mouseup', scheduleTranslationSelectionUpdate],
         [parent, 'keyup', scheduleTranslationSelectionUpdate],
+        [view.contentDOM, 'keydown', focusSelectionActions],
     ];
     for (const [target, type, listener, capture = true] of selectionGestureListeners) {
         target.addEventListener(type, listener, capture);
@@ -2140,14 +2157,13 @@ export function createInlineMarkdownEditor({
             feature.popup.close();
             feature.highlight.cancel();
         }
-        // Annotation syncs republish the same Markdown while the reader may be
-        // typing a note. Keep that editor and its draft; save it before a
-        // different document replaces the text it quotes.
-        // An open selection popup stays too: the reader may be choosing a
-        // color or reading its translation while another highlight syncs.
+        // Keep selections, comments, and explicitly opened sidebar actions
+        // through an unrelated annotation refresh. Hover anchors in the text
+        // are replaced by the render. Save comments before replacing the text.
         if (documentChanged) annotationPopup.close({ saveNote: true });
         else if (!annotationPopup.isNoteOpen()
-            && !annotationPopup.isSelectionOpen()) {
+            && !annotationPopup.isSelectionOpen()
+            && !annotationPopup.keepActionsOnRefresh(annotationOverlay)) {
             annotationPopup.close();
         }
         currentSourceMap = Array.isArray(sourceMap) ? sourceMap : [];
@@ -2338,6 +2354,11 @@ export function createInlineMarkdownEditor({
             return activeTableCorrection?.pendingCorrection?.() || null;
         },
         setDocument,
+        openAnnotationActions({ anchor, annotation }) {
+            if (destroyed) return;
+            translationSourcePopup.close();
+            annotationPopup.openActions({ anchor, annotation, focus: true, keepOnRefresh: true });
+        },
         showRestoredFigure(figure) {
             if (destroyed || !figure || figure.id == null) return;
             activateDOMGlobals(ownerWindow);

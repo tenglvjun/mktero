@@ -1822,6 +1822,52 @@ test('reuses an identical Zotero highlight after a synchronization retry', async
     assert.equal(saveCalls, 0);
 });
 
+test('creates and then reuses a native underline without changing a highlight at the same position', async () => {
+    const position = { pageIndex: 0, rects: [[72, 700, 280, 720]] };
+    const highlight = {
+        key: 'EXIST001',
+        annotationType: 'highlight',
+        annotationText: 'The result',
+        annotationComment: 'Existing comment',
+        annotationColor: '#ffd400',
+        annotationPosition: JSON.stringify(position),
+        async saveTx() {},
+    };
+    const saved = [highlight];
+    const zotero = createZoteroForAnnotationCreation({
+        async saveFromJSON(_parent, json) {
+            const annotation = {
+                key: json.key,
+                annotationType: json.type,
+                annotationText: json.text,
+                annotationComment: json.comment,
+                annotationColor: json.color,
+                annotationPosition: JSON.stringify(json.position),
+            };
+            saved.push(annotation);
+            return annotation;
+        },
+    });
+    zotero.Items.get(42).getAnnotations = () => saved;
+    const actions = createZoteroAnnotationActions(zotero, {
+        locateText: async () => ({
+            text: 'The result', pageLabel: '1', sortIndex: '00000|000001|00000', position,
+        }),
+    });
+    const draft = { type: 'underline', text: 'The result', comment: 'New comment', color: '#2ea8e5' };
+
+    const created = await actions.createFromText(42, draft);
+    assert.equal(created.type, 'underline');
+    assert.equal(created.reused, false);
+    const retried = await actions.createFromText(42, draft);
+    assert.equal(retried.id, created.id);
+    assert.equal(retried.reused, true);
+    assert.deepEqual(saved.map(item => [item.annotationType, item.annotationColor, item.annotationComment]), [
+        ['highlight', '#ffd400', 'Existing comment'],
+        ['underline', '#2ea8e5', 'New comment'],
+    ]);
+});
+
 test('updates an existing highlight at the same PDF position', async () => {
     const position = {
         pageIndex: 0,

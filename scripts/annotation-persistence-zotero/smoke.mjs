@@ -80,7 +80,8 @@ export async function runSmoke(config) {
                 await record('create-via-product-selection-and-comment-save', { label: fixture.label, annotations: fixture.saved,
                     localStore: await localRecords(fixture), groups: await groups(fixture) });
                 if (fixture.label === 'retain') {
-                    await stage('retain: editing the already synchronized primary highlight through its real comment editor');
+                    await verifyUnderlineMarkup(reader, fixture);
+                    await stage('retain: editing the synchronized primary underline through its comment editor');
                     const before = fixture.saved;
                     const editor = await editExistingComment(reader, before[0], fixture.editedComment);
                     fixture.comment = fixture.editedComment;
@@ -283,7 +284,7 @@ export async function runSmoke(config) {
         const records = await annotationRecords(fixture);
         check(records.length === 2, `${fixture.label}: expected exactly two PDF annotations, got ${records.length}`);
         for (const [index, item] of records.entries()) {
-            check(item.parentID === fixture.id && item.type === 'highlight', `${fixture.label}: invalid annotation parent/type`);
+            check(item.parentID === fixture.id && item.type === fixture.annotationType, `${fixture.label}: invalid annotation parent/type`);
             check(item.text === fixture.pages[index], `${fixture.label}: page ${index} text differs: ${JSON.stringify(item.text)}`);
             check(item.color === color, `${fixture.label}: page ${index} color differs`);
             check(item.comment === (index === 0 ? fixture.comment : ''), `${fixture.label}: page ${index} comment differs`);
@@ -358,7 +359,14 @@ export async function runSmoke(config) {
                 : cards.length === fixture.saved.length && fixture.saved.every(value => cards.some(card => card.id === value.key && card.text.includes(value.text)));
         }, `${fixture.label} correct restored annotation sidebar`);
         check(!reader.root.querySelector('.markdown-note-sync-retry'), 'A synchronized annotation still offers Retry');
+        if (fixture.annotationType === 'underline') await verifyUnderlineMarkup(reader, fixture);
         if (fixture.label === 'caption') await verifyCaptionWidget(reader);
+    }
+    async function verifyUnderlineMarkup(reader, fixture) {
+        await wait(() => fixture.saved.every(({ key }) => {
+            const mark = reader.root.querySelector(`.cm-mktero-pdf-annotation--underline[data-annotation-id="${key}"]`);
+            return mark && win.getComputedStyle(mark).textDecorationStyle === 'solid';
+        }), 'solid Markdown underlines for both saved Zotero annotations');
     }
     function readerMatchesFixture(root, fixture) {
         const content = root?.querySelector('.cm-content');
@@ -413,7 +421,15 @@ export async function runSmoke(config) {
         const rect = node.getBoundingClientRect();
         const x = rect.x + rect.width / 2;
         const y = rect.y + rect.height / 2;
-        check(node.contains(root.elementFromPoint(x, y)), `${label} is covered`);
+        const hit = root.elementFromPoint(x, y);
+        if (!node.contains(hit)) {
+            await writeJSON(`${config.run}/phase-${config.phase}.blocked-click.json`, {
+                label, target: node.outerHTML, rect: rect.toJSON(),
+                hit: hit?.outerHTML.slice(0, 1000),
+                popup: root.querySelector('.mktero-annotation-popup')?.outerHTML.slice(0, 1000),
+            });
+            throw new Error(`${label} is covered by ${hit?.localName || 'no element'} ${hit?.className || ''}`);
+        }
         let count = 0;
         const observe = () => count++;
         node.addEventListener('click', observe);
@@ -445,6 +461,9 @@ export async function runSmoke(config) {
             const first = nodes[0];
             const last = nodes.at(-1);
             await nativeDrag(characterPoint(first, 0), characterPoint(last, last.textContent.length - 1, true));
+        }
+        if (fixture.annotationType === 'underline') {
+            await click(reader.root, '[data-action="annotation-type-underline"]', 'selection Underline');
         }
         await click(reader.root, '.mktero-markdown-selection-actions [data-action="add-note"]', 'selection Add Comment');
         const input = await wait(() => reader.root.querySelector('.mktero-annotation-note-input'), 'draft annotation comment editor');
@@ -531,7 +550,7 @@ export async function runSmoke(config) {
     async function editExistingComment(reader, annotation, comment) {
         check(typeof comment === 'string' && comment !== annotation.comment, 'Replacement comment must differ from initial comment');
         await openAnnotationActions(reader, annotation.key);
-        await click(reader.root, '.mktero-annotation-actions [data-action="add-note"]', 'edit synchronized highlight comment');
+        await click(reader.root, '.mktero-annotation-actions [data-action="add-note"]', 'edit synchronized annotation comment');
         const input = await wait(() => reader.root.querySelector('.mktero-annotation-note-input'), 'existing PDF annotation comment editor');
         const quote = reader.root.querySelector('.mktero-annotation-note-quote').textContent;
         check(quote === annotation.text && input.value === annotation.comment && !input.readOnly,
@@ -540,9 +559,13 @@ export async function runSmoke(config) {
         input.value = comment;
         input.dispatchEvent(new win.Event('input', { bubbles: true }));
         await click(reader.root, '.mktero-annotation-note-save', 'Save edited synchronized comment');
+        await wait(() => !input.isConnected, 'comment editor closes after save');
         return { quote, originalComment: annotation.comment, editedComment: comment, savedThroughProductEditor: true };
     }
     async function openAnnotationActions(reader, key) {
+        if (reader.fixture.annotationType === 'underline') {
+            return click(reader.root, `.markdown-note-actions[data-annotation-id="${key}"]`, 'underline sidebar actions');
+        }
         await click(reader.root, `.markdown-note-link[data-annotation-id="${key}"]`, 'navigate to grouped page annotation');
         await pause(300);
         const selector = `.cm-content .cm-mktero-pdf-annotation[data-annotation-id="${key}"]`;

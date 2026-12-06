@@ -38,6 +38,7 @@ export function createTranslationSourcePopup(parent, {
                 container.addEventListener('mousedown', event => {
                     if (event.button === 0 && event.target.closest?.('button')) event.preventDefault();
                 });
+                const annotationTypeState = { type: 'highlight' };
                 let pending = false;
                 let deferred = null;
                 const refresh = next => {
@@ -53,6 +54,7 @@ export function createTranslationSourcePopup(parent, {
                     const originalResult = createOriginalResult(document, t, next, context, copySource);
                     const content = renderSelectionActions(context, {
                         ...next,
+                        annotationTypeState,
                         originalResult: {
                             element: originalResult,
                             blockOnly: next.blockOnly,

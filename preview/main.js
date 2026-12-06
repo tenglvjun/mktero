@@ -319,7 +319,7 @@ async function start() {
             const annotation = {
                 id: `mktero-preview-${++annotationState.sequence}`,
                 source: 'markdown',
-                type: 'highlight',
+                type: draft.type === 'underline' ? 'underline' : 'highlight',
                 text: draft.text,
                 comment: draft.comment || '',
                 color: draft.color || '#ffd400',

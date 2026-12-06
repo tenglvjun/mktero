@@ -4015,6 +4015,15 @@ class MarkdownTabView {
             event.preventDefault();
         });
         this.listen(this.elements.notesList, 'click', event => {
+            const actions = event.target?.closest?.('.markdown-note-actions');
+            if (actions && this.elements.notesList.contains(actions)) {
+                const annotation = findOverlayAnnotation(
+                    this.displayedAnnotationOverlay,
+                    actions.getAttribute('data-annotation-id')
+                );
+                if (annotation) this.editor.openAnnotationActions?.({ anchor: actions, annotation });
+                return;
+            }
             const addToNote = event.target?.closest?.(
                 '.markdown-note-add-to-note'
             );
@@ -8380,6 +8389,19 @@ class MarkdownTabView {
             class: 'markdown-note-item',
         });
         item.appendChild(button);
+        const type = annotation.type === 'underline' ? 'underline' : 'highlight';
+        const actionsLabel = this.t('annotation.actionsForType', {
+            type: this.t(`annotation.type.${type}`),
+        });
+        const actions = this.createElement('button', {
+            class: 'markdown-note-actions',
+            type: 'button',
+            'data-annotation-id': String(annotation.id || ''),
+            'aria-label': actionsLabel,
+            title: actionsLabel,
+        });
+        actions.appendChild(createLucideIcon(this.document, LUCIDE_ICONS.moreHorizontal, { size: 15 }));
+        item.appendChild(actions);
         if (this.zoteroNotesPanel?.available) {
             const addToNote = this.createElement('button', {
                 class: 'markdown-note-add-to-note',
@@ -8500,6 +8522,7 @@ class MarkdownTabView {
         });
         metadata.appendChild(this.createElement('span', {
             class: 'markdown-note-color',
+            'data-annotation-type': annotation.type === 'underline' ? 'underline' : 'highlight',
             style: `--mktero-annotation-color: ${safeAnnotationColor(
                 annotation.color
             )};`,

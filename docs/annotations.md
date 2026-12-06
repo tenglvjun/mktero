@@ -2,21 +2,21 @@
 
 [English](./annotations.md) · [简体中文](./annotations.zh-CN.md) · [Back to README](../README.md)
 
-Create annotations from Markdown, write Zotero notes beside the paper, and correct recognition errors without changing the cached OCR result. An annotation is a PDF annotation or a local Markdown highlight; its text field is a comment, and a note is a Zotero note item.
+Create annotations from Markdown, write Zotero notes beside the paper, and correct recognition errors without changing the cached OCR result. An annotation can be a Zotero PDF annotation or a highlight or underline saved locally in Mktero. Its text field is a comment. A note is a Zotero note item.
 
 ## Annotate from Markdown
 
 Existing Zotero text highlights and underlines load when a document opens. To add an annotation:
 
 1. Drag across a heading or body text, including text immediately below a figure or display formula. A drag can start on a citation, figure/table reference, or footnote mark; clicking without dragging still opens that reference.
-2. Choose `Add highlight` in the selection popup. A local annotation appears immediately; Mktero creates its Zotero PDF annotation only when the local PDF text index finds one reliable match.
-3. Use the annotation popup to change its color, choose `Add comment` or `Edit comment`, or delete it.
+2. Leave `Highlight` selected or choose `Underline`, then click a color. To save with a comment, choose the annotation type, click `Add comment`, and save. The mark appears immediately in Mktero. When the local PDF text index finds a reliable match, Mktero saves it as a Zotero PDF annotation of the same type.
+3. Use the annotation popup to change its color, add or edit a comment, or delete it. When a highlight and underline overlap, use the actions button on the corresponding card in `Annotations`.
 
-A local highlight not yet in the PDF has a dashed underline. A failed sync has a dotted warning underline; hover to see the reason. Repeated or ambiguous text stays local and can be retried instead of receiving a guessed PDF position.
+A local highlight awaiting PDF sync has a dashed underline. A failed highlight sync uses a dotted warning underline. An underline annotation keeps its solid line in the selected color. For either type, check the sync status in `Annotations` or hover over the mark. When Mktero cannot identify a reliable PDF position, the annotation stays local and you can retry it.
 
-The left column's `Annotations` segment lists the paper's annotations. It offers search, a color filter, a jump to the Markdown position, `View in PDF`, delete, `Retry Zotero sync` for a local highlight, and `Add to Note`.
+The left column's `Annotations` segment lists the paper's annotations. It offers search, a color filter, a jump to the Markdown position, `View in PDF`, delete, `Retry Zotero sync` for a local annotation, and `Add to Note`.
 
-In Bilingual, saved annotations on body text and figure captions appear only on the original side. In Translation, an existing PDF annotation that covers part of a verified source sentence or sentence group highlights the complete translated unit and is marked `Located by sentence`. When a saved figure caption translation can be paired only by its figure label and image path, the highlight spans the caption text and the sidebar shows `Located by caption`.
+In Bilingual, saved annotations on body text and figure captions appear only on the original side. In Translation, an existing PDF annotation that covers part of a verified source sentence or sentence group marks the complete translated unit and is labeled `Located by sentence`. When a saved figure caption translation can be paired only by its figure label and image path, the mark spans the caption text and the sidebar shows `Located by caption`.
 
 ## Zotero notes beside the reader
 
@@ -110,15 +110,15 @@ The saved text follows what the reader shows:
 - A superscript such as `$^{*}$` is saved as its glyph.
 - Text from two table cells keeps a space between them.
 - A link's title is excluded.
-- Formulas are saved as TeX, including formulas in figure captions and table cells; their highlights appear over the rendered formulas.
+- Formulas are saved as TeX, including formulas in figure captions and table cells. Annotation marks appear on the rendered formulas.
 
-A drag that starts in a figure caption stays within that caption while the pointer remains there or over its image. Dragging into other selectable text releases that boundary. The selection toolbar keeps the selected text and source ranges together when saving a highlight or comment.
+A drag that starts in a figure caption stays within that caption while the pointer remains there or over its image. Dragging into other selectable text releases that boundary. The selection toolbar keeps the selected text and source ranges together when saving an annotation.
 
-A selection split into more than 512 separate parts is refused with a message rather than saved incompletely. When a highlight overlaps a citation, table reference, or figure reference, that reference keeps interaction priority. Annotation actions remain available from surrounding highlighted text or its comment marker.
+A selection split into more than 512 separate parts is refused with a message. When an annotation overlaps a citation, table reference, or figure reference, the reference keeps interaction priority. Annotation actions remain available from surrounding marked text, the comment marker, or the sidebar.
 
 Common MinerU LaTeX math symbols and simple subscripts are normalized to the PDF's extracted text. Matching tolerates a few characters mangled by the PDF text layer, so selections containing formulas can still be located. A display formula whose LaTeX does not survive extraction falls back to that block's recorded OCR region.
 
-When locating Chinese text on a PDF page, Mktero can match across line breaks or extra spacing between Han characters. If more than one location matches, the page and surrounding text help identify it. If the match remains ambiguous, the highlight stays local.
+When locating Chinese text on a PDF page, Mktero can match across line breaks or extra spacing between Han characters. If more than one location matches, the page and surrounding text help identify it. If the match remains ambiguous, the annotation stays local.
 
 When loading a PDF annotation back into Markdown, Mktero handles line-end hyphens that either join a split word or remain part of a compound word, including both forms in one annotation. Each complete candidate must retain ordinary word boundaries and unwrapped lexical hyphens; conflicting candidates stay ambiguous. Its PDF position and surrounding text help distinguish repeated passages. If a page header or a different PDF reading order prevents one side from matching anywhere, a unique match on the other side is enough. Conflicting contexts or multiple remaining matches stay marked as ambiguous.
 
@@ -126,19 +126,21 @@ Cross-page matching can leave out repeated notices at the physical top or bottom
 
 When the PDF character stream differs from the two-column reading order, Mktero can try a derived reading order when clear column, running-header, or floating-figure evidence supports it, then map the match back to the original characters and coordinates. A caption in the body font can also use an independent caption map bound to the current PDF and Markdown, after its complete text, unique match, full region, and separation from the body have been verified. OCR text that omits body passages is not treated as one continuous selection, and a figure number alone does not justify skipping ordinary prose. A floating block without enough evidence can still prevent cross-page matching; select each page separately, or choose the exact location in Zotero's PDF reader.
 
-A cross-page selection becomes one single-page Zotero highlight per page, keeping the whole Markdown selection navigable. A paragraph that resumes a page or two later is located the same way, across a full-page figure or running footer in between.
+A cross-page selection creates one Zotero annotation of the chosen type per page, keeping the whole Markdown selection navigable. A paragraph that resumes a page or two later is located the same way, across a full-page figure or running footer in between.
 
-#### Groups for cross-page and disjoint highlights
+#### Groups for cross-page and disjoint annotations
 
 Changing one part's color, or deleting it from Markdown, affects every part Mktero created for that selection. A comment stays on the part where it was written.
 
-A translated selection can produce several Zotero highlights when the original passages are disjoint, even on the same PDF page. Mktero displays the group as one annotation in the reader.
+A translated selection can produce several Zotero annotations when the original passages are disjoint, even on the same PDF page. Mktero displays the group as one annotation in the reader.
 
-Mktero stores group membership in `mktero-annotations/groups-v1` in the Zotero profile, using only Zotero annotation keys. Parts that matched pre-existing Zotero highlights are never grouped or deleted this way; parts already deleted in Zotero's reader are skipped. Cross-page highlights created before grouping was available have no group and change one part at a time.
+Mktero stores group membership in `mktero-annotations/groups-v1` in the Zotero profile, using only Zotero annotation keys. Group actions affect only parts Mktero created that still exist in Zotero. Cross-page highlights created before grouping was available change one part at a time.
 
 #### Unreadable local annotations
 
 If saved local annotations cannot be fully read, Mktero preserves the original file as `item-<id>.corrupt-<timestamp>.json` in `mktero-annotations/v1` in the Zotero profile. It shows a warning, keeps readable annotations, and still accepts new ones.
+
+Mktero 0.12.1 treats pending local underlines as unreadable. If you open the attachment after downgrading, those underlines are kept in the backup file and omitted from the active list. Underlines already saved in Zotero stay visible.
 
 ### Zotero notes beside the reader
 
