@@ -2706,6 +2706,7 @@ async function openSavedMarkdownNote(noteID) {
             runtime.citationPresenter?.closeForItem(sourceItem?.id);
             runtime.cacheLifecycle?.retry();
         },
+        onOpenSettings: () => openMinerUPreferences(Zotero),
         onReportProblem: reportProblemForItem(sourceItem?.id ?? null),
         ...createSavedMarkdownActions(noteID, sourceItem),
     });

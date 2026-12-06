@@ -89,7 +89,9 @@ Open `Typography` (`Aa`) in the toolbar to choose:
 
 The column follows the window width up to the chosen maximum; text, figures, tables, and code share that width. The same options are available in [Configuration](./configuration.md), which lists their defaults and width limits.
 
-`Focus mode` hides the side panels and toolbar controls for back/forward, the citation graph, `Save and export`, and `⋯`; the progress bar is hidden too. Use `Exit focus mode` or press `Escape` to leave. If a reader menu or search is open, `Escape` closes it first.
+Click the gear on the right side of the toolbar to open the Mktero pane in Zotero Settings.
+
+`Focus mode` hides the side panels and the progress bar. It also hides the back and forward buttons, the citation graph, the settings gear, `Save and export`, and `⋯`. Use `Exit focus mode` or press `Escape` to leave. If a reader menu or search is open, `Escape` closes it first.
 
 ## Translate with AI
 

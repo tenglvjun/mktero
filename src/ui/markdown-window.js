@@ -2349,6 +2349,7 @@ class MarkdownTabView {
             editorActions: documentActions.toolbar,
             readerResources: documentActions.readerResources,
             citationGraphButton: documentActions.citationGraphButton,
+            settingsButton: documentActions.settingsButton,
             githubRepos: documentActions.githubRepos,
             githubReposButton: documentActions.githubReposButton,
             githubReposMenu: documentActions.githubReposMenu,
@@ -2924,10 +2925,28 @@ class MarkdownTabView {
                 size: 16,
             }
         ));
+        const settingsLabel = this.t('viewer.openSettings');
+        const settingsButton = this.createElement('button', {
+            id: 'mktero-reader-settings',
+            class: 'markdown-reader-action markdown-reader-action--primary',
+            type: 'button',
+            'aria-label': settingsLabel,
+            title: settingsLabel,
+        });
+        settingsButton.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.settings,
+            { size: 18 }
+        ));
         const readerResources = this.createElement('div', {
             class: 'markdown-reader-resources',
         });
-        appendChildren(readerResources, githubRepos, citationGraphButton);
+        appendChildren(
+            readerResources,
+            githubRepos,
+            citationGraphButton,
+            settingsButton
+        );
         // A divider between the view settings and the reading tools.
         const readerControlsDivider = this.createElement('span', {
             class: 'markdown-toolbar-divider',
@@ -3442,6 +3461,7 @@ class MarkdownTabView {
             reportProblem,
             reportProblemLabel,
             citationGraphButton,
+            settingsButton,
             readerResources,
             githubRepos,
             githubReposButton,
@@ -3814,6 +3834,9 @@ class MarkdownTabView {
         });
         this.listen(this.elements.citationGraphButton, 'click', () => {
             this.openCitationGraph();
+        });
+        this.listen(this.elements.settingsButton, 'click', () => {
+            void this.openReaderSettings();
         });
         this.listen(this.elements.sourcePeek, 'click', () => {
             if (!this.sourcePeekLocation) return;
@@ -4249,6 +4272,22 @@ class MarkdownTabView {
         try {
             const result = this.model.onReportProblem({ source, returnFocus });
             Promise.resolve(result).catch(error => this.zotero?.logError?.(error));
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    async openReaderSettings() {
+        if (this.elements.settingsButton.disabled
+            || typeof this.model.onOpenSettings !== 'function') return;
+        this.setDocumentActionsOpen(false);
+        this.setReaderFontOptionsOpen(false);
+        this.setTranslationLanguagesOpen(false);
+        this.setGitHubReposOpen(false);
+        this.setTypographyOpen(false);
+        try {
+            await this.model.onOpenSettings();
         }
         catch (error) {
             this.zotero?.logError?.(error);
@@ -6269,6 +6308,9 @@ class MarkdownTabView {
             'title',
             this.t('viewer.openCitationGraph')
         );
+        const settingsLabel = this.t('viewer.openSettings');
+        this.elements.settingsButton.setAttribute('aria-label', settingsLabel);
+        this.elements.settingsButton.setAttribute('title', settingsLabel);
         this.elements.githubReposButton.setAttribute(
             'aria-label',
             this.t('viewer.openGitHubRepositories')
@@ -6544,6 +6586,8 @@ class MarkdownTabView {
             || reportAvailable;
         const readerControlsAvailable = model.status === 'ready'
             || loadingView.preserveContent;
+        const settingsAvailable = readerControlsAvailable
+            && typeof model.onOpenSettings === 'function';
         const toolbarAvailable = documentActionsAvailable
             || exportToolbarAvailable
             || readerControlsAvailable
@@ -6584,9 +6628,13 @@ class MarkdownTabView {
         this.elements.citationGraphButton.hidden = !citationGraphAvailable;
         this.elements.citationGraphButton.disabled = !citationGraphAvailable
             || Boolean(this.documentActionBusy);
+        this.elements.settingsButton.hidden = !settingsAvailable;
+        this.elements.settingsButton.disabled = !settingsAvailable
+            || loadingView.visible;
         this.syncGitHubRepositories(model, citationGraphAvailable);
         this.elements.readerResources.hidden = this.elements.githubRepos.hidden
-            && this.elements.citationGraphButton.hidden;
+            && this.elements.citationGraphButton.hidden
+            && this.elements.settingsButton.hidden;
         this.elements.readerResources.classList.toggle(
             'has-document-actions',
             documentActionsAvailable || exportToolbarAvailable
