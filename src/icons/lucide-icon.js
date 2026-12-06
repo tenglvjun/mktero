@@ -54,8 +54,38 @@ const DEFAULT_ATTRIBUTES = Object.freeze({
     'stroke-linecap': 'round',
     'stroke-linejoin': 'round',
 });
+const ANNOTATION_LETTER = Object.freeze([
+    'path',
+    Object.freeze({ d: 'M7 16L12 6L17 16M8.5 13H15.5' }),
+]);
 
 export const LUCIDE_ICONS = Object.freeze({
+    annotationHighlight: Object.freeze({
+        name: 'annotation-highlight',
+        nodes: Object.freeze([
+            Object.freeze([
+                'rect',
+                Object.freeze({
+                    x: 3,
+                    y: 3,
+                    width: 18,
+                    height: 18,
+                    rx: 2,
+                    fill: 'currentColor',
+                    'fill-opacity': 0.24,
+                    stroke: 'none',
+                }),
+            ]),
+            ANNOTATION_LETTER,
+        ]),
+    }),
+    annotationUnderline: Object.freeze({
+        name: 'annotation-underline',
+        nodes: Object.freeze([
+            ANNOTATION_LETTER,
+            Object.freeze(['path', Object.freeze({ d: 'M4 20H20' })]),
+        ]),
+    }),
     arrowLeft: Object.freeze({
         name: 'arrow-left',
         nodes: ArrowLeft,

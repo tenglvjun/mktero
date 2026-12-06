@@ -957,13 +957,17 @@ function createMarkdownSelectionActions(
             picker.className = 'mktero-annotation-type-picker';
             picker.setAttribute('role', 'group');
             picker.setAttribute('aria-label', translate('annotation.type'));
-            for (const type of ['highlight', 'underline']) {
+            for (const [type, icon] of [
+                ['highlight', LUCIDE_ICONS.annotationHighlight],
+                ['underline', LUCIDE_ICONS.annotationUnderline],
+            ]) {
                 const button = document.createElementNS(XHTML_NAMESPACE, 'button');
                 button.type = 'button';
                 button.dataset.action = `annotation-type-${type}`;
                 const label = translate(`annotation.type.${type}`);
-                button.textContent = label;
+                button.appendChild(createLucideIcon(document, icon, { size: 18 }));
                 button.setAttribute('aria-label', label);
+                button.setAttribute('title', label);
                 button.setAttribute('aria-pressed', String(type === annotationTypeState.type));
                 // Pointer interaction keeps the native selection anchored in the reader.
                 button.addEventListener('mousedown', event => {

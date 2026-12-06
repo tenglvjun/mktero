@@ -9,7 +9,7 @@ Create annotations from Markdown, write Zotero notes beside the paper, and corre
 Existing Zotero text highlights and underlines load when a document opens. To add an annotation:
 
 1. Drag across a heading or body text, including text immediately below a figure or display formula. A drag can start on a citation, figure/table reference, or footnote mark; clicking without dragging still opens that reference.
-2. Leave `Highlight` selected or choose `Underline`, then click a color. To save with a comment, choose the annotation type, click `Add comment`, and save. The mark appears immediately in Mktero. When the local PDF text index finds a reliable match, Mktero saves it as a Zotero PDF annotation of the same type.
+2. Leave the `Highlight` icon (an A on a colored background) selected or choose the `Underline` icon (an A with a line beneath it), then click a color. To save with a comment, choose the annotation type, click `Add comment`, and save. The mark appears immediately in Mktero. When the local PDF text index finds a reliable match, Mktero saves it as a Zotero PDF annotation of the same type.
 3. Use the annotation popup to change its color, add or edit a comment, or delete it. When a highlight and underline overlap, use the actions button on the corresponding card in `Annotations`.
 
 A local highlight awaiting PDF sync has a dashed underline. A failed highlight sync uses a dotted warning underline. An underline annotation keeps its solid line in the selected color. For either type, check the sync status in `Annotations` or hover over the mark. When Mktero cannot identify a reliable PDF position, the annotation stays local and you can retry it.

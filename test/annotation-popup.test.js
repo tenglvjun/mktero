@@ -49,8 +49,14 @@ test('switches the selected annotation type for color and comment saves and defa
     t.after(() => { popup.destroy(); dom.window.close(); });
 
     openSelection();
+    for (const name of ['Highlight', 'Underline']) {
+        const button = parent.querySelector(`button[aria-label="${name}"]`);
+        assert.ok(button);
+        assert.equal(button.title, name);
+        assert.equal(button.textContent, '');
+        assert.ok(button.querySelector('svg[aria-hidden="true"][focusable="false"]'));
+    }
     const underline = parent.querySelector('button[aria-label="Underline"]');
-    assert.ok(underline);
     underline.focus();
     underline.click();
     assert.equal(underline.getAttribute('aria-pressed'), 'true');

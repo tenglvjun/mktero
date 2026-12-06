@@ -4238,20 +4238,26 @@ blockquote.mktero-note,
 }
 
 .mktero-annotation-type-picker button {
-    min-height: 23px;
-    padding: 0 6px;
-    border: 0;
+    display: inline-grid;
+    width: 25px;
+    height: 25px;
+    padding: 0;
+    place-items: center;
+    border: 1px solid transparent;
     border-radius: 4px;
     color: var(--muted);
     background: transparent;
-    font: inherit;
-    font-size: 12px;
-    white-space: nowrap;
     cursor: pointer;
 }
 
-.mktero-annotation-type-picker button[aria-pressed="true"] {
+.mktero-annotation-type-picker button[aria-pressed="false"]:hover:not(:disabled) {
     color: var(--text);
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.mktero-annotation-type-picker button[aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+    color: var(--accent-strong);
     background: color-mix(in srgb, var(--accent) 15%, var(--surface-raised));
 }
 
