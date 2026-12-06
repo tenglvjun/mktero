@@ -14545,6 +14545,7 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
     { initialView: 'translated', kind: 'table cell', hostsAt: 'constructor', disjoint: true },
 ]) {
     test(`returns to the partial ${kind} translation and scroll position in ${initialView} with ${hostsAt} hosts${disjoint ? ' after disjoint source flashes' : ''}`, async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
         const table = kind === 'table cell';
         const passage = ['Original first sentence.',
             ...(disjoint ? ['Intervening original stays clear.'] : []),
@@ -14664,12 +14665,16 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
             assert.ok(document.querySelector('.cm-mktero-selection-flash'),
                 'return happens while the original source flash is still active');
         }
-        // Returning must run after CodeMirror's own focus/viewport measure.
+        // Use CodeMirror's real viewport measurement for the return.
         view.requestMeasure = requestMeasure;
         back.click();
         assert.equal(document.querySelector('.cm-mktero-selection-flash'), null,
             'switching back clears the source flash before it can map onto translated text');
         await settleFrame(dom.window);
+        assert.equal(selection.toString(), '选中短语', 'the viewport measure restores the native range');
+        // Let CodeMirror observe the native range before its 10 ms focus update.
+        document.dispatchEvent(new dom.window.Event('selectionchange'));
+        t.mock.timers.tick(10);
         await settleFrame(dom.window);
 
         assert.equal(document.querySelector('.cm-mktero-selection-flash'), null);
@@ -14679,6 +14684,7 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
         assert.deepEqual(switches, initialView === 'translated' ? ['original', 'translated'] : []);
         assert.equal(view.scrollDOM.scrollTop, saved.scrollTop);
         assert.equal(view.scrollDOM.scrollLeft, saved.scrollLeft);
+        assert.equal(document.activeElement, view.contentDOM);
         assert.equal(selection.rangeCount, 1);
         assert.equal(selection.toString(), '选中短语');
         const returned = selection.getRangeAt(0);
