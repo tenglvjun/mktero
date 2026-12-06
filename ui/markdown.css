@@ -4229,54 +4229,7 @@ blockquote.mktero-note,
     flex-wrap: wrap;
 }
 
-.mktero-annotation-type-picker {
-    display: inline-flex;
-    flex-shrink: 0;
-    padding: 2px;
-    gap: 2px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-}
-
-.mktero-annotation-type-picker button,
-.mktero-annotation-type-indicator {
-    display: inline-grid;
-    width: 25px;
-    height: 25px;
-    padding: 0;
-    place-items: center;
-    box-sizing: border-box;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    color: var(--muted);
-    background: transparent;
-}
-
-.mktero-annotation-type-picker button {
-    cursor: pointer;
-}
-
-.mktero-annotation-type-picker button:hover:not(:disabled) {
-    color: var(--text);
-    background: color-mix(in srgb, var(--text) 7%, transparent);
-}
-
-.mktero-annotation-type-indicator {
-    border-color: color-mix(in srgb, var(--accent) 34%, transparent);
-    color: var(--accent-strong);
-    background: color-mix(in srgb, var(--accent) 15%, var(--surface-raised));
-}
-
-.mktero-annotation-type-picker button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-}
-
-.mktero-annotation-type-picker button:disabled {
-    cursor: progress;
-    opacity: 0.5;
-}
-
+.mktero-annotation-type-button,
 .mktero-annotation-color-button,
 .mktero-annotation-delete-button,
 .mktero-annotation-note-button,
@@ -4307,13 +4260,7 @@ blockquote.mktero-note,
     content: "";
 }
 
-.mktero-annotation-color-palette[data-annotation-type="underline"] .mktero-annotation-color-button::before {
-    height: 3px;
-    border: 0;
-    border-radius: 2px;
-    box-shadow: none;
-}
-
+.mktero-annotation-type-button:hover,
 .mktero-annotation-color-button:hover,
 .mktero-annotation-delete-button:hover,
 .mktero-annotation-note-button:hover,
@@ -4329,6 +4276,7 @@ blockquote.mktero-note,
     box-shadow: 0 0 0 1px var(--surface) inset;
 }
 
+.mktero-annotation-type-button:focus-visible,
 .mktero-annotation-color-button:focus-visible,
 .mktero-annotation-delete-button:focus-visible,
 .mktero-annotation-note-button:focus-visible,
@@ -4339,6 +4287,7 @@ blockquote.mktero-note,
     outline-offset: 2px;
 }
 
+.mktero-annotation-type-button:disabled,
 .mktero-annotation-color-button:disabled,
 .mktero-annotation-delete-button:disabled,
 .mktero-annotation-note-button:disabled,
@@ -4375,13 +4324,12 @@ blockquote.mktero-note,
     height: 16px;
 }
 
-.mktero-annotation-note-button {
+.mktero-annotation-color-palette + .mktero-annotation-note-button {
     position: relative;
     margin-left: 2px;
-    border-radius: 6px;
 }
 
-.mktero-annotation-note-button::before {
+.mktero-annotation-color-palette + .mktero-annotation-note-button::before {
     position: absolute;
     top: 3px;
     bottom: 3px;
@@ -4392,21 +4340,21 @@ blockquote.mktero-note,
     pointer-events: none;
 }
 
-.mktero-annotation-note-button:hover {
-    color: var(--accent);
-}
-
 .mktero-annotation-note-action-icon {
     width: 16px;
     height: 16px;
 }
 
+.mktero-annotation-type-button,
+.mktero-annotation-note-button,
 .mktero-annotation-add-to-note-button,
 .mktero-annotation-source-button,
 .mktero-annotation-copy-button {
     border-radius: 6px;
 }
 
+.mktero-annotation-type-button:hover,
+.mktero-annotation-note-button:hover,
 .mktero-annotation-add-to-note-button:hover,
 .mktero-annotation-source-button:hover,
 .mktero-annotation-copy-button:hover {

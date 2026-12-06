@@ -1275,6 +1275,7 @@ test('styles Zotero-colored PDF annotations and their action popup', () => {
     assert.match(actions, /padding:\s*8px 9px/);
 
     const colorButton = ruleBody([
+        '.mktero-annotation-type-button,',
         '.mktero-annotation-color-button,',
         '.mktero-annotation-delete-button,',
         '.mktero-annotation-note-button,',
@@ -1296,6 +1297,7 @@ test('styles Zotero-colored PDF annotations and their action popup', () => {
     );
     assert.match(colorSwatch, /width:\s*15px/);
     assert.match(colorSwatch, /height:\s*15px/);
+    assert.match(colorSwatch, /border-radius:\s*50%/);
 
     const deleteButton = ruleBody('\n\n.mktero-annotation-delete-button');
     assert.match(deleteButton, /position:\s*relative/);
@@ -1309,11 +1311,10 @@ test('styles Zotero-colored PDF annotations and their action popup', () => {
     assert.match(deleteSeparator, /bottom:\s*3px/);
     assert.match(deleteSeparator, /background:\s*color-mix/);
 
-    const noteAction = ruleBody('\n\n.mktero-annotation-note-button');
+    const noteAction = ruleBody('.mktero-annotation-color-palette + .mktero-annotation-note-button');
     assert.match(noteAction, /position:\s*relative/);
-    assert.match(noteAction, /border-radius:\s*6px/);
     const noteSeparator = ruleBody(
-        '.mktero-annotation-note-button::before'
+        '.mktero-annotation-color-palette + .mktero-annotation-note-button::before'
     );
     assert.match(noteSeparator, /width:\s*1px/);
     assert.match(noteSeparator, /top:\s*3px/);

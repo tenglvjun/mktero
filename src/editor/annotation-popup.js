@@ -1000,19 +1000,16 @@ function createMarkdownSelectionActions(
     };
 
     if (!originalResult?.blockOnly) {
-        const picker = document.createElementNS(XHTML_NAMESPACE, 'div');
-        picker.className = 'mktero-annotation-type-picker';
-        picker.setAttribute('role', 'group');
-        picker.setAttribute('aria-label', translate('annotation.type'));
         for (const [type, icon] of ANNOTATION_TYPES) {
             const button = document.createElementNS(XHTML_NAMESPACE, 'button');
+            button.className = 'mktero-annotation-type-button';
             button.type = 'button';
             button.disabled = !canCreate;
             button.dataset.action = `annotation-type-${type}`;
             const label = translate(type === 'underline' ? 'annotation.addUnderline' : 'annotation.addHighlight');
             button.setAttribute('aria-label', label);
             button.title = label;
-            button.appendChild(createLucideIcon(document, icon, { size: 18 }));
+            button.appendChild(createLucideIcon(document, icon, { size: 16 }));
             // Keep the native selection in the reader during pointer activation.
             button.addEventListener('mousedown', event => {
                 if (event.button === 0) event.preventDefault();
@@ -1021,9 +1018,8 @@ function createMarkdownSelectionActions(
                 createMarkdownAnnotation({ ...annotation, type })
             ), 'annotation.createFailed', { createButton: button }));
             controls.push({ button, enabled: canCreate });
-            picker.appendChild(button);
+            toolbar.appendChild(button);
         }
-        toolbar.appendChild(picker);
 
         const noteButton = document.createElementNS(XHTML_NAMESPACE, 'button');
         noteButton.className = 'mktero-annotation-note-button';
@@ -1192,14 +1188,9 @@ function createAnnotationActions(
 ) {
     const content = document.createElementNS(XHTML_NAMESPACE, 'div');
     content.className = 'mktero-annotation-actions';
-    const typeIndicator = document.createElementNS(XHTML_NAMESPACE, 'span');
-    typeIndicator.className = 'mktero-annotation-type-indicator';
-    typeIndicator.setAttribute('role', 'img');
-    content.appendChild(typeIndicator);
     const palette = document.createElementNS(XHTML_NAMESPACE, 'div');
     palette.className = 'mktero-annotation-color-palette';
     palette.setAttribute('role', 'group');
-    palette.setAttribute('aria-label', translate('annotation.changeColor'));
     const error = document.createElementNS(XHTML_NAMESPACE, 'div');
     error.className = 'mktero-annotation-action-error';
     error.setAttribute('role', 'status');
@@ -1339,20 +1330,11 @@ function createAnnotationActions(
             if (!button.parentNode) noteButton.after(button);
         }
     };
-    let displayedType;
     const update = current => {
         annotation = current;
         const type = current.type === 'underline' ? 'underline' : 'highlight';
         const color = safeAnnotationColor(current.color);
-        if (displayedType !== type) {
-            displayedType = type;
-            palette.dataset.annotationType = type;
-            const icon = ANNOTATION_TYPES.find(([name]) => name === type)[1];
-            const label = translate(`annotation.type.${type}`);
-            typeIndicator.replaceChildren(createLucideIcon(document, icon, { size: 18 }));
-            typeIndicator.setAttribute('aria-label', label);
-            typeIndicator.title = label;
-        }
+        palette.setAttribute('aria-label', translate(`annotation.changeColor.${type}`));
         for (const button of swatches) {
             button.setAttribute('aria-pressed', String(button.dataset.color === color));
         }

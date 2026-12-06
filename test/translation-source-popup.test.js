@@ -129,6 +129,10 @@ test('keeps the same translated preview and moves keyboard focus to the saved co
     assert.equal(scroll.textContent, original);
     assert.equal(saved[0].type, 'underline');
     assert.deepEqual(saved[0].ranges, ranges);
+    const toolbar = f.query('.mktero-markdown-selection-toolbar');
+    assert.ok(toolbar.firstElementChild.matches('.mktero-annotation-color-palette'));
+    assert.equal(toolbar.firstElementChild.getAttribute('aria-label'), '更改下划线颜色');
+    assert.equal(toolbar.querySelector('[role="img"], [data-action^="annotation-type-"]'), null);
     assert.equal(f.document.activeElement, f.query('[data-color="#ffd400"]'));
 
     const green = f.query('[data-color="#5fb236"]');

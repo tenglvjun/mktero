@@ -132,7 +132,7 @@ Dotted identifiers such as section numbers, model versions and decimals stay tog
 
 In `Translation` and on the translated side of `Bilingual`, drag to select text. When you release the mouse, the selection toolbar opens with the matching original beneath it. Selecting part of a translated sentence shows the complete source sentence or group. You can select across paragraphs, list items and table cells. Long passages scroll inside the popup. The original keeps its inline formulas and any display equations that the selection crosses.
 
-- Click `Add highlight` or `Add underline` to save a yellow annotation on the matching original. Use the same popup to change its color or add a comment. Saving a comment directly from the selection creates a yellow highlight. Each annotation can cover up to eight original blocks.
+- Click `Add highlight` or `Add underline` to save a yellow annotation on the matching original. Choose a color circle or add a comment in the same popup. Saving a comment directly from the selection creates a yellow highlight. Each annotation can cover up to eight original blocks.
 - Use `Add to Note` to insert the original into an open Zotero note when its PDF position can be found. When source information is available, you can also open the PDF location or copy with a source link.
 - The copy icon below the result copies the displayed original. To copy the selected translation, use the usual keyboard copy shortcut while the reader selection is active.
 - Choose `Go to original` to read the passage in context. In Bilingual, this goes to the original in the same view. In Translation, it switches to Original. `Return to translation` restores the previous view, reading position and selection.

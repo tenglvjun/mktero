@@ -55,10 +55,12 @@ test('creates an underline with one press and keeps the same popup for consecuti
 
     openSelection();
     const dialog = parent.querySelector('[role="dialog"]');
+    const toolbar = dialog.querySelector('.mktero-markdown-selection-toolbar');
     assert.equal(parent.querySelectorAll('[data-color]').length, 0);
     for (const name of ['Add highlight', 'Add underline']) {
         const button = parent.querySelector(`button[aria-label="${name}"]`);
         assert.ok(button);
+        assert.equal(button.parentElement, toolbar);
         assert.equal(button.title, name);
         assert.equal(button.textContent, '');
         assert.ok(button.querySelector('svg[aria-hidden="true"][focusable="false"]'));
@@ -74,7 +76,11 @@ test('creates an underline with one press and keeps the same popup for consecuti
         { type: 'underline', color: '#ffd400' },
     ]);
     assert.equal(parent.querySelector('[role="dialog"]'), dialog);
-    assert.ok(dialog.querySelector('[role="img"][aria-label="Underline"]'));
+    const palette = dialog.querySelector('.mktero-annotation-color-palette');
+    assert.ok(palette);
+    assert.equal(palette.parentElement.firstElementChild, palette);
+    assert.equal(palette.getAttribute('aria-label'), 'Change underline color');
+    assert.equal(dialog.querySelector('[role="img"], [data-action^="annotation-type-"]'), null);
     assert.equal(document.activeElement, dialog.querySelector('[data-color="#ffd400"]'));
     assert.equal(document.activeElement.getAttribute('aria-pressed'), 'true');
 

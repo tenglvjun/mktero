@@ -8209,10 +8209,10 @@ test('places translation last, expands results below, and translates again', asy
     );
     assert.ok(toolbar);
     assert.deepEqual(
-        [...toolbar.children]
-            .filter(element => element.matches('button'))
-            .map(element => element.dataset.action),
+        [...toolbar.querySelectorAll(':scope > button')].map(button => button.dataset.action),
         [
+            'annotation-type-highlight',
+            'annotation-type-underline',
             'add-note',
             'view-in-pdf',
             'copy-with-source',
