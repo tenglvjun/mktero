@@ -39,7 +39,10 @@ test('shows the original as text and uses the original selection toolbar minus t
     const saved = [];
     const copied = [];
     const f = fixture(t, {
-        createMarkdownAnnotation: (draft, context) => saved.push({ draft, context }),
+        createMarkdownAnnotation(draft, context) {
+            saved.push({ draft, context });
+            return { ...draft, id: 'mktero-translated' };
+        },
         addSelectionToNote() {},
         openSourceLocation() {},
         copySourcedMarkdown() {},
@@ -60,10 +63,10 @@ test('shows the original as text and uses the original selection toolbar minus t
     await flush();
     assert.deepEqual(copied, [original]);
     assert.equal(f.query('.mktero-source-copy-status').textContent, '已复制');
-    f.query('[data-color="#5fb236"]').click();
+    f.query('[data-action="annotation-type-highlight"]').click();
     await flush();
     assert.equal(saved.length, 1);
-    assert.equal(saved[0].draft.color, '#5fb236');
+    assert.equal(saved[0].draft.color, '#ffd400');
     assert.equal(saved[0].draft.text, original);
     assert.deepEqual(saved[0].draft.ranges, ranges);
     assert.deepEqual(saved[0].context, selectionContext);
@@ -72,10 +75,15 @@ test('shows the original as text and uses the original selection toolbar minus t
 test('a deferred refresh keeps the pending save exclusive, shows its error and permits retry', async t => {
     const save = Promise.withResolvers();
     let calls = 0;
-    const f = fixture(t, { createMarkdownAnnotation() { if (++calls === 1) return save.promise; } });
+    const f = fixture(t, {
+        createMarkdownAnnotation(draft) {
+            if (++calls === 1) return save.promise;
+            return { ...draft, id: 'mktero-retry' };
+        },
+    });
     f.open();
-    const color = f.query('[data-color="#2ea8e5"]');
-    color.click();
+    const highlight = f.query('[data-action="annotation-type-highlight"]');
+    highlight.click();
     f.open({ canAnnotate: false });
     f.open();
     for (const button of f.parent.querySelectorAll('.mktero-markdown-selection-toolbar button')) {
@@ -87,12 +95,50 @@ test('a deferred refresh keeps the pending save exclusive, shows its error and p
     await flush();
     assert.equal(f.query('.mktero-annotation-action-error').hidden, false);
     assert.equal(f.query('.mktero-annotation-action-error').textContent, localization.t('annotation.createFailed'));
-    color.click();
+    highlight.click();
     assert.equal(calls, 1, 'detached toolbar cannot save');
-    f.query('[data-color="#2ea8e5"]').click();
+    f.query('[data-action="annotation-type-highlight"]').click();
     await flush();
     assert.equal(calls, 2);
-    assert.equal(f.popup.isOpen(), false);
+    assert.equal(f.query('[aria-pressed="true"]').dataset.color, '#ffd400');
+});
+
+test('keeps the same translated preview and moves keyboard focus to the saved color', async t => {
+    const saved = [];
+    const changed = [];
+    const f = fixture(t, {
+        createMarkdownAnnotation(draft) {
+            const annotation = { ...draft, id: 'mktero-translated' };
+            saved.push(annotation);
+            return annotation;
+        },
+        changeAnnotationColor: (id, color) => changed.push({ id, color }),
+    });
+    f.open();
+    const dialog = f.query('[role="dialog"]');
+    const scroll = f.query('.mktero-translation-source-scroll');
+    scroll.scrollTop = 67;
+    const underline = f.query('[data-action="annotation-type-underline"]');
+    underline.focus();
+    underline.click();
+    await flush();
+
+    assert.equal(f.query('[role="dialog"]'), dialog);
+    assert.equal(f.query('.mktero-translation-source-scroll'), scroll);
+    assert.equal(scroll.scrollTop, 67);
+    assert.equal(scroll.textContent, original);
+    assert.equal(saved[0].type, 'underline');
+    assert.deepEqual(saved[0].ranges, ranges);
+    assert.equal(f.document.activeElement, f.query('[data-color="#ffd400"]'));
+
+    const green = f.query('[data-color="#5fb236"]');
+    green.focus();
+    green.click();
+    await flush();
+    assert.deepEqual(changed, [{ id: 'mktero-translated', color: '#5fb236' }]);
+    assert.equal(f.document.activeElement, green);
+    assert.equal(f.query('[aria-pressed="true"]'), green);
+    assert.equal(scroll.scrollTop, 67);
 });
 
 test('retains scroll and keyboard focus on refresh and ignores stale copy completions', async t => {

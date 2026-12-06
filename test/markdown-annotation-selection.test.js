@@ -21,7 +21,7 @@ function textNodeContaining(element, text) {
     return null;
 }
 
-function selectAndHighlight(document, ownerWindow, target, color = '#2ea8e5', eventTarget = null) {
+function selectAndHighlight(document, ownerWindow, target, eventTarget = null) {
     const range = document.createRange();
     if (typeof target === 'function') {
         target(range);
@@ -39,7 +39,7 @@ function selectAndHighlight(document, ownerWindow, target, color = '#2ea8e5', ev
     }));
     const actions = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(actions);
-    actions.querySelector(`[data-color="${color}"]`).click();
+    actions.querySelector('[data-action="annotation-type-highlight"]').click();
     return actions;
 }
 
@@ -137,7 +137,7 @@ for (const caption of [false, true]) {
             await Promise.resolve();
             assert.deepEqual(translations, [selected]);
             assert.equal(toolbar.querySelector('.mktero-selection-translation-result').textContent, 'Independent translation');
-            toolbar.querySelector('[data-color="#ffd400"]').click();
+            toolbar.querySelector('[data-action="annotation-type-highlight"]').click();
             await Promise.resolve();
             await Promise.resolve();
             assert.equal(created.length, 1);
@@ -415,7 +415,7 @@ test('expands a partial formula selection to the whole formula', async () => {
     selectAndHighlight(document, dom.window, range => {
         range.setStart(before, before.textContent.indexOf('that is'));
         range.setEnd(equals, 1);
-    }, '#2ea8e5', equals);
+    }, equals);
     await Promise.resolve();
     await Promise.resolve();
 
@@ -450,7 +450,7 @@ test('creates a highlight across rendered math in a figure caption', async () =>
         const start = before.textContent.indexOf('that is');
         range.setStart(before, start);
         range.setEnd(after, after.textContent.indexOf('maximum') + 'maximum'.length);
-    }, '#2ea8e5', after);
+    }, after);
     await Promise.resolve();
     await Promise.resolve();
 
@@ -489,7 +489,7 @@ test('creates a highlight in a caption with repeated word fragments', async () =
     selectAndHighlight(document, dom.window, range => {
         range.setStart(node, node.textContent.indexOf('Interval tachogram'));
         range.setEnd(node, node.textContent.indexOf('order p') + 'order p'.length);
-    }, '#2ea8e5', node);
+    }, node);
     await Promise.resolve();
     await Promise.resolve();
 
@@ -576,7 +576,7 @@ test('shows a highlight made in a caption whose formula the description escapes'
     selectAndHighlight(document, dom.window, range => {
         range.setStart(start, start.textContent.indexOf('Validation-unit'));
         range.setEnd(end, end.textContent.length);
-    }, '#ffd400', start);
+    }, start);
     await Promise.resolve();
     await Promise.resolve();
 
@@ -710,7 +710,7 @@ test('clamps a figure-caption drag that leaked into the previous paragraph', asy
     }));
     const actions = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(actions);
-    actions.querySelector('[data-color="#2ea8e5"]').click();
+    actions.querySelector('[data-action="annotation-type-highlight"]').click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -898,7 +898,7 @@ test('keeps a released caption selection through queued CodeMirror measurements 
             assert.equal(selection.focusNode, text);
             assert.equal(selection.focusOffset, from);
         }
-        document.querySelector('.mktero-markdown-selection-actions [data-color="#ffd400"]').click();
+        document.querySelector('.mktero-markdown-selection-actions [data-action="annotation-type-highlight"]').click();
         await Promise.resolve();
         await Promise.resolve();
         assert.equal(created.length, 1);
@@ -973,7 +973,7 @@ for (const caption of [
             assert.equal(selection.toString(), 'Measurements');
             const actions = document.querySelector('.mktero-markdown-selection-actions');
             assert.ok(actions);
-            actions.querySelector('[data-color="#ffd400"]').click();
+            actions.querySelector('[data-action="annotation-type-highlight"]').click();
             await Promise.resolve();
             await Promise.resolve();
             assert.equal(created.length, 1);
@@ -1025,7 +1025,7 @@ function selectText(document, ownerWindow, node, from, to) {
     selectAndHighlight(document, ownerWindow, range => {
         range.setStart(node, from);
         range.setEnd(node, to);
-    }, '#2ea8e5', node);
+    }, node);
 }
 
 test('partial inline markup selection saves the text the reader sees', async () => {
@@ -1038,7 +1038,7 @@ test('partial inline markup selection saves the text the reader sees', async () 
         selectAndHighlight(document, ownerWindow, range => {
             range.setStart(start, start.textContent.indexOf('We report'));
             range.setEnd(end, end.textContent.indexOf(boldEnd) + boldEnd.length);
-        }, '#2ea8e5', end);
+        }, end);
     });
     assert.equal(boldAnnotation.text, 'We report strong results');
     assert.deepEqual(boldAnnotation.ranges, [
@@ -1073,7 +1073,7 @@ test('partial inline markup selection saves the text the reader sees', async () 
                     end,
                     end.textContent.indexOf('found') + 'found'.length
                 );
-            }, '#2ea8e5', end);
+            }, end);
         }
     );
     assert.equal(conclusionsAnnotation.text, 'Conclusions we found');
@@ -1097,7 +1097,7 @@ test('partial inline markup selection saves the text the reader sees', async () 
         selectAndHighlight(document, ownerWindow, range => {
             range.setStart(start, start.textContent.indexOf('per'));
             range.setEnd(end, end.textContent.indexOf('now.') + 'now.'.length);
-        }, '#2ea8e5', end);
+        }, end);
     });
     assert.equal(linkAnnotation.text, 'per now.');
     assert.equal(linkAnnotation.ranges.some(range => (
@@ -1283,7 +1283,7 @@ test('a table cell selection across a formula opens a highlight and shows it', a
         selectAndHighlight(document, dom.window, range => {
             range.setStart(start, start.textContent.indexOf(first));
             range.setEnd(end, end.textContent.indexOf(last) + last.length);
-        }, '#ffd400', start);
+        }, start);
         await Promise.resolve();
         await Promise.resolve();
 
@@ -1375,7 +1375,7 @@ test('a selection across two formula cells keeps one range and one mark per cell
     selectAndHighlight(document, dom.window, range => {
         range.setStart(start, start.textContent.indexOf('ratio'));
         range.setEnd(end, end.textContent.indexOf('grows') + 'grows'.length);
-    }, '#ffd400', start);
+    }, start);
     await Promise.resolve();
     await Promise.resolve();
 
@@ -1467,7 +1467,7 @@ function selectBetween(document, ownerWindow, start, startText, end, endText) {
             endNode,
             endNode.textContent.indexOf(endText) + endText.length
         );
-    }, '#2ea8e5', endNode);
+    }, endNode);
 }
 
 test('a selection over a hidden superscript wrapper saves the reader text', async () => {

@@ -10924,6 +10924,36 @@ test('recolors every page part a cross-page color change reached', async () => {
     view.destroy();
 });
 
+test('updates both PDF parts when a local recolor finishes after synchronization', async t => {
+    const write = Promise.withResolvers();
+    const local = { id: 'mktero-local-1', source: 'markdown', type: 'underline',
+        text: 'First. Second.', color: '#ffd400', ranges: [{ from: 0, to: 14 }] };
+    let aliases = null;
+    const { view, shadow, editorOptions } = createAnnotationWindow({
+        markdown: local.text,
+        annotationOverlay: { matched: [local], unmatched: [] },
+        onGetSynchronizedAnnotationIDs: id => id === local.id ? aliases : null,
+        onUpdateMarkdownAnnotation: () => write.promise,
+    });
+    t.after(() => view.destroy());
+
+    const changing = editorOptions.changeAnnotationColor(local.id, '#5fb236');
+    aliases = ['PAGE0001', 'PAGE0002'];
+    view.render({ ...view.model, annotationOverlay: { matched: [
+        { ...local, source: 'zotero', id: aliases[0], ranges: [{ from: 0, to: 6 }] },
+        { ...local, source: 'zotero', id: aliases[1], ranges: [{ from: 7, to: 14 }] },
+    ], unmatched: [] } });
+    write.resolve(null);
+    await changing;
+
+    assert.deepEqual(view.model.annotationOverlay.matched.map(({ id, color }) => [id, color]), [
+        ['PAGE0001', '#5fb236'], ['PAGE0002', '#5fb236'],
+    ]);
+    for (const button of shadow.querySelectorAll('.markdown-note-link')) {
+        assert.match(button.getAttribute('style'), /#5fb236/);
+    }
+});
+
 test('removes every page part a cross-page delete reached', async () => {
     const { view, model, editorOptions } = crossPageWindow({
         async onDeleteAnnotation() {

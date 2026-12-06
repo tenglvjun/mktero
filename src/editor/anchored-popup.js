@@ -173,6 +173,15 @@ export function createAnchoredPopup(parent, {
         close,
         scheduleClose,
         cancelClose,
+        setAnchor(nextAnchor) {
+            if (!popup || !nextAnchor || nextAnchor === anchor) return;
+            if (anchor.getAttribute?.('aria-describedby') === popup.id) {
+                anchor.removeAttribute('aria-describedby');
+            }
+            anchor = nextAnchor;
+            anchor.setAttribute?.('aria-describedby', popup.id);
+            reposition();
+        },
         isOpen() {
             return Boolean(popup);
         },

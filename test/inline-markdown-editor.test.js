@@ -144,9 +144,9 @@ async function createHighlightFromSelection(document, pointerLine, pointer) {
         button: 0,
         ...pointer,
     }));
-    const colorButton = document.querySelector('[data-color="#ffd400"]');
-    assert.ok(colorButton);
-    colorButton.click();
+    const highlightButton = document.querySelector('[data-action="annotation-type-highlight"]');
+    assert.ok(highlightButton);
+    highlightButton.click();
     await Promise.resolve();
     await Promise.resolve();
 }
@@ -1467,7 +1467,7 @@ test('shows one note marker for a commented multiline PDF annotation', () => {
     assert.match(
         document.querySelector('.cm-mktero-pdf-annotation')
             ?.getAttribute('aria-label') || '',
-        /Add or edit comment/
+        /Open annotation actions/
     );
     const firstHighlight = document.querySelector(
         '.cm-mktero-pdf-annotation'
@@ -1802,7 +1802,7 @@ test('edits PDF annotation notes safely after clicking the note marker', async (
     dom.window.close();
 });
 
-test('adds a note after clicking a PDF annotation without a comment', async () => {
+test('adds a comment from the actions of an uncommented PDF annotation', async () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
     });
@@ -1838,8 +1838,10 @@ test('adds a note after clicking a PDF annotation without a comment', async () =
         cancelable: true,
         button: 0,
     }));
+    const commentButton = document.querySelector('.mktero-annotation-actions [data-action="add-note"]');
+    assert.equal(commentButton.getAttribute('aria-label'), 'Add comment');
+    commentButton.click();
     const popup = document.querySelector('.mktero-annotation-popup');
-    assert.equal(popup.querySelector('.mktero-annotation-actions'), null);
     const input = popup.querySelector('.mktero-annotation-note-input');
     assert.equal(input.value, '');
     assert.equal(document.activeElement, input);
@@ -2135,7 +2137,7 @@ test('saves an open annotation note before the document is replaced', async () =
     dom.window.close();
 });
 
-test('still closes annotation actions when only the annotations refresh', () => {
+test('opens saved actions from a body mark and reanchors them after an annotation refresh', () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
     });
@@ -2149,17 +2151,26 @@ test('still closes annotation actions when only the annotations refresh', () => 
         markdown: 'Important result.',
         annotationOverlay: refreshedAnnotationOverlay(),
     });
-    document.querySelector('.cm-mktero-pdf-annotation').dispatchEvent(
-        new dom.window.FocusEvent('focusin', { bubbles: true })
-    );
-    assert.ok(document.querySelector('.mktero-annotation-popup'));
+    const mark = () => document.querySelector('.cm-mktero-pdf-annotation');
+    mark().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, button: 0 }));
+    const dialog = document.querySelector('.mktero-annotation-popup');
+    assert.equal(dialog.getAttribute('aria-label'), 'Annotation actions');
+    assert.equal(mark().getAttribute('aria-describedby'), dialog.id);
 
+    const next = refreshedAnnotationOverlay();
+    next.matched[0].color = '#2ea8e5';
     editor.setDocument({
         markdown: 'Important result.',
-        annotationOverlay: refreshedAnnotationOverlay(),
+        annotationOverlay: next,
     });
 
-    assert.equal(document.querySelector('.mktero-annotation-popup'), null);
+    assert.equal(document.querySelector('.mktero-annotation-popup'), dialog);
+    assert.equal(mark().getAttribute('aria-describedby'), dialog.id);
+    assert.equal(dialog.querySelector('[aria-pressed="true"]').dataset.color, '#2ea8e5');
+
+    const marker = document.querySelector('.cm-mktero-pdf-annotation-note');
+    marker.dispatchEvent(new dom.window.KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+    assert.equal(document.querySelector('textarea').value, next.matched[0].comment);
 
     editor.destroy();
     dom.window.close();
@@ -2433,14 +2444,12 @@ test('shows note, PDF navigation, color, and delete actions when focusing a PDF 
         annotationID: 'HIGH0001',
         color: '#ff6666',
     });
-    assert.equal(document.querySelector('.mktero-annotation-popup'), null);
-
-    annotation.dispatchEvent(new dom.window.FocusEvent('focusin', {
-        bubbles: true,
-    }));
-    const reopenedPopup = document.querySelector('.mktero-annotation-popup');
-    reopenedPopup.querySelector('.mktero-annotation-delete-button').click();
+    await settle();
+    assert.equal(document.querySelector('.mktero-annotation-popup'), colorPopup);
+    assert.equal(colorPopup.querySelector('[aria-pressed="true"]')?.dataset.color, '#ff6666');
+    colorPopup.querySelector('.mktero-annotation-delete-button').click();
     assert.equal(await deleted, 'HIGH0001');
+    await settle();
     assert.equal(document.querySelector('.mktero-annotation-popup'), null);
 
     editor.destroy();
@@ -8740,7 +8749,7 @@ test('allows annotations only from original bilingual selections', async () => {
     select(original, 0, translated, translated.textContent.length);
     const mixed = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(mixed);
-    mixed.querySelector('[data-color="#ffd400"]').click();
+    mixed.querySelector('[data-action="annotation-type-highlight"]').click();
     await Promise.resolve();
     await Promise.resolve();
     assert.equal(created.length, 1);
@@ -8750,7 +8759,7 @@ test('allows annotations only from original bilingual selections', async () => {
     select(original, 0, original, 2);
     const actions = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(actions);
-    actions.querySelector('[data-color="#ffd400"]').click();
+    actions.querySelector('[data-action="annotation-type-highlight"]').click();
     await Promise.resolve();
     await Promise.resolve();
     assert.equal(created.length, 2);
@@ -9000,7 +9009,7 @@ test('closes selection actions when clicking outside the editor', () => {
     }));
     assert.ok(document.querySelector('.mktero-markdown-selection-actions'));
 
-    document.querySelector('.mktero-annotation-color-button').dispatchEvent(
+    document.querySelector('[data-action="annotation-type-highlight"]').dispatchEvent(
         new dom.window.MouseEvent('mousedown', {
             bubbles: true,
             button: 0,
@@ -9014,7 +9023,7 @@ test('closes selection actions when clicking outside the editor', () => {
     });
     Object.defineProperty(retargetedPopupClick, 'composedPath', {
         value: () => [
-            document.querySelector('.mktero-annotation-color-button'),
+            document.querySelector('[data-action="annotation-type-highlight"]'),
             document,
             dom.window,
         ],
@@ -9125,7 +9134,7 @@ test('keeps shadow selection actions open on a retargeted popup press', () => {
     Object.defineProperty(press, 'composedPath', {
         value: () => [host, document, dom.window],
     });
-    shadow.querySelector('.mktero-annotation-color-button')
+    shadow.querySelector('[data-action="annotation-type-highlight"]')
         .dispatchEvent(press);
 
     assert.ok(shadow.querySelector('.mktero-markdown-selection-actions'));
@@ -9286,7 +9295,8 @@ test('keeps selection actions stable while crossing hoverable content', () => {
         document.querySelector('.mktero-markdown-selection-actions'),
         null
     );
-    assert.ok(document.querySelector('.mktero-annotation-note-input'));
+    assert.ok(document.querySelector('.mktero-annotation-actions [data-action="add-note"]'));
+    assert.equal(document.querySelector('.mktero-annotation-note-input'), null);
 
     dom.window.setTimeout = originalSetTimeout;
     dom.window.clearTimeout = originalClearTimeout;
@@ -9546,7 +9556,7 @@ test('shows selection actions across inline math', async () => {
     assert.ok(document.querySelector('.cm-mktero-math'));
     const actions = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(actions);
-    actions.querySelector('[data-color="#ffd400"]').click();
+    actions.querySelector('[data-action="annotation-type-highlight"]').click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -9591,7 +9601,7 @@ test('shows selection actions from inline math into following prose', async () =
     const actions = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(actions);
     assert.ok(actions.querySelector('[data-action="add-note"]'));
-    actions.querySelector('[data-color="#ffd400"]').click();
+    actions.querySelector('[data-action="annotation-type-highlight"]').click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -9641,7 +9651,7 @@ test('shows selection actions for a display math formula', async () => {
     const actions = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(actions);
     assert.ok(actions.querySelector('[data-action="add-note"]'));
-    actions.querySelector('[data-color="#ffd400"]').click();
+    actions.querySelector('[data-action="annotation-type-highlight"]').click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -9713,7 +9723,7 @@ test('creates a local highlight from uniquely located rendered block text', asyn
         bubbles: true,
         button: 0,
     }));
-    document.querySelector('[data-color="#ffd400"]').click();
+    document.querySelector('[data-action="annotation-type-highlight"]').click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -9750,9 +9760,9 @@ test('creates a local highlight from the selected repeated rendered text', async
         bubbles: true,
         button: 0,
     }));
-    const colorButton = document.querySelector('[data-color="#ffd400"]');
-    assert.ok(colorButton);
-    colorButton.click();
+    const highlightButton = document.querySelector('[data-action="annotation-type-highlight"]');
+    assert.ok(highlightButton);
+    highlightButton.click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -9793,9 +9803,9 @@ test('maps repeated rendered table text from its selected cell', async () => {
         bubbles: true,
         button: 0,
     }));
-    const colorButton = document.querySelector('[data-color="#ffd400"]');
-    assert.ok(colorButton);
-    colorButton.click();
+    const highlightButton = document.querySelector('[data-action="annotation-type-highlight"]');
+    assert.ok(highlightButton);
+    highlightButton.click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -9897,9 +9907,9 @@ test('creates a highlight immediately after an existing abstract highlight', asy
         bubbles: true,
         button: 0,
     }));
-    const colorButton = document.querySelector('[data-color="#ffd400"]');
-    assert.ok(colorButton);
-    colorButton.click();
+    const highlightButton = document.querySelector('[data-action="annotation-type-highlight"]');
+    assert.ok(highlightButton);
+    highlightButton.click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -10317,23 +10327,23 @@ test('creates a local highlight from the selected Markdown text', async () => {
         button: 0,
     }));
 
-    const colorButton = document.querySelector(
-        '.mktero-markdown-selection-actions [data-color="#ff6666"]'
+    const highlightButton = document.querySelector(
+        '.mktero-markdown-selection-actions [data-action="annotation-type-highlight"]'
     );
-    colorButton.dispatchEvent(new dom.window.MouseEvent('mousedown', {
+    highlightButton.dispatchEvent(new dom.window.MouseEvent('mousedown', {
         bubbles: true,
         button: 0,
     }));
-    colorButton.dispatchEvent(new dom.window.MouseEvent('mouseup', {
+    highlightButton.dispatchEvent(new dom.window.MouseEvent('mouseup', {
         bubbles: true,
         button: 0,
     }));
-    colorButton.click();
+    highlightButton.click();
     await Promise.resolve();
     await Promise.resolve();
 
     assert.equal(created.text, 'Select this Markdown text.');
-    assert.equal(created.color, '#ff6666');
+    assert.equal(created.color, '#ffd400');
     assert.deepEqual(created.ranges, [{ from: 0, to: 26 }]);
     assert.equal(created.source, 'markdown');
     assert.equal(document.getSelection().rangeCount, 0);
@@ -10342,7 +10352,7 @@ test('creates a local highlight from the selected Markdown text', async () => {
             .state.selection.main.empty,
         true
     );
-    assert.equal(document.querySelector('.mktero-annotation-popup'), null);
+    assert.ok(document.querySelector('.mktero-annotation-popup [data-color="#ffd400"][aria-pressed="true"]'));
 
     editor.destroy();
     dom.window.close();
@@ -10376,7 +10386,7 @@ test('drops the editor selection layer after a highlight so it does not cover th
     const editorView = EditorView.findFromDOM(document.querySelector('.cm-editor'));
     editorView.dispatch({ selection: { anchor: 0, head: 10 } });
 
-    document.querySelector('[data-color="#ffd400"]').click();
+    document.querySelector('[data-action="annotation-type-highlight"]').click();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -12575,6 +12585,41 @@ test('keeps an open selection popup when an annotation refresh keeps the Markdow
     dom.window.close();
 });
 
+test('keeps saved actions anchored to the activated fragment when recoloring a multi-range annotation', async t => {
+    const dom = new JSDOM('<!doctype html><div id="editor"></div>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    const markdown = 'First part. Gap. Later part.';
+    const annotation = {
+        id: 'LINE0001', text: 'First part. Later part.', type: 'underline', color: '#ffd400',
+        ranges: [{ from: 0, to: 11 }, { from: markdown.indexOf('Later'), to: markdown.length }],
+    };
+    const render = color => editor.setDocument({
+        markdown, annotationOverlay: { matched: [{ ...annotation, color }], unmatched: [] },
+    });
+    const editor = createInlineMarkdownEditor({
+        parent: document.querySelector('#editor'),
+        initialMarkdown: markdown,
+        changeAnnotationColor: async (_id, color) => render(color),
+    });
+    t.after(() => { editor.destroy(); dom.window.close(); });
+    const marks = () => [...document.querySelectorAll('.cm-mktero-pdf-annotation')];
+    render('#ffd400');
+    const [first, later] = marks();
+    assert.equal(later.textContent, 'Later part.');
+    later.click();
+    const dialog = document.querySelector('.mktero-annotation-popup');
+    assert.equal(later.getAttribute('aria-describedby'), dialog.id);
+    dialog.querySelector('[data-color="#2ea8e5"]').click();
+    await settle();
+
+    const [recoloredFirst, recoloredLater] = marks();
+    assert.equal(first.isConnected, false);
+    assert.equal(later.isConnected, false);
+    assert.equal(recoloredFirst.getAttribute('aria-describedby'), null);
+    assert.equal(recoloredLater.getAttribute('aria-describedby'), dialog.id);
+    assert.equal(document.querySelector('.mktero-annotation-popup'), dialog);
+});
+
 test('keeps newer annotation actions open when an earlier recolor refreshes the reader', async t => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div><button id="first"></button><button id="second"></button>', {
         pretendToBeVisual: true,
@@ -12632,7 +12677,7 @@ test('reports a highlight failure when its selection popup already closed', asyn
         },
     });
     selectEditorText(dom, document, 'Highlight this passage.');
-    document.querySelector('[data-color="#ffd400"]').click();
+    document.querySelector('[data-action="annotation-type-highlight"]').click();
     editor.setDocument({ markdown: `${markdown} Replaced.` });
     assert.equal(document.querySelector('.mktero-annotation-popup'), null);
 
@@ -12669,7 +12714,7 @@ test('does not clear a selection started while an earlier highlight was saving',
         }),
     });
     selectEditorText(dom, document, 'First passage here.');
-    document.querySelector('[data-color="#ffd400"]').click();
+    document.querySelector('[data-action="annotation-type-highlight"]').click();
 
     // The reader starts the next selection while the first one saves.
     document.querySelector('#editor').dispatchEvent(
@@ -12705,7 +12750,7 @@ test('passes the selection text quote to a new highlight', async () => {
         },
     });
     selectEditorText(dom, document, 'Target phrase.');
-    document.querySelector('[data-color="#ffd400"]').click();
+    document.querySelector('[data-action="annotation-type-highlight"]').click();
     await settle();
 
     assert.equal(created.length, 1);
@@ -12786,7 +12831,7 @@ test('annotates only the source text of a drag across a translated paragraph', a
     selectEditorText(dom, document, 'source sentence', sourceB);
     const actions = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(actions, 'the popup opens on the remaining source text');
-    actions.querySelector('[data-color="#ffd400"]').click();
+    actions.querySelector('[data-action="annotation-type-highlight"]').click();
     await settle();
 
     assert.equal(created.length, 1);
@@ -13062,7 +13107,7 @@ test('shows the original block text when a translated selection has no original 
     translationResult(document);
     const text = document.querySelector('.mktero-translation-source-text');
     assert.equal(text?.textContent, source);
-    assert.equal(document.querySelectorAll('.mktero-annotation-color-button').length, 8);
+    assert.equal(document.querySelectorAll('[data-action^="annotation-type-"]').length, 2);
 
     editor.destroy();
     dom.window.close();
@@ -13175,7 +13220,7 @@ test('annotates the matching original sentence from a bilingual translated selec
 
     const popup = translationResult(document);
     assert.equal(popup.querySelector('.mktero-translation-source-text').textContent, source);
-    const button = popup.querySelector('[data-color="#ffd400"]');
+    const button = popup.querySelector('[data-action="annotation-type-highlight"]');
     button.click();
     await settle();
     await settle();
@@ -13284,7 +13329,7 @@ test('marks and annotates every touched original block without bridging the gap'
         '.cm-mktero-translation-pair-selected-text'
     )].map(mark => mark.textContent), paragraphs.slice(0, 2));
     const popup = translationResult(document);
-    const button = popup.querySelector('[data-color="#ffd400"]');
+    const button = popup.querySelector('[data-action="annotation-type-highlight"]');
     assert.equal(popup.querySelector('.mktero-translation-source-text').textContent,
         paragraphs.slice(0, 2).join('\n\n'));
     button.click();
@@ -13360,7 +13405,7 @@ test('counts a missing original and a block-only match after saving the confirme
     assert.equal(popup.querySelector('.mktero-translation-source-unavailable'), null);
     assert.deepEqual([...popup.querySelectorAll('.mktero-translation-source-text')].map(node => node.textContent),
         ['First source.', 'Second source.']);
-    popup.querySelector('[data-color]').click();
+    popup.querySelector('[data-action="annotation-type-highlight"]').click();
     await settle();
     assert.equal(created.length, 1);
     assert.equal(created[0].draft.text, 'First source.');
@@ -13377,7 +13422,7 @@ test('refuses a translated selection that spans too many blocks to annotate', as
     );
     selectEditorText(dom, document, '译文 0.', '译文 9.');
     await settleFrame(dom.window);
-    assert.equal(document.querySelector('[data-color]').disabled, true);
+    assert.equal(document.querySelector('[data-action="annotation-type-highlight"]').disabled, true);
     assert.equal(document.querySelector('.mktero-translation-source-text').textContent,
         paragraphs.join('\n\n'));
     assert.ok(document.querySelector('[data-action="locate-source"]'));
@@ -13415,7 +13460,7 @@ test('keeps a bilingual source selection on its original path', async () => {
     assert.equal(document.querySelector('[data-action="annotate-source"]'), null);
     const actions = document.querySelector('.mktero-markdown-selection-actions');
     assert.ok(actions, 'the ordinary source selection popup still opens');
-    actions.querySelector('[data-color="#ffd400"]').click();
+    actions.querySelector('[data-action="annotation-type-highlight"]').click();
     await settle();
 
     assert.equal(created.length, 1);
@@ -13449,7 +13494,7 @@ for (const { view, locale } of ['compare', 'translated'].flatMap(view => (
 
         const popup = translationResult(document);
         assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
-        assert.equal(popup.querySelectorAll('.mktero-annotation-color-button').length, 8);
+        assert.equal(popup.querySelectorAll('[data-action^="annotation-type-"]').length, 2);
         assert.equal(popup.querySelector('[data-action="translate-selection"]'), null);
         assert.equal(popup.querySelector('.mktero-translation-source-text').textContent, source);
         const copy = popup.querySelector('[data-action="copy-original"]');
@@ -13459,7 +13504,7 @@ for (const { view, locale } of ['compare', 'translated'].flatMap(view => (
         assert.deepEqual(copied, [source]);
         assert.equal(document.getSelection().toString(), '这里');
         assert.deepEqual(created, []);
-        popup.querySelector('[data-color="#ffd400"]').click();
+        popup.querySelector('[data-action="annotation-type-highlight"]').click();
         await settle();
         assert.deepEqual(created.map(({ text, ranges }) => ({ text, ranges })), [
             { text: source, ranges: [{ from: 0, to: source.length }] },
@@ -13472,16 +13517,16 @@ test('updates translated highlight actions when annotation creation becomes avai
         t, 'Original sentence.', [['Translated sentence.']], 'translated'
     );
     const setWritable = value => editor.setDocument(documentOptions('translated', { canAnnotateTranslation: value }));
-    const color = () => document.querySelector('[data-color]');
+    const highlight = () => document.querySelector('[data-action="annotation-type-highlight"]');
     setWritable(false);
     selectEditorText(dom, document, 'Translated');
     await settleFrame(dom.window);
-    assert.equal(color().disabled, true);
+    assert.equal(highlight().disabled, true);
     assert.ok(document.querySelector('[data-action="copy-original"]'));
     setWritable(true);
-    assert.equal(color().disabled, false);
+    assert.equal(highlight().disabled, false);
     setWritable(false);
-    assert.equal(color().disabled, true);
+    assert.equal(highlight().disabled, true);
     assert.equal(document.querySelector('.mktero-translation-source-text').textContent, 'Original sentence.');
 });
 
@@ -13585,7 +13630,7 @@ for (const { view, locale } of ['compare', 'translated'].flatMap(view => (
             revealTranslationSource: () => assert.fail('the limit must leave locating available without navigating'),
             setTranslationView: () => assert.fail('previewing must not switch views'),
         }, range => [projectedUnit(range)]);
-        const save = () => document.querySelector('[data-color]');
+        const save = () => document.querySelector('[data-action="annotation-type-highlight"]');
 
         selectEditorText(dom, document, translations[0], translations[8]);
         await settleFrame(dom.window);
@@ -13625,7 +13670,7 @@ test('keeps source reading available when one block exceeds the stored segment l
         {}, pair => [projectedUnit(pair, 'many-fragments', { sourceRanges: ranges })]);
     selectEditorText(dom, document, 'Many');
     await settleFrame(dom.window);
-    assert.equal(document.querySelector('[data-color]').disabled, true);
+    assert.equal(document.querySelector('[data-action="annotation-type-highlight"]').disabled, true);
     assert.ok(document.querySelector('[data-action="copy-original"]'));
     const preview = translationResult(document);
     assert.equal(preview.querySelector('.mktero-translation-source-text').textContent, ranges.map(() => 'Word').join(' '));
@@ -13667,7 +13712,7 @@ test('offers to annotate in the original when only a whole list can be located',
     const selectedLines = () => document.querySelectorAll(
         '.cm-mktero-translation-pair-source.is-translation-pair-selected'
     );
-    assert.equal(document.querySelector('input[type="checkbox"], [data-color]'), null);
+    assert.equal(document.querySelector('input[type="checkbox"], [data-action^="annotation-type-"]'), null);
     assert.equal(document.querySelector('[data-action="locate-source"]').textContent, 'Annotate in original');
     assert.equal(document.querySelector('.mktero-translation-source-text').textContent, source);
     assert.equal(selectedLines().length, 3);
@@ -13708,7 +13753,7 @@ for (const translationView of ['compare', 'translated']) {
             ),
             createMarkdownAnnotation: async (annotation, selectionContext) => {
                 created.push({ annotation, selectionContext });
-                return annotation;
+                return { ...annotation, id: 'mktero-translated' };
             },
         });
         editor.setDocument({
@@ -13729,16 +13774,14 @@ for (const translationView of ['compare', 'translated']) {
             'Original second sentence.'
         );
         assert.equal(created.length, 0);
-        if (!compare) {
-            preview.querySelector('[data-action="annotation-type-underline"]').click();
-        }
-        const button = preview.querySelector('[data-color="#ffd400"]');
+        const type = compare ? 'highlight' : 'underline';
+        const button = preview.querySelector(`[data-action="annotation-type-${type}"]`);
         assert.equal(button.disabled, false);
         button.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
         button.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true, button: 0 }));
         button.click();
         await settleFrame(dom.window);
-        assert.equal(created.length, 1, 'one color click saves the displayed sentence');
+        assert.equal(created.length, 1, 'one press saves the displayed sentence');
         assert.deepEqual(created[0].annotation.ranges, [{
             from: source.indexOf('Original second'),
             to: source.length,
@@ -13750,7 +13793,8 @@ for (const translationView of ['compare', 'translated']) {
             rangesAreSource: true,
         });
         assert.equal(document.getSelection().toString(), '');
-        assert.equal(document.querySelector('[role="dialog"]'), null);
+        assert.equal(document.querySelector('[role="dialog"]'), preview);
+        assert.equal(preview.querySelector('[aria-pressed="true"]').dataset.color, '#ffd400');
 
         editor.destroy();
         dom.window.close();
@@ -13765,12 +13809,12 @@ test('a translated save finishing during a new selection preserves the new selec
         [['First translated sentence.'], ['Second translated sentence.']], 'translated', {
             createMarkdownAnnotation: annotation => {
                 called.push(annotation.text);
-                return request.promise;
+                return request.promise.then(() => ({ ...annotation, id: 'mktero-first' }));
             },
         });
     selectEditorText(dom, document, 'First translated');
     await settleFrame(dom.window);
-    translationResult(document).querySelector('[data-color]').click();
+    translationResult(document).querySelector('[data-action="annotation-type-highlight"]').click();
     assert.deepEqual(called, ['First original sentence.']);
 
     // The old save settles before the reader's next frame observes the new selection.
@@ -13781,7 +13825,7 @@ test('a translated save finishing during a new selection preserves the new selec
     translationResult(document);
     assert.equal(document.querySelector('.mktero-translation-source-text').textContent,
         'Second original sentence.');
-    assert.equal(document.querySelector('[data-color]').disabled, false);
+    assert.equal(document.querySelector('[data-action="annotation-type-highlight"]').disabled, false);
 });
 
 test('opens the source bubble when the host callbacks arrive with the document', async () => {
@@ -13982,7 +14026,7 @@ test('opens bilingual source actions when the host callbacks arrive with the doc
     await settle();
 
     const preview = translationResult(document);
-    const create = preview.querySelector('[data-color="#ffd400"]');
+    const create = preview.querySelector('[data-action="annotation-type-highlight"]');
     assert.ok(create);
     create.click();
     await settle();
@@ -14041,7 +14085,7 @@ for (const view of ['translated', 'compare']) {
             popup.querySelector('.mktero-translation-source-text')?.textContent,
             original
         );
-        const create = popup.querySelector('[data-color="#ffd400"]');
+        const create = popup.querySelector('[data-action="annotation-type-highlight"]');
         assert.ok(create, view);
         create.click();
         await settle();
@@ -14087,7 +14131,7 @@ for (const view of ['translated', 'compare']) {
         const popup = translationResult(document);
         assert.equal(popup.querySelector('.mktero-translation-source-text')?.textContent, original);
         assert.match(popup.querySelector('.mktero-translation-source-label')?.textContent, /full caption/u);
-        popup.querySelector('[data-color="#ffd400"]').click();
+        popup.querySelector('[data-action="annotation-type-highlight"]').click();
         await settle();
         await settle();
         const originalFrom = source.indexOf(original);
@@ -14146,7 +14190,7 @@ for (const view of ['compare', 'translated']) {
         check([second, third]);
         assert.equal(translationResult(document).querySelector('.mktero-translation-source-text').textContent,
             [second, third].join(' '));
-        document.querySelector('[data-color]').click();
+        document.querySelector('[data-action="annotation-type-highlight"]').click();
         await settle();
         assert.equal(created.length, 1);
         assert.deepEqual(created[0].annotation.ranges, [second, third].map(text => ({
@@ -14202,7 +14246,7 @@ for (const view of ['compare', 'translated']) {
         assert.equal(document.querySelector('.mktero-translation-source-text').textContent, source);
         const locate = document.querySelector('[data-action="locate-source"]');
         assert.equal(locate.textContent, 'Annotate in original');
-        assert.equal(document.querySelector('[data-color], input[type="checkbox"]'), null);
+        assert.equal(document.querySelector('[data-action^="annotation-type-"], input[type="checkbox"]'), null);
         editor.setMarkdown('A different document.');
         locate.click();
         assert.equal(reads.length, 1);
@@ -14230,7 +14274,7 @@ test('saves disjoint verified passages and counts a nearby skipped paragraph onc
     assert.deepEqual([...popup.querySelectorAll('.mktero-translation-source-text')].map(node => node.textContent),
         [first + '\n\n' + last, 'Legacy original.']);
     assert.equal(popup.querySelector('input[type="checkbox"]'), null);
-    popup.querySelector('[data-color]').click();
+    popup.querySelector('[data-action="annotation-type-highlight"]').click();
     await settle();
     assert.equal(saved[0].context.skippedBlockCount, 1);
     assert.deepEqual(saved.map(({ text, ranges }) => ({ text, ranges })), [{
@@ -14250,7 +14294,7 @@ for (const translationView of ['translated', 'compare']) {
         await settleFrame(dom.window);
         const popup = translationResult(document);
         assert.deepEqual([...popup.querySelectorAll('.mktero-translation-source-text')].map(node => node.textContent), [source]);
-        popup.querySelector('[data-color]').click();
+        popup.querySelector('[data-action="annotation-type-highlight"]').click();
         await settle();
         assert.equal(created.length, 1);
         assert.equal(created[0].draft.text, 'First result.');
@@ -14275,7 +14319,7 @@ for (const translationView of ['translated', 'compare']) {
         assert.deepEqual([...popup.querySelectorAll('.mktero-translation-source-text')].map(node => node.textContent),
             ['Second observation.', unaligned]);
         assert.equal(popup.querySelector('input[type="checkbox"]'), null);
-        popup.querySelector('[data-color]').click();
+        popup.querySelector('[data-action="annotation-type-highlight"]').click();
         await settle();
         assert.deepEqual(created.map(({ text, ranges }) => ({ text, ranges })), [
             { text: 'Second observation.', ranges: [{ from: aligned.indexOf('Second'), to: aligned.length }] },
@@ -14306,7 +14350,7 @@ for (const translationView of ['translated', 'compare']) {
             selectEditorText(dom, document, selection);
             await settleFrame(dom.window);
 
-            assert.equal(document.querySelector('[data-color], input[type="checkbox"]'), null);
+            assert.equal(document.querySelector('[data-action^="annotation-type-"], input[type="checkbox"]'), null);
             if (translationView === 'compare') {
                 const marked = selectedSourceMarks(document).map(mark => mark.textContent).join('\n');
                 assert.match(marked, /Alpha/);
@@ -14399,7 +14443,7 @@ for (const translationView of ['translated', 'compare']) {
 
         const details = translationResult(document);
         assert.equal(details.querySelector('.mktero-translation-source-text').textContent, 'Baseline value');
-        details.querySelector('[data-color="#ffd400"]').click();
+        details.querySelector('[data-action="annotation-type-highlight"]').click();
         await settle();
         assert.equal(created.length, 1);
         assert.deepEqual(created[0].annotation.ranges, [{
@@ -14448,7 +14492,7 @@ test('clears translated marks without closing the next ordinary source selection
     assert.equal(selectedSourceMarks(document).length, 0);
     assert.equal(document.querySelector('.mktero-translation-source-popup'), null);
     assert.equal(document.querySelector('.mktero-markdown-selection-actions'), sourcePopup);
-    assert.ok(sourcePopup.querySelector('[data-color="#ffd400"]'));
+    assert.ok(sourcePopup.querySelector('[data-action="annotation-type-highlight"]'));
 });
 
 test('a full translation shows the source bubble for a success, not for a failed fallback', async t => {
@@ -14740,7 +14784,7 @@ test('opens preview and saves a new selection after scrolling the comparison ori
     await settleFrame(dom.window);
     assert.ok(document.querySelector('[data-action="locate-source"]'));
     assert.equal(document.querySelector('.mktero-translation-source-text').textContent, source);
-    const annotate = translationResult(document).querySelector('[data-color="#ffd400"]');
+    const annotate = translationResult(document).querySelector('[data-action="annotation-type-highlight"]');
     assert.ok(annotate, 'scrolling keeps the source annotation action available in the preview');
     assert.equal(annotate.disabled, false);
     annotate.click();

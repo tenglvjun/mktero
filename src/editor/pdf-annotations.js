@@ -38,7 +38,7 @@ export function annotationHasComment(annotation) {
 }
 
 export function annotationAttributes(annotation, translate) {
-    const label = translate('annotation.edit', {
+    const label = translate('annotation.openActions', {
         text: accessibleAnnotationText(annotation.text),
     });
     const syncKey = annotationSynchronizationLabelKey(annotation.synchronization);

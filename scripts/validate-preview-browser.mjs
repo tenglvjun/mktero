@@ -410,7 +410,9 @@ async function runInteractions(page, engine) {
             .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-annotation-id')));
         const notesBefore = noteIDsBefore.length;
         const readingTop = await scrollerTop();
-        await toolbar.locator('.mktero-annotation-color-button').first().click();
+        const dialog = page.locator('.mktero-annotation-popup--actions');
+        const dialogID = await dialog.getAttribute('id');
+        await toolbar.locator('[data-action="annotation-type-highlight"]').click();
         await page.waitForFunction(count => (
             window.__mkteroPreview.view.host.shadowRoot.querySelectorAll('.markdown-note-item').length > count
         ), notesBefore, { timeout: 3000 });
@@ -451,6 +453,11 @@ async function runInteractions(page, engine) {
         if (Math.abs(selection.readingTop - readingTop) > 2) {
             throw new Error(`Saving moved the article from ${readingTop} to ${selection.readingTop}`);
         }
+        await expectAnnotationColor(page, dialog, dialogID, selection.created[0], '#ffd400');
+        for (const color of ['#5fb236', '#2ea8e5']) {
+            await dialog.locator(`[data-color="${color}"]`).click();
+            await expectAnnotationColor(page, dialog, dialogID, selection.created[0], color);
+        }
         return { notesBefore, notesAfter: await page.locator('.markdown-note-item').count(), selection };
     });
 
@@ -483,12 +490,7 @@ async function runInteractions(page, engine) {
             const selected = await page.evaluate(() => document.getSelection()?.toString());
             if (selected !== text) throw new Error(`Wrong native selection: ${JSON.stringify(selected)}`);
             if (keyboard) await saveUnderlineWithKeyboard(page, toolbar, tabToButton);
-            else {
-                if (type === 'underline') {
-                    await toolbar.locator('[data-action="annotation-type-underline"]').click();
-                }
-                await toolbar.locator('.mktero-annotation-color-button').first().click();
-            }
+            else await toolbar.locator(`[data-action="annotation-type-${type}"]`).click();
             await page.waitForFunction(previous => window.__mkteroPreview.model.annotationOverlay.matched
                 .some(annotation => !previous.includes(annotation.id)), before, { timeout: 3000 });
             const saved = await page.evaluate(({ previous, text }) => {
@@ -652,9 +654,23 @@ async function saveUnderlineWithKeyboard(page, popup, tabToButton) {
     await page.keyboard.press(tabToButton);
     await expectFocus('[data-action="annotation-type-underline"]');
     await page.keyboard.press('Enter');
-    await page.keyboard.press(tabToButton);
-    await expectFocus('.mktero-annotation-color-button');
-    await page.keyboard.press('Enter');
+    const pressedYellow = page.locator('.mktero-annotation-popup [data-color="#ffd400"][aria-pressed="true"]');
+    await pressedYellow.waitFor({ state: 'visible', timeout: 3000 });
+    if (!await pressedYellow.evaluate(node => node.getRootNode().activeElement === node)) {
+        throw new Error('Keyboard focus did not move from the underline icon to the saved color');
+    }
+}
+
+async function expectAnnotationColor(page, dialog, dialogID, id, color) {
+    await dialog.locator(`[data-color="${color}"][aria-pressed="true"]`).waitFor({ state: 'visible', timeout: 3000 });
+    if (await dialog.getAttribute('id') !== dialogID) throw new Error('Color change replaced the annotation dialog');
+    await page.waitForFunction(({ id, color }) => {
+        const shadow = window.__mkteroPreview.view.host.shadowRoot;
+        return ['.cm-mktero-pdf-annotation', '.markdown-note-link'].every(selector => (
+            [...shadow.querySelectorAll(selector)].some(node => node.dataset.annotationId === id
+                && node.style.getPropertyValue('--mktero-annotation-color').trim() === color)
+        ));
+    }, { id, color }, { timeout: 3000 });
 }
 
 async function textRect(page, text, { center = false, navigate = true } = {}) {

@@ -264,14 +264,14 @@ export async function runCaptionSelectionSmoke(config) {
         await sleep(140);
         const later = checkCaptionSelection(reader, `${label}/settled`);
         check(JSON.stringify(later) === JSON.stringify(snapshot), `${label}: selection changed after mouseup`);
-        const color = reader.root.querySelector('.mktero-markdown-selection-actions [data-color="#ffd400"]');
-        check(color && !color.disabled, `${label}: missing highlight action`);
+        const highlight = reader.root.querySelector('.mktero-markdown-selection-actions [data-action="annotation-type-highlight"]');
+        check(highlight && !highlight.disabled, `${label}: missing highlight action`);
         const before = reader.created.length;
-        const rect = color.getBoundingClientRect();
+        const rect = highlight.getBoundingClientRect();
         const x = rect.x + rect.width / 2;
         const y = rect.y + rect.height / 2;
         check(rect.width > 0 && rect.height > 0
-            && color.contains(reader.root.elementFromPoint(x, y)), `${label}: highlight action is not clickable`);
+            && highlight.contains(reader.root.elementFromPoint(x, y)), `${label}: highlight action is not clickable`);
         win.windowUtils.sendMouseEvent('mousedown', x, y, 0, 1, 0);
         win.windowUtils.sendMouseEvent('mouseup', x, y, 0, 1, 0);
         await wait(() => reader.created.length > before, `${label} highlight callback`);

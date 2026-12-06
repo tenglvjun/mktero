@@ -20,6 +20,10 @@ import {
 } from './pdf-annotations.js';
 
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+const ANNOTATION_TYPES = [
+    ['highlight', LUCIDE_ICONS.annotationHighlight],
+    ['underline', LUCIDE_ICONS.annotationUnderline],
+];
 const ANNOTATION_HOVER_OPEN_DELAY_MS = 220;
 const SELECTION_TRANSLATION_DELAY_MS = 250;
 const ANNOTATION_ERROR_KEYS = new Map([
@@ -45,6 +49,7 @@ const SELECTION_TRANSLATION_ERROR_KEYS = new Map([
 export function createAnnotationPopup(parent, {
     localization = createLocalization(),
     createMarkdownAnnotation,
+    getSynchronizedAnnotationIDs,
     changeAnnotationColor,
     updateAnnotationComment,
     deleteAnnotation,
@@ -76,7 +81,8 @@ export function createAnnotationPopup(parent, {
     let activeSelectionTranslationCancel = null;
     let saveNoteBeforeDismiss = null;
     let selectionHintOpen = false;
-    let actionsAnnotation = null;
+    let annotationOverlay;
+    let activeActions = null;
     // A live region inserted together with its text may never be announced.
     // This one exists for the popup's whole life, so a hint only changes the
     // text of a region the screen reader already tracks.
@@ -102,10 +108,7 @@ export function createAnnotationPopup(parent, {
     const isSelectionHintOpen = () => (
         selectionHintOpen && anchoredPopup.isOpen()
     );
-    const keepActionsOnRefresh = overlay => Boolean(actionsAnnotation && (
-        overlay?.matched?.some(annotation => sameActionTarget(actionsAnnotation, annotation))
-        || overlay?.unmatched?.some(annotation => sameActionTarget(actionsAnnotation, annotation))
-    ));
+    const isEditing = () => Boolean(activeActions && !activeActions.hover);
 
     const cancelActiveSelectionTranslation = () => {
         const cancel = activeSelectionTranslationCancel;
@@ -231,26 +234,95 @@ export function createAnnotationPopup(parent, {
             onClose: dismissNoteEditor,
         });
     };
+
+    const savedActions = ({ document, close, reposition }, { anchor, annotation }) => {
+        const initialID = annotation.id;
+        // The local ID carries every synchronized page part and their ownership.
+        const actionID = id => annotation.source === 'markdown' ? initialID : id;
+        const findCurrent = () => {
+            const aliases = getSynchronizedAnnotationIDs?.(initialID) || [];
+            for (const id of [...aliases, initialID]) {
+                const match = annotationOverlay?.matched?.find(entry => entry.id === id)
+                    || annotationOverlay?.unmatched?.find(entry => entry.id === id);
+                if (match) return match;
+            }
+            return null;
+        };
+        const controls = createAnnotationActions(document, findCurrent() || annotation, t, {
+            changeAnnotationColor: typeof changeAnnotationColor === 'function'
+                ? (id, color) => changeAnnotationColor(actionID(id), color)
+                : undefined,
+            deleteAnnotation: typeof deleteAnnotation === 'function'
+                ? id => deleteAnnotation(actionID(id))
+                : undefined,
+            openNote(current) {
+                close();
+                openNote({ anchor: actions.anchor, annotation: { ...current, id: actionID(current.id) } });
+            },
+            addToNote: typeof addAnnotationToNote === 'function'
+                ? current => ({
+                    state: noteState(addToNoteState, current),
+                    run: targetIdentity => addAnnotationToNote(current.id, targetIdentity),
+                })
+                : undefined,
+            viewInPDF: typeof openAnnotationInPDF === 'function'
+                ? async current => {
+                    try {
+                        await openAnnotationInPDF(current.id);
+                    }
+                    catch (error) {
+                        onSourceNavigationError?.(error);
+                        throw error;
+                    }
+                }
+                : undefined,
+            viewInPDFReportsErrors: typeof onSourceNavigationError === 'function',
+            onDetachedActionError,
+            close,
+            reposition,
+        });
+        const actions = {
+            ...controls,
+            anchor,
+            refresh() {
+                const current = findCurrent();
+                if (!current) {
+                    // The local row can disappear before the PDF overlay publishes its key.
+                    return controls.annotation().source === 'markdown'
+                        && Boolean(getSynchronizedAnnotationIDs?.(initialID)?.length);
+                }
+                controls.update(current);
+                return true;
+            },
+        };
+        return actions;
+    };
+
     // Both sides of the reader use this toolbar. A translated selection
     // supplies an already-resolved original and never starts an AI request.
-    const renderSelectionActions = ({ document, close, reposition }, {
+    const renderSelectionActions = (context, {
         anchor, selection, selectionContext, copyTarget, sourceLocation,
         canCopySource, onOpenNote, originalResult, getTranslationMath, canAnnotate = true, registerPopupCancel,
-        annotationTypeState = { type: 'highlight' },
+        onEdit,
     }) => {
+        const { document, close, reposition } = context;
         popupGeneration++;
         const annotation = selection && {
-            ...selection, source: 'markdown', type: 'highlight', comment: '', color: '#ffd400',
+            ...selection, source: 'markdown', type: 'highlight', comment: '',
+            color: ZOTERO_ANNOTATION_COLORS[0].value,
         };
-        return createMarkdownSelectionActions(document, annotation, t, {
-            annotationTypeState,
+        let cancelTranslation;
+        const content = createMarkdownSelectionActions(document, annotation, t, {
             selectionContext,
             createMarkdownAnnotation: annotation && canAnnotate && typeof createMarkdownAnnotation === 'function'
                 ? draft => createMarkdownAnnotation(draft, selectionContext) : undefined,
             translateSelection: originalResult ? undefined : translateSelection,
             getTranslationMath,
             cancelSelectionTranslation, shouldAutoTranslateSelection, copySelectionTranslation,
-            registerPopupCancel,
+            registerPopupCancel(cancel) {
+                cancelTranslation = cancel;
+                registerPopupCancel?.(cancel);
+            },
             copySourcedMarkdown: canCopySource && typeof copySourcedMarkdown === 'function'
                 ? () => copySourcedMarkdown(copyTarget, selectionContext) : undefined,
             viewPDFSource: sourceLocation && typeof openSourceLocation === 'function'
@@ -269,14 +341,35 @@ export function createAnnotationPopup(parent, {
                     state: annotation ? noteState(addToNoteState, null) : { status: 'hidden' },
                     run: targetIdentity => addSelectionToNote(annotation, selectionContext, targetIdentity),
                 } : undefined,
-            openNote(type) {
+            openNote() {
                 if (!annotation) return;
                 onOpenNote?.();
                 close();
-                openDraftNote({ anchor, annotation: { ...annotation, type }, selectionContext });
+                openDraftNote({ anchor, annotation, selectionContext });
+            },
+            onCreated(saved, focus) {
+                if (!saved?.id) return close();
+                cancelTranslation?.();
+                const actions = savedActions(context, { anchor, annotation: saved });
+                if (originalResult) {
+                    // Keep the source preview and its scroll position mounted.
+                    for (const child of [...content.children]) {
+                        if (child !== originalResult.element) child.remove();
+                    }
+                    actions.element.className = 'mktero-markdown-selection-toolbar';
+                    content.prepend(actions.element);
+                }
+                else {
+                    content.parentElement.setAttribute('aria-label', t('annotation.actions'));
+                    content.replaceWith(actions.element);
+                }
+                onEdit?.(actions);
+                if (focus) actions.focusColor();
+                reposition();
             },
             originalResult, close, reposition, onDetachedActionError,
         });
+        return content;
     };
 
     const openSelection = options => {
@@ -289,6 +382,7 @@ export function createAnnotationPopup(parent, {
             popupClassName: 'mktero-annotation-popup--actions',
             dismissOnMouseLeave: false,
             onClose: () => {
+                activeActions = null;
                 cancelSelectionPopup?.();
                 if (activeSelectionTranslationCancel === cancelSelectionPopup) {
                     activeSelectionTranslationCancel = null;
@@ -297,6 +391,10 @@ export function createAnnotationPopup(parent, {
             renderContent: context => renderSelectionActions(context, {
                 ...options,
                 registerPopupCancel: cancel => { cancelSelectionPopup = cancel; },
+                onEdit(actions) {
+                    selectionLocked = false;
+                    activeActions = actions;
+                },
             }),
         }, { lockSelection: true });
         if (cancelSelectionPopup) activeSelectionTranslationCancel = cancelSelectionPopup;
@@ -324,61 +422,34 @@ export function createAnnotationPopup(parent, {
         selectionHintOpen = anchoredPopup.isOpen();
         if (selectionHintOpen) status.textContent = message;
     };
-    const openActions = ({ anchor, annotation, focus = false, keepOnRefresh = false }) => {
+    const openActions = ({ anchor, annotation, focus = false, hover = false, findAnchor }) => {
         if (!annotation) return;
         cancelScheduledOpen();
-        const canReportNavigationError = typeof onSourceNavigationError === 'function';
+        if (activeActions?.hover && !hover) close();
         openPopup({
             anchor,
             label: t('annotation.actions'),
             popupClassName: 'mktero-annotation-popup--actions',
-            onClose: () => { actionsAnnotation = null; },
-            renderContent({ document, close, reposition }) {
-                actionsAnnotation = keepOnRefresh ? annotation : null;
-                return createAnnotationActions(document, annotation, t, {
-                    changeAnnotationColor,
-                    deleteAnnotation,
-                    openNote: () => openNote({ anchor, annotation }),
-                    addToNote: typeof addAnnotationToNote === 'function'
-                        ? {
-                            state: noteState(addToNoteState, annotation),
-                            run: targetIdentity => addAnnotationToNote(annotation.id, targetIdentity),
-                        }
-                        : undefined,
-                    viewInPDF: annotation.source !== 'markdown'
-                        && typeof openAnnotationInPDF === 'function'
-                        ? async () => {
-                            try {
-                                await openAnnotationInPDF(annotation.id);
-                            }
-                            catch (error) {
-                                onSourceNavigationError?.(error);
-                                throw error;
-                            }
-                        }
-                        : undefined,
-                    viewInPDFReportsErrors: canReportNavigationError,
-                    onDetachedActionError,
-                    close,
-                    reposition,
-                });
+            dismissOnMouseLeave: hover,
+            onClose: () => { activeActions = null; },
+            renderContent(context) {
+                activeActions = Object.assign(savedActions(context, { anchor, annotation }), { hover, findAnchor });
+                return activeActions.element;
             },
-            focusContent: focus
-                ? popup => popup.querySelector('button:not([disabled])')?.focus()
-                : undefined,
+            focusContent: focus ? () => activeActions?.focusColor() : undefined,
         });
     };
-    const scheduleOpenActions = ({ anchor, annotation, beforeOpen }) => {
-        if (!anchor || !annotation || isSelectionOpen() || isNoteOpen()) return;
+    const scheduleOpenActions = ({ anchor, annotation, beforeOpen, findAnchor }) => {
+        if (!anchor || !annotation || isSelectionOpen() || isNoteOpen() || isEditing()) return;
         if (hoverOpenTimer !== null && hoverOpenAnchor === anchor) return;
         cancelScheduledOpen();
         hoverOpenAnchor = anchor;
         hoverOpenTimer = ownerWindow.setTimeout(() => {
             hoverOpenTimer = null;
             hoverOpenAnchor = null;
-            if (isSelectionOpen() || isNoteOpen() || !anchor.isConnected) return;
+            if (isSelectionOpen() || isNoteOpen() || isEditing() || !anchor.isConnected) return;
             beforeOpen?.();
-            openActions({ anchor, annotation });
+            openActions({ anchor, annotation, hover: true, findAnchor });
         }, ANNOTATION_HOVER_OPEN_DELAY_MS);
     };
 
@@ -392,35 +463,35 @@ export function createAnnotationPopup(parent, {
         scheduleOpenActions,
         cancelScheduledOpen,
         close,
-        scheduleClose: anchoredPopup.scheduleClose,
+        scheduleClose() {
+            if (!isEditing()) anchoredPopup.scheduleClose();
+        },
         cancelClose: anchoredPopup.cancelClose,
         isSelectionOpen,
         isSelectionHintOpen,
         isNoteOpen,
-        keepActionsOnRefresh,
-        focusSelection: () => isSelectionOpen() && anchoredPopup.focusFirstControl(),
+        isEditing,
+        refreshOverlay(overlay) {
+            annotationOverlay = overlay;
+            if (activeActions && !activeActions.refresh()) close();
+        },
+        refreshNoteTarget() {
+            activeActions?.refreshNoteTarget();
+        },
+        refreshAnchor() {
+            if (!activeActions?.findAnchor || activeActions.anchor?.isConnected) return;
+            const anchor = activeActions.findAnchor(activeActions.annotation().id);
+            if (!anchor) return;
+            activeActions.anchor = anchor;
+            anchoredPopup.setAnchor(anchor);
+        },
+        focusSelection: () => (isSelectionOpen() || isEditing()) && anchoredPopup.focusFirstControl(),
         contains: anchoredPopup.contains,
         destroy() {
             close();
             status.remove();
         },
     };
-}
-
-function sameActionTarget(previous, annotation) {
-    if (previous === annotation) return true;
-    if (!annotation || previous.id !== annotation.id
-        || previous.source !== annotation.source
-        || previous.type !== annotation.type
-        || previous.text !== annotation.text
-        || previous.color !== annotation.color
-        || previous.comment !== annotation.comment
-        || annotationPageLabel(previous) !== annotationPageLabel(annotation)) return false;
-    const previousRanges = previous.ranges || [];
-    const ranges = annotation.ranges || [];
-    return previousRanges.length === ranges.length && previousRanges.every((range, index) => (
-        range.from === ranges[index].from && range.to === ranges[index].to
-    ));
 }
 
 function createVisuallyHiddenStatus(document) {
@@ -591,7 +662,6 @@ function createMarkdownSelectionActions(
     annotation,
     translate,
     {
-        annotationTypeState,
         createMarkdownAnnotation,
         selectionContext,
         translateSelection,
@@ -606,6 +676,7 @@ function createMarkdownSelectionActions(
         viewPDFSourceReportsErrors = false,
         addToNote,
         openNote,
+        onCreated,
         close,
         reposition,
         onDetachedActionError,
@@ -898,17 +969,20 @@ function createMarkdownSelectionActions(
     const run = async (
         action,
         errorKey = 'annotation.actionFailed',
-        { errorReported = false } = {}
+        { errorReported = false, createButton } = {}
     ) => {
-        if (actionPending || !content.isConnected) return;
+        if (actionPending || !toolbar.isConnected) return;
+        const hadFocus = createButton && focusedIn(content) === createButton;
         actionPending = true;
         originalResult?.setBusy(true);
         syncControlsDisabled();
         error.hidden = true;
         try {
-            await action();
+            const saved = await action();
             // The shared popup may already show a newer selection.
-            if (content.isConnected) close?.();
+            if (!toolbar.isConnected) return;
+            if (createButton) onCreated(saved, hadFocus && canRestoreActionFocus(createButton));
+            else close?.();
         }
         catch (cause) {
             reportActionError(content, error, cause, errorKey, {
@@ -918,75 +992,38 @@ function createMarkdownSelectionActions(
         finally {
             actionPending = false;
             syncControlsDisabled();
+            if (!error.hidden && hadFocus && canRestoreActionFocus(createButton)) {
+                createButton.focus({ preventScroll: true });
+            }
             originalResult?.setBusy(false);
         }
     };
 
     if (!originalResult?.blockOnly) {
-        const palette = document.createElementNS(XHTML_NAMESPACE, 'div');
-        palette.className = 'mktero-annotation-color-palette';
-        palette.setAttribute('role', 'group');
-        const swatches = [];
-        for (const option of ZOTERO_ANNOTATION_COLORS) {
+        const picker = document.createElementNS(XHTML_NAMESPACE, 'div');
+        picker.className = 'mktero-annotation-type-picker';
+        picker.setAttribute('role', 'group');
+        picker.setAttribute('aria-label', translate('annotation.type'));
+        for (const [type, icon] of ANNOTATION_TYPES) {
             const button = document.createElementNS(XHTML_NAMESPACE, 'button');
-            button.className = 'mktero-annotation-color-button';
             button.type = 'button';
-            button.dataset.color = option.value;
-            button.style.setProperty('--mktero-annotation-color', option.value);
             button.disabled = !canCreate;
+            button.dataset.action = `annotation-type-${type}`;
+            const label = translate(type === 'underline' ? 'annotation.addUnderline' : 'annotation.addHighlight');
+            button.setAttribute('aria-label', label);
+            button.title = label;
+            button.appendChild(createLucideIcon(document, icon, { size: 18 }));
+            // Keep the native selection in the reader during pointer activation.
+            button.addEventListener('mousedown', event => {
+                if (event.button === 0) event.preventDefault();
+            });
             button.addEventListener('click', () => run(() => (
-                createMarkdownAnnotation({ ...annotation, type: annotationTypeState.type, color: option.value })
-            ), 'annotation.createFailed'));
+                createMarkdownAnnotation({ ...annotation, type })
+            ), 'annotation.createFailed', { createButton: button }));
             controls.push({ button, enabled: canCreate });
-            swatches.push({ button, color: translate(`annotation.color.${option.name}`) });
-            palette.appendChild(button);
+            picker.appendChild(button);
         }
-        const updateType = () => {
-            const { type } = annotationTypeState;
-            palette.dataset.annotationType = type;
-            palette.setAttribute('aria-label', translate(type === 'underline'
-                ? 'annotation.addUnderline' : 'annotation.addHighlight'));
-            for (const { button, color } of swatches) {
-                const label = translate(`annotation.${type}Color`, { color });
-                button.setAttribute('aria-label', label);
-                button.setAttribute('title', label);
-            }
-        };
-        if (canCreate) {
-            const picker = document.createElementNS(XHTML_NAMESPACE, 'div');
-            picker.className = 'mktero-annotation-type-picker';
-            picker.setAttribute('role', 'group');
-            picker.setAttribute('aria-label', translate('annotation.type'));
-            for (const [type, icon] of [
-                ['highlight', LUCIDE_ICONS.annotationHighlight],
-                ['underline', LUCIDE_ICONS.annotationUnderline],
-            ]) {
-                const button = document.createElementNS(XHTML_NAMESPACE, 'button');
-                button.type = 'button';
-                button.dataset.action = `annotation-type-${type}`;
-                const label = translate(`annotation.type.${type}`);
-                button.appendChild(createLucideIcon(document, icon, { size: 18 }));
-                button.setAttribute('aria-label', label);
-                button.setAttribute('title', label);
-                button.setAttribute('aria-pressed', String(type === annotationTypeState.type));
-                // Pointer interaction keeps the native selection anchored in the reader.
-                button.addEventListener('mousedown', event => {
-                    if (event.button === 0) event.preventDefault();
-                });
-                button.addEventListener('click', () => {
-                    annotationTypeState.type = type;
-                    for (const choice of picker.children) {
-                        choice.setAttribute('aria-pressed', String(choice === button));
-                    }
-                    updateType();
-                });
-                controls.push({ button, enabled: true });
-                picker.appendChild(button);
-            }
-            toolbar.appendChild(picker);
-        }
-        updateType();
-        toolbar.appendChild(palette);
+        toolbar.appendChild(picker);
 
         const noteButton = document.createElementNS(XHTML_NAMESPACE, 'button');
         noteButton.className = 'mktero-annotation-note-button';
@@ -1001,23 +1038,24 @@ function createMarkdownSelectionActions(
             { className: 'mktero-annotation-note-action-icon', size: 16 }
         ));
         noteButton.addEventListener('click', () => {
-            if (content.isConnected && !noteButton.disabled) openNote(annotationTypeState.type);
+            if (noteButton.isConnected && !noteButton.disabled) openNote();
         });
         controls.push({ button: noteButton, enabled: canCreate });
         toolbar.appendChild(noteButton);
     }
 
-    const addToNoteButton = createAddToNoteButton(document, translate, addToNote, {
-        run: action => run(action, 'notes.addToNoteFailed'),
-        explain: key => {
-            error.textContent = translate(key);
-            error.hidden = false;
-            reposition?.();
-        },
-    });
-    if (addToNoteButton) {
-        controls.push({ button: addToNoteButton, enabled: true });
-        toolbar.appendChild(addToNoteButton);
+    if (addToNote?.state?.status !== 'hidden' && addToNote) {
+        const noteTarget = createAddToNoteControl(document, translate, {
+            run: action => run(action, 'notes.addToNoteFailed'),
+            explain: key => {
+                error.textContent = translate(key);
+                error.hidden = false;
+                reposition?.();
+            },
+        });
+        noteTarget.update(addToNote);
+        controls.push({ button: noteTarget.button, enabled: true });
+        toolbar.appendChild(noteTarget.button);
     }
 
     if (typeof viewPDFSource === 'function') {
@@ -1123,7 +1161,19 @@ function focusNoteInput(popup) {
     input.setSelectionRange?.(input.value.length, input.value.length);
 }
 
-// Locating follows the matched passage; annotating covers whole source blocks.
+function focusedIn(element) {
+    const focused = element.getRootNode().activeElement;
+    return element.contains(focused) ? focused : null;
+}
+
+// Disabling a focused button can leave focus on the document itself.
+function canRestoreActionFocus(button) {
+    if (!button?.isConnected) return false;
+    const document = button.ownerDocument;
+    const active = button.getRootNode().activeElement || document.activeElement;
+    return !active || active === button || active === document.body || active === document.documentElement;
+}
+
 function createAnnotationActions(
     document,
     annotation,
@@ -1142,12 +1192,14 @@ function createAnnotationActions(
 ) {
     const content = document.createElementNS(XHTML_NAMESPACE, 'div');
     content.className = 'mktero-annotation-actions';
+    const typeIndicator = document.createElementNS(XHTML_NAMESPACE, 'span');
+    typeIndicator.className = 'mktero-annotation-type-indicator';
+    typeIndicator.setAttribute('role', 'img');
+    content.appendChild(typeIndicator);
     const palette = document.createElementNS(XHTML_NAMESPACE, 'div');
     palette.className = 'mktero-annotation-color-palette';
     palette.setAttribute('role', 'group');
     palette.setAttribute('aria-label', translate('annotation.changeColor'));
-    const controls = [];
-    const currentColor = safeAnnotationColor(annotation.color);
     const error = document.createElementNS(XHTML_NAMESPACE, 'div');
     error.className = 'mktero-annotation-action-error';
     error.setAttribute('role', 'status');
@@ -1155,15 +1207,15 @@ function createAnnotationActions(
     error.hidden = true;
 
     let actionPending = false;
-    const run = async (action, errorKey = 'annotation.actionFailed', { errorReported = false } = {}) => {
+    const run = async (action, errorKey = 'annotation.actionFailed', { errorReported = false, keepOpen = false } = {}) => {
         if (actionPending || !content.isConnected) return;
+        const focused = focusedIn(content);
         actionPending = true;
-        const enabled = controls.filter(control => !control.disabled);
-        for (const control of enabled) control.disabled = true;
+        syncDisabled();
         error.hidden = true;
         try {
             await action();
-            if (content.isConnected) close?.();
+            if (content.isConnected && !keepOpen) close?.();
         }
         catch (cause) {
             reportActionError(content, error, cause, errorKey, {
@@ -1172,10 +1224,14 @@ function createAnnotationActions(
         }
         finally {
             actionPending = false;
-            for (const control of enabled) control.disabled = false;
+            syncDisabled();
+            if (focused && !focused.disabled && canRestoreActionFocus(focused)) {
+                focused.focus({ preventScroll: true });
+            }
         }
     };
 
+    const swatches = [];
     for (const option of ZOTERO_ANNOTATION_COLORS) {
         const button = document.createElementNS(XHTML_NAMESPACE, 'button');
         button.className = 'mktero-annotation-color-button';
@@ -1187,12 +1243,18 @@ function createAnnotationActions(
             translate(`annotation.color.${option.name}`)
         );
         button.setAttribute('title', translate(`annotation.color.${option.name}`));
-        button.setAttribute('aria-pressed', String(option.value === currentColor));
-        button.disabled = typeof changeAnnotationColor !== 'function';
-        button.addEventListener('click', () => run(() => (
-            changeAnnotationColor(annotation.id, option.value)
-        )));
-        controls.push(button);
+        button.addEventListener('click', () => {
+            if (button.disabled || option.value === safeAnnotationColor(annotation.color)) return;
+            void run(async () => {
+                const before = annotation;
+                await changeAnnotationColor(before.id, option.value);
+                // A republished annotation already carries the persisted color.
+                if (before === annotation && content.isConnected) {
+                    update({ ...before, color: option.value });
+                }
+            }, 'annotation.actionFailed', { keepOpen: true });
+        });
+        swatches.push(button);
         palette.appendChild(button);
     }
     content.appendChild(palette);
@@ -1201,20 +1263,17 @@ function createAnnotationActions(
     noteButton.className = 'mktero-annotation-note-button';
     noteButton.type = 'button';
     noteButton.dataset.action = 'add-note';
-    noteButton.setAttribute('aria-label', translate('annotation.addNote'));
-    noteButton.setAttribute('title', translate('annotation.addNote'));
     noteButton.appendChild(createLucideIcon(
         document,
         LUCIDE_ICONS.messageSquarePlus,
         { className: 'mktero-annotation-note-action-icon', size: 16 }
     ));
     noteButton.addEventListener('click', () => {
-        if (content.isConnected && !actionPending) openNote();
+        if (noteButton.isConnected && !noteButton.disabled) openNote(annotation);
     });
-    controls.push(noteButton);
     content.appendChild(noteButton);
 
-    const addToNoteButton = createAddToNoteButton(document, translate, addToNote, {
+    const noteTarget = addToNote && createAddToNoteControl(document, translate, {
         run: action => run(action, 'notes.addToNoteFailed'),
         explain: key => {
             error.textContent = translate(key);
@@ -1222,13 +1281,9 @@ function createAnnotationActions(
             reposition?.();
         },
     });
-    if (addToNoteButton) {
-        controls.push(addToNoteButton);
-        content.appendChild(addToNoteButton);
-    }
-
+    let sourceButton;
     if (typeof viewInPDF === 'function') {
-        const sourceButton = document.createElementNS(XHTML_NAMESPACE, 'button');
+        sourceButton = document.createElementNS(XHTML_NAMESPACE, 'button');
         sourceButton.className = 'mktero-annotation-source-button';
         sourceButton.type = 'button';
         sourceButton.dataset.action = 'view-in-pdf';
@@ -1243,12 +1298,10 @@ function createAnnotationActions(
             { className: 'mktero-source-action-icon', size: 16 }
         ));
         sourceButton.addEventListener('click', () => run(
-            viewInPDF,
+            () => viewInPDF(annotation),
             'source.navigationFailed',
             { errorReported: viewInPDFReportsErrors }
         ));
-        controls.push(sourceButton);
-        content.appendChild(sourceButton);
     }
 
     const deleteButton = document.createElementNS(XHTML_NAMESPACE, 'button');
@@ -1256,7 +1309,6 @@ function createAnnotationActions(
     deleteButton.type = 'button';
     deleteButton.setAttribute('aria-label', translate('annotation.delete'));
     deleteButton.setAttribute('title', translate('annotation.delete'));
-    deleteButton.disabled = typeof deleteAnnotation !== 'function';
     deleteButton.appendChild(createLucideIcon(
         document,
         LUCIDE_ICONS.trash2,
@@ -1265,44 +1317,111 @@ function createAnnotationActions(
     deleteButton.addEventListener('click', () => run(() => (
         deleteAnnotation(annotation.id)
     )));
-    controls.push(deleteButton);
     content.appendChild(deleteButton);
     content.appendChild(error);
-    return content;
+
+    const syncDisabled = () => {
+        for (const button of swatches) {
+            button.disabled = actionPending || typeof changeAnnotationColor !== 'function';
+        }
+        noteButton.disabled = actionPending;
+        if (noteTarget) noteTarget.button.disabled = actionPending;
+        if (sourceButton) sourceButton.disabled = actionPending;
+        deleteButton.disabled = actionPending || typeof deleteAnnotation !== 'function';
+    };
+    const refreshNoteTarget = () => {
+        if (!noteTarget) return;
+        const target = addToNote(annotation);
+        const { button, update } = noteTarget;
+        if (target.state.status === 'hidden') button.remove();
+        else {
+            update(target);
+            if (!button.parentNode) noteButton.after(button);
+        }
+    };
+    let displayedType;
+    const update = current => {
+        annotation = current;
+        const type = current.type === 'underline' ? 'underline' : 'highlight';
+        const color = safeAnnotationColor(current.color);
+        if (displayedType !== type) {
+            displayedType = type;
+            palette.dataset.annotationType = type;
+            const icon = ANNOTATION_TYPES.find(([name]) => name === type)[1];
+            const label = translate(`annotation.type.${type}`);
+            typeIndicator.replaceChildren(createLucideIcon(document, icon, { size: 18 }));
+            typeIndicator.setAttribute('aria-label', label);
+            typeIndicator.title = label;
+        }
+        for (const button of swatches) {
+            button.setAttribute('aria-pressed', String(button.dataset.color === color));
+        }
+        const commentLabel = translate(current.comment?.trim() ? 'annotation.editNote' : 'annotation.addNote');
+        noteButton.setAttribute('aria-label', commentLabel);
+        noteButton.title = commentLabel;
+        if (sourceButton) {
+            if (current.source === 'markdown') sourceButton.remove();
+            else if (!sourceButton.parentNode) deleteButton.before(sourceButton);
+        }
+        refreshNoteTarget();
+        syncDisabled();
+        if (content.isConnected) reposition?.();
+    };
+    update(annotation);
+    return {
+        element: content,
+        annotation: () => annotation,
+        update,
+        refreshNoteTarget() {
+            refreshNoteTarget();
+            reposition?.();
+        },
+        focusColor() {
+            const target = palette.querySelector('[aria-pressed="true"]:not([disabled])')
+                || content.querySelector('button:not([disabled])');
+            target?.focus({ preventScroll: true });
+        },
+    };
 }
 
 // "Add to Note" sends the annotation or selection to the Zotero note open in
 // the notes column. Without an open note, or for a highlight that has not
 // reached the PDF, the button stays focusable and explains why instead of
 // acting: a disabled button would show no tooltip.
-function createAddToNoteButton(document, translate, addToNote, { run, explain }) {
-    if (!addToNote || addToNote.state?.status === 'hidden') return null;
+function createAddToNoteControl(document, translate, { run, explain }) {
     const button = document.createElementNS(XHTML_NAMESPACE, 'button');
     button.className = 'mktero-annotation-add-to-note-button';
     button.type = 'button';
     button.dataset.action = 'add-to-note';
-    const enabled = addToNote.state?.status === 'enabled';
-    const label = enabled && addToNote.state?.targetTitle
-        ? translate('notes.addToNoteTarget', { title: addToNote.state.targetTitle })
-        : translate(enabled
-            ? 'notes.addToNote'
-            : addToNote.state?.reasonKey || 'notes.addToNote');
-    button.setAttribute('aria-label', label);
-    button.setAttribute('title', label);
-    button.setAttribute('aria-disabled', enabled ? 'false' : 'true');
     button.appendChild(createLucideIcon(
         document,
         LUCIDE_ICONS.notebookPen,
         { className: 'mktero-annotation-note-action-icon', size: 16 }
     ));
+    let target;
     button.addEventListener('click', () => {
-        if (!enabled) {
-            explain(addToNote.state?.reasonKey || 'notes.addToNoteNeedsNote');
+        if (!button.isConnected || button.disabled) return;
+        const selected = target;
+        if (selected.state?.status !== 'enabled') {
+            explain(selected.state?.reasonKey || 'notes.addToNoteNeedsNote');
             return;
         }
-        run(() => addToNote.run(addToNote.state?.targetIdentity));
+        run(() => selected.run(selected.state.targetIdentity));
     });
-    return button;
+    return {
+        button,
+        update(next) {
+            target = next;
+            const { status, targetTitle, reasonKey } = target.state || {};
+            const enabled = status === 'enabled';
+            const label = enabled && targetTitle
+                ? translate('notes.addToNoteTarget', { title: targetTitle })
+                : translate(enabled ? 'notes.addToNote' : reasonKey || 'notes.addToNote');
+            button.setAttribute('aria-label', label);
+            button.setAttribute('title', label);
+            button.setAttribute('aria-disabled', String(!enabled));
+        },
+    };
 }
 
 function noteState(addToNoteState, annotation) {

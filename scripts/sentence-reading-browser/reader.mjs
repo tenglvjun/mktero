@@ -60,8 +60,15 @@ export function mount({ source, views, translations, view, css, locale }) {
         addSelectionToNote: (annotation, context, target) => calls.notes.push({ annotation, context, target }),
         copySourcedMarkdown: (target, context) => calls.sourcedCopies.push({ target, context }),
         createMarkdownAnnotation: async (annotation, selectionContext) => {
-            calls.annotations.push({ annotation, selectionContext });
-            return annotation;
+            const saved = { ...annotation, id: `mktero-fixture-${calls.annotations.length + 1}` };
+            calls.annotations.push({ annotation: saved, selectionContext });
+            return saved;
+        },
+        changeAnnotationColor: async (id, color) => {
+            const saved = calls.annotations.find(({ annotation }) => annotation.id === id);
+            if (!saved) throw new Error(`Missing fixture annotation: ${id}`);
+            saved.annotation = { ...saved.annotation, color };
+            return saved.annotation;
         },
     });
     setDocument({ source, views, translations, view });

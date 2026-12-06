@@ -31,7 +31,7 @@ async function highlight(markdown, select) {
         }));
         const actions = document.querySelector('.mktero-markdown-selection-actions');
         if (!actions) return null;
-        actions.querySelector('[data-color="#2ea8e5"]').click();
+        actions.querySelector('[data-action="annotation-type-highlight"]').click();
         // The create is asynchronous; wait for it instead of a fixed number
         // of microtasks, which a loaded test run can outlast.
         for (let attempt = 0; attempt < 50 && !created.length; attempt++) {

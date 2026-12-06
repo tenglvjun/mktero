@@ -338,7 +338,7 @@ async function checkView(browser, view, locale, capture) {
         await page.evaluate(options => reader.mount(options), { source, translations, views, view, css, locale });
         const popup = page.locator(POPUP);
         const text = popup.locator('.mktero-translation-source-text');
-        const color = popup.locator('[data-color="#5fb236"]');
+        const highlight = popup.locator('[data-action="annotation-type-highlight"]');
         const counters = () => page.evaluate(() => reader.counters());
         const setFixture = async data => {
             await page.evaluate(options => {
@@ -348,6 +348,7 @@ async function checkView(browser, view, locale, capture) {
             await settle(page);
         };
         const select = async (value, from = 0, to = from + 2, extra = {}) => {
+            await page.keyboard.press('Escape');
             await page.evaluate(() => reader.clear());
             await settle(page);
             if (!extra.selector) {
@@ -368,12 +369,13 @@ async function checkView(browser, view, locale, capture) {
             const { annotation, selectionContext } = (await counters()).annotations.at(-1);
             assert.deepEqual(annotation.ranges, expectedRanges);
             assert.equal(annotation.text, expectedText);
-            assert.equal(annotation.color, comment ? '#ffd400' : '#5fb236');
+            assert.equal(annotation.color, '#ffd400');
             assert.equal(annotation.comment, comment);
             assert.deepEqual(selectionContext, {
                 side: 'source', rangesAreSource: true, ...(skippedBlockCount ? { skippedBlockCount } : {}),
             });
-            assert.equal(await page.locator('[role="dialog"]').count(), 0);
+            if (comment) assert.equal(await page.locator('[role="dialog"]').count(), 0);
+            else assert.ok(await popup.locator('[data-color="#ffd400"][aria-pressed="true"]').isVisible());
         };
 
         const list = structures.find(fixture => fixture.kind === 'list');
@@ -433,8 +435,12 @@ async function checkView(browser, view, locale, capture) {
         assert.equal(note.annotation.text, sentences[1]);
         assert.equal(note.target, 'test-note');
         await select(paragraph, second, second + 2);
-        await color.press('Space');
+        await highlight.press('Space');
         await expectSaved(sentenceRange, sentences[1]);
+        const selectedSwatch = popup.locator('[data-color="#ffd400"]');
+        await selectedSwatch.evaluate(node => {
+            if (node.getRootNode().activeElement !== node) throw new Error('Saved color did not receive keyboard focus');
+        });
         assert.equal((await counters()).annotations.length, 1);
         assert.equal((await page.evaluate(() => reader.selectionState())).collapsed, true);
 
@@ -456,7 +462,7 @@ async function checkView(browser, view, locale, capture) {
             const all = [{ from: 0, to: fixture.source.length }];
             const whole = visibleMarkdownTextForRanges(fixture.source, all).trim();
             assert.equal(await text.textContent(), whole);
-            assert.equal(await popup.locator('[data-color], [data-action="add-note"], [data-action="add-to-note"]').count(), 0);
+            assert.equal(await popup.locator('[data-action^="annotation-type-"], [data-action="add-note"], [data-action="add-to-note"]').count(), 0);
             const locate = popup.getByRole('button', { name: locale === 'zh-CN' ? '前往原文标注' : 'Annotate in original' });
             assert.ok(await locate.isVisible());
             const before = (await counters()).annotations.length;
@@ -471,7 +477,7 @@ async function checkView(browser, view, locale, capture) {
             for (const part of fixture.selections) {
                 await select(part.text, 1, 3, { selector: part.selector });
                 assert.equal(await text.textContent(), part.original);
-                assert.equal(await popup.locator('[data-color]').count(), 8);
+                assert.equal(await popup.locator('[data-action^="annotation-type-"]').count(), 2);
             }
             if (fixture.kind === 'list') {
                 await select(fixture.translatedUnits[0], 1, 2, { endText: fixture.translatedUnits[1], endTo: 3 });
@@ -519,11 +525,11 @@ async function checkView(browser, view, locale, capture) {
 
         await setFixture(capDocument);
         await select(capChinese[0], 0, 1, { endText: capChinese[8], endTo: 2 });
-        assert.equal(await color.isDisabled(), true);
+        assert.equal(await highlight.isDisabled(), true);
         assert.equal(await text.textContent(), capParagraphs.join('\n\n'));
         assert.ok(await popup.locator('.mktero-translation-source-unavailable').isVisible());
         await select(capChinese[0], 0, 1, { endText: capChinese[7], endTo: 2 });
-        await color.click();
+        await highlight.click();
         const eight = capParagraphs.slice(0, 8);
         await expectSaved(eight.map(part => ({ from: capSource.indexOf(part), to: capSource.indexOf(part) + part.length })), eight.join(' '));
         for (const options of [{}, { table: true }, { virtual: true }, { disjoint: true }]) {

@@ -4226,6 +4226,7 @@ blockquote.mktero-note,
     display: flex;
     align-items: center;
     gap: 4px;
+    flex-wrap: wrap;
 }
 
 .mktero-annotation-type-picker {
@@ -4237,25 +4238,30 @@ blockquote.mktero-note,
     border-radius: 6px;
 }
 
-.mktero-annotation-type-picker button {
+.mktero-annotation-type-picker button,
+.mktero-annotation-type-indicator {
     display: inline-grid;
     width: 25px;
     height: 25px;
     padding: 0;
     place-items: center;
+    box-sizing: border-box;
     border: 1px solid transparent;
     border-radius: 4px;
     color: var(--muted);
     background: transparent;
+}
+
+.mktero-annotation-type-picker button {
     cursor: pointer;
 }
 
-.mktero-annotation-type-picker button[aria-pressed="false"]:hover:not(:disabled) {
+.mktero-annotation-type-picker button:hover:not(:disabled) {
     color: var(--text);
     background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 
-.mktero-annotation-type-picker button[aria-pressed="true"] {
+.mktero-annotation-type-indicator {
     border-color: color-mix(in srgb, var(--accent) 34%, transparent);
     color: var(--accent-strong);
     background: color-mix(in srgb, var(--accent) 15%, var(--surface-raised));

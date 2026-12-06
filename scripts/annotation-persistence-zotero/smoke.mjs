@@ -465,12 +465,14 @@ export async function runSmoke(config) {
         if (fixture.annotationType === 'underline') {
             await click(reader.root, '[data-action="annotation-type-underline"]', 'selection Underline');
         }
-        await click(reader.root, '.mktero-markdown-selection-actions [data-action="add-note"]', 'selection Add Comment');
-        const input = await wait(() => reader.root.querySelector('.mktero-annotation-note-input'), 'draft annotation comment editor');
+        const actions = fixture.annotationType === 'underline'
+            ? '.mktero-annotation-actions:not(.mktero-markdown-selection-actions)' : '.mktero-markdown-selection-actions';
+        await click(reader.root, `${actions} [data-action="add-note"]`, 'Add Comment');
+        const input = await wait(() => reader.root.querySelector('.mktero-annotation-note-input'), 'annotation comment editor');
         check(reader.root.querySelector('.mktero-annotation-note-quote').textContent === fixture.text, 'Native selection did not cover the exact fixture text');
         input.value = fixture.comment;
         input.dispatchEvent(new win.Event('input', { bubbles: true }));
-        await click(reader.root, '.mktero-annotation-note-save', 'Save draft annotation and comment');
+        await click(reader.root, '.mktero-annotation-note-save', 'Save comment');
     }
     async function nativeDrag(from, to) {
         win.windowUtils.sendMouseEvent('mousedown', from.x, from.y, 0, 1, 0);

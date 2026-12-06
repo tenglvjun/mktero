@@ -386,6 +386,7 @@ export function createInlineMarkdownEditor({
     resolveRestoredFigureURL,
     openLink,
     createMarkdownAnnotation,
+    getSynchronizedAnnotationIDs,
     changeAnnotationColor,
     updateAnnotationComment,
     deleteAnnotation,
@@ -468,6 +469,7 @@ export function createInlineMarkdownEditor({
     const annotationPopup = createAnnotationPopup(parent, {
         localization,
         createMarkdownAnnotation: saveSelectionAnnotation,
+        getSynchronizedAnnotationIDs,
         changeAnnotationColor,
         updateAnnotationComment,
         deleteAnnotation,
@@ -807,7 +809,7 @@ export function createInlineMarkdownEditor({
                 // reader.
                 const restoringAfterRefresh = event.type === 'scroll'
                     && event.target === view.scrollDOM
-                    && annotationPopup.isSelectionOpen()
+                    && (annotationPopup.isSelectionOpen() || annotationPopup.isEditing())
                     && editorClock() - sameTextRefreshAt
                         < SAME_TEXT_REFRESH_SCROLL_MS;
                 const keepAnnotation = annotationPopup.isNoteOpen()
@@ -1567,6 +1569,10 @@ export function createInlineMarkdownEditor({
         if (!resolved) {
             // WebKit may clear the native range when tabbing among buttons.
             // Keep the resolved original while the reader uses its popup.
+            if (translationSourcePopup.isEditing()) {
+                view.dispatch({ effects: setTranslationSelection.of(null) });
+                return;
+            }
             if (translationSourcePopup.contains(interactionRoot.activeElement)) return;
             invalidateTranslationSelection();
             view.dispatch({ effects: setTranslationSelection.of(null) });
@@ -1918,6 +1924,7 @@ export function createInlineMarkdownEditor({
         if (event.key !== 'Escape'
             || !(annotationPopup.isSelectionOpen()
                 || annotationPopup.isSelectionHintOpen()
+                || (annotationPopup.isEditing() && !annotationPopup.contains(interactionRoot.activeElement))
                 || translationSourcePopup.isOpen())) {
             return;
         }
@@ -2157,15 +2164,11 @@ export function createInlineMarkdownEditor({
             feature.popup.close();
             feature.highlight.cancel();
         }
-        // Keep selections, comments, and explicitly opened sidebar actions
-        // through an unrelated annotation refresh. Hover anchors in the text
-        // are replaced by the render. Save comments before replacing the text.
+        // Save comments before replacing the text. For a same-text refresh,
+        // update the saved annotation while the existing toolbar stays mounted.
         if (documentChanged) annotationPopup.close({ saveNote: true });
-        else if (!annotationPopup.isNoteOpen()
-            && !annotationPopup.isSelectionOpen()
-            && !annotationPopup.keepActionsOnRefresh(annotationOverlay)) {
-            annotationPopup.close();
-        }
+        annotationPopup.refreshOverlay(annotationOverlay);
+        if (!documentChanged) translationSourcePopup.refreshAnnotation();
         currentSourceMap = Array.isArray(sourceMap) ? sourceMap : [];
         const originalMapChanged = currentOriginalSourceMap !== originalSourceMap;
         currentOriginalSourceMap = originalSourceMap;
@@ -2307,6 +2310,7 @@ export function createInlineMarkdownEditor({
         if (value === view.state.doc.toString()) {
             sameTextRefreshAt = editorClock();
             view.dispatch({ effects });
+            annotationPopup.refreshAnchor();
             if ((capabilityChanged || originalMapChanged) && keepTranslationSelection && translationSourcePopup.isOpen()) {
                 renderTranslationSelection(activeTranslationSelection);
             }
@@ -2354,10 +2358,17 @@ export function createInlineMarkdownEditor({
             return activeTableCorrection?.pendingCorrection?.() || null;
         },
         setDocument,
-        openAnnotationActions({ anchor, annotation }) {
+        openAnnotationActions({ anchor, annotation, findAnchor }) {
             if (destroyed) return;
             translationSourcePopup.close();
-            annotationPopup.openActions({ anchor, annotation, focus: true, keepOnRefresh: true });
+            annotationPopup.openActions({ anchor, annotation, focus: true, findAnchor });
+        },
+        refreshAnnotationAnchor() {
+            annotationPopup.refreshAnchor();
+        },
+        refreshAnnotationNoteTarget() {
+            annotationPopup.refreshNoteTarget();
+            translationSourcePopup.refreshNoteTarget();
         },
         showRestoredFigure(figure) {
             if (destroyed || !figure || figure.id == null) return;
