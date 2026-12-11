@@ -132,8 +132,9 @@ function assertFourVisibleOutputActions(view) {
     const outputGroup = view.mount.querySelector(
         '.markdown-reader-action-group'
     );
+    const visible = [...outputGroup.children].filter(element => !element.hidden);
     assert.deepEqual(
-        [...outputGroup.children].map(element => element.id),
+        visible.map(element => element.id),
         [
             'mktero-save-snapshot',
             'mktero-export-markdown',
@@ -141,7 +142,7 @@ function assertFourVisibleOutputActions(view) {
             'mktero-export-epub',
         ]
     );
-    for (const element of outputGroup.children) {
+    for (const element of visible) {
         assert.equal(element.hidden, false, `${element.id} should be visible`);
         assert.equal(element.disabled, false, `${element.id} should be enabled`);
     }

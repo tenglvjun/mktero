@@ -2,7 +2,7 @@
 
 [English](./references-and-export.md) · [简体中文](./references-and-export.zh-CN.md) · [Back to README](../README.md)
 
-Check and import a paper's references, explore connections in your library, and save a snapshot or export Markdown or EPUB with its figures. Exported text includes your saved corrections.
+Check and import a paper's references, explore connections in your library, print the current reading view, and save a snapshot or export Markdown or EPUB with its figures. Exported text includes your saved corrections.
 
 ## Import references from Markdown
 
@@ -24,11 +24,27 @@ In a paper's graph details, `Open with Mktero` opens its first local PDF attachm
 
 ## Save a portable snapshot
 
-`Save snapshot`, `Export Markdown`, `Export to Obsidian`, and `Export EPUB` share the toolbar's `Save and export` menu, the share button before `⋯`, in that order. In a reading pane **680px wide or narrower**, all four actions move into `⋯`. While figures are being restored from the PDF, the save/export entry and its actions remain visible but disabled; Focus mode hides the entry.
+The print button sits immediately before the toolbar's `Save and export` share button. `Save snapshot`, `Save Bookmarked PDF`, `Export Markdown`, `Export to Obsidian`, and `Export EPUB` share that menu, in that order. In a reading pane **680px wide or narrower**, the print button and all five actions move into `⋯`. While figures are being restored from the PDF, print and the save/export actions remain visible but disabled; Focus mode hides them.
 
 Choose `Save snapshot` to create a dedicated `Mktero Markdown Snapshot` Zotero note under the PDF's parent item. It contains portable HTML, figures as embedded image attachments, and the original Markdown and source map as related attachments.
 
 A standalone PDF without a parent library item cannot save a snapshot. If you edited the snapshot note, Mktero refuses to overwrite it silently. Optional figure metadata and older-snapshot support are described in [snapshot attachments](#snapshot-attachments).
+
+## Print or save as PDF
+
+1. Open the document and switch to the reading view you want to print: `Original`, `Translation`, or `Bilingual`.
+2. Click the printer button to the left of `Save and export` (or choose `Print` in `⋯` in a narrow pane). Mktero opens a paginated preview. Click a chapter in `Contents` to jump to its page.
+3. Choose `Save PDF…` in the preview to select a location and save that PDF with its sidebar bookmarks. Choose `Print to a Printer…` to open the system printer dialog.
+
+`Save and export` → `Save Bookmarked PDF` remains available as a shortcut to the save dialog. To retain the sidebar bookmarks, use the save action in Mktero. The system printer dialog creates its own output.
+
+Bookmarks follow the reading view:
+
+- `Original` uses the original headings.
+- `Translation` uses the translated headings.
+- `Bilingual` uses the original headings.
+
+The PDF contains the Markdown currently on screen, including saved corrections, rendered formulas, tables, and available figures. Mktero embeds images locally. It saves a PDF to your chosen folder only after you confirm the save dialog. To print only the original text, switch to `Original` first.
 
 ## Export Markdown
 
@@ -41,7 +57,7 @@ This action exports the view you are reading and never runs automatically. Exist
 ## Export EPUB
 
 1. Open the document and switch to the reading view you want to save: `Original`, `Translation`, or `Bilingual`.
-2. Choose `Export EPUB`, the fourth action in `Save and export` (or `⋯` in a narrow pane). If figure restoration is still running, wait until the action becomes available.
+2. Choose `Export EPUB` in `Save and export` (or `⋯` in a narrow pane). If figure restoration is still running, wait until the action becomes available.
 3. In the local file picker, choose a location and file name, then save. The suggested name uses the paper title and ends in `.epub`; Mktero adds the extension if it is missing. Cancelling the picker writes nothing.
 
 The reflowable EPUB contains the current document's selected reading view, including saved corrections. It packages available local images, splits chapters at top-level headings, and includes a chapter table of contents. Heading links point to their chapter, recognized citations link to the reference section, and recognized footnotes appear at chapter ends with links from the text.
@@ -62,7 +78,7 @@ Exporting the same Zotero item again updates its note even if the title changes.
 
 ### Batch export
 
-1. Right-click a selection and hover `Export selected Markdown` to open its submenu, or right-click a collection and use `Export collection tree Markdown`. The submenu offers four actions in the same order as the reader's `Save and export` menu: `Save snapshot`, `Export Markdown`, `Export to Obsidian`, and `Export EPUB`. The submenu appears only when at least one PDF in the selection or collection tree already has readable Markdown, using the Markdown column's readiness check.
+1. Right-click a selection and hover `Export selected Markdown` to open its submenu, or right-click a collection and use `Export collection tree Markdown`. The submenu offers four actions in the same relative order as the reader's `Save and export` menu: `Save snapshot`, `Export Markdown`, `Export to Obsidian`, and `Export EPUB`. The submenu appears only when at least one PDF in the selection or collection tree already has readable Markdown, using the Markdown column's readiness check.
 2. A collection includes all descendants, like `Prepare collection tree Markdown`. Confirm the total number of unique PDFs and the number that currently have Markdown; only ready Markdown is exported, and the report lists the other PDFs' status.
 3. A batch of `Markdown` or `EPUB` asks for one parent folder, then writes a paper-named subfolder or `.epub` file per document inside it; a repeated title gets a numbered suffix instead of overwriting an existing file. `Save snapshot` needs no folder and writes a Zotero note. `Export to Obsidian` asks for the vault once if none is saved. Cancelling the picker writes nothing. `Cancel` during the batch stops items that have not started; files already written are not rolled back.
 4. A batch always writes the original Markdown rather than the current reading view, because a selection has no single active view. `Export Markdown` and `Export EPUB` in the reader toolbar still follow the view you are reading.

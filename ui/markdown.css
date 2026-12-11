@@ -236,6 +236,223 @@
     }
 }
 
+.mktero-print-preview[open] {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    width: min(1060px, calc(100% - 32px));
+    height: min(880px, calc(100% - 32px));
+    max-width: none;
+    max-height: none;
+    flex-direction: column;
+    margin: auto;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    color: var(--text);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-popover);
+    font: 13px/1.45 var(--ui-font);
+}
+
+.mktero-print-preview::backdrop {
+    background: rgb(20 27 36 / 44%);
+}
+
+.mktero-print-preview-header,
+.mktero-print-preview-footer,
+.mktero-print-preview-pager {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mktero-print-preview-header,
+.mktero-print-preview-footer {
+    flex: none;
+    padding: 10px 14px;
+}
+
+.mktero-print-preview-header {
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.mktero-print-preview-heading {
+    flex: 1;
+    min-width: 0;
+}
+
+.mktero-print-preview-heading h2 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.mktero-print-preview-heading p {
+    overflow: hidden;
+    margin: 2px 0 0;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mktero-print-preview-pager {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.mktero-print-preview-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+}
+
+.mktero-print-preview-outline {
+    flex: 0 0 clamp(174px, 26%, 266px);
+    min-width: 0;
+    overflow: auto;
+    padding: 12px 8px;
+    border-inline-end: 1px solid var(--border-subtle);
+}
+
+.mktero-print-preview-outline h3,
+.mktero-print-preview-outline p {
+    margin: 0 8px 8px;
+    font-size: 13px;
+}
+
+.mktero-print-preview-outline p,
+.mktero-print-preview-message,
+.mktero-print-preview-output-status {
+    color: var(--muted);
+}
+
+.mktero-print-preview-outline ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.mktero-print-preview-outline button {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    padding-inline-start: calc(8px + 9px * var(--print-outline-level, 0));
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.mktero-print-preview-outline button > span:last-child {
+    flex: none;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.mktero-print-preview-outline button:hover,
+.mktero-print-preview-outline button[aria-current] {
+    background: var(--surface);
+}
+
+.mktero-print-preview-pages {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    padding: clamp(12px, 2vw, 24px);
+    background: var(--background);
+}
+
+.mktero-print-preview-pages canvas {
+    display: block;
+    width: min(100%, 760px);
+    height: auto;
+    margin: 0 auto;
+    background: #fff;
+    box-shadow: var(--shadow-float);
+}
+
+.mktero-print-preview-message {
+    margin: 1em auto;
+    text-align: center;
+}
+
+.mktero-print-preview-footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.mktero-print-preview-output-status {
+    flex: 1;
+    margin: 0;
+}
+
+.mktero-print-preview-button {
+    display: inline-flex;
+    min-height: 32px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: inherit;
+    background: var(--surface-raised);
+    font: inherit;
+    cursor: pointer;
+}
+
+.mktero-print-preview-button.is-icon {
+    min-width: 32px;
+    padding-inline: 5px;
+}
+
+.mktero-print-preview-button.is-primary {
+    border-color: var(--accent);
+    color: var(--accent-contrast);
+    background: var(--accent);
+}
+
+.mktero-print-preview-button:hover:not(:disabled):not(.is-primary) {
+    background: var(--surface);
+}
+
+.mktero-print-preview-button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.mktero-print-preview button:focus-visible,
+.mktero-print-preview-pages:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+@media (max-width: 540px) {
+    .mktero-print-preview-body {
+        flex-direction: column;
+    }
+
+    .mktero-print-preview-outline {
+        flex: 0 1 auto;
+        max-height: 25%;
+        border-inline-end: 0;
+        border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .mktero-print-preview-output-status:not(:empty) {
+        flex-basis: 100%;
+    }
+}
+
 #mktero-progress {
     display: block;
     width: 100%;
@@ -2787,13 +3004,43 @@ main {
     opacity: 1;
 }
 
+.markdown-export-actions > .markdown-toolbar-print-toggle {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-color: transparent;
+    color: var(--text);
+    background: transparent;
+    justify-content: center;
+}
+
+.markdown-export-actions > .markdown-toolbar-print-toggle
+    .markdown-reader-action-label {
+    display: none;
+}
+
+.markdown-export-actions > .markdown-toolbar-print-toggle
+    .markdown-reader-action-icon {
+    flex: 0 0 auto;
+}
+
+.markdown-toolbar-print-toggle.is-printing:disabled {
+    cursor: progress;
+    opacity: 1;
+}
+
 .markdown-toolbar-export-busy-icon {
+    animation: mktero-spin 0.85s linear infinite;
+}
+
+.markdown-toolbar-print-busy-icon {
     animation: mktero-spin 0.85s linear infinite;
 }
 
 .markdown-document-search-toggle:focus-visible,
 .markdown-citation-graph-toggle:focus-visible,
 .markdown-toolbar-export-toggle:focus-visible,
+.markdown-toolbar-print-toggle:focus-visible,
 .markdown-focus-toggle:focus-visible,
 .markdown-typography-toggle:focus-visible,
 .markdown-github-repos-toggle:focus-visible {
@@ -3409,7 +3656,8 @@ blockquote.mktero-note,
 
     .markdown-reader-action.is-reparsing .markdown-reader-action-icon,
     .markdown-reader-action.is-saving .markdown-reader-action-icon,
-    .markdown-toolbar-export-busy-icon {
+    .markdown-toolbar-export-busy-icon,
+    .markdown-toolbar-print-busy-icon {
         animation: none;
     }
 }

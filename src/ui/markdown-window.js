@@ -136,6 +136,7 @@ import {
 } from '../icons/lucide-icon.js';
 import { createConfirmationDialog } from './confirmation-dialog.js';
 import { createLoadingPresentation } from './markdown-loading-state.js';
+import { openMarkdownPrintPreview } from './markdown-print-preview.js';
 import {
     mergeLandmarks,
     nextLandmark,
@@ -184,6 +185,12 @@ const DOCUMENT_ACTION_FEEDBACK = Object.freeze({
         success: 'viewer.epubExported',
         failure: 'viewer.exportEpubFailed',
         neutralStatus: 'cancelled',
+    }),
+    savePDF: Object.freeze({
+        progress: 'viewer.savePDFPreparing',
+        success: 'viewer.savePDFSaved',
+        failure: 'viewer.savePDFFailed',
+        neutralStatuses: Object.freeze(['closed', 'cancelled']),
     }),
 });
 const WARNING_TOAST_TIMEOUT_MS = 5_000;
@@ -464,6 +471,7 @@ class MarkdownTabView {
         this.renderedSnapshotAssets = undefined;
         this.snapshotURLs = new Map();
         this.documentActionBusy = null;
+        this.printPreview = null;
         this.destroyed = false;
         this.actionStatusTimer = null;
         this.translatedAnnotationFeedback = null;
@@ -1170,6 +1178,7 @@ class MarkdownTabView {
             this.zotero?.logError?.(error);
         }
         this.destroyed = true;
+        this.printPreview?.close({ restoreFocus: false });
         this.onNativeSidebarChange = null;
         this.cancelReadingSurfaceFocus();
         this.landmarkItems = null;
@@ -1299,7 +1308,8 @@ class MarkdownTabView {
     // wherever focus is in this window, except in a field or another frame,
     // where Ctrl/Cmd+C belongs to that control.
     handleCopyShortcut(event) {
-        if (this.destroyed || typeof this.editor?.watchCopyShortcut !== 'function') {
+        if (this.destroyed || this.printPreview
+            || typeof this.editor?.watchCopyShortcut !== 'function') {
             return;
         }
         if (!isCopyShortcut(event, { isMac: this.zotero?.isMac === true })) return;
@@ -2400,6 +2410,12 @@ class MarkdownTabView {
             restoreCorrectionsLabel: documentActions.restoreCorrectionsLabel,
             saveSnapshot: documentActions.saveSnapshot,
             saveSnapshotLabel: documentActions.saveSnapshotLabel,
+            savePDF: documentActions.savePDF,
+            savePDFLabel: documentActions.savePDFLabel,
+            print: documentActions.print,
+            printLabel: documentActions.printLabel,
+            printIdleIcon: documentActions.printIdleIcon,
+            printBusyIcon: documentActions.printBusyIcon,
             exportMarkdown: documentActions.exportMarkdown,
             exportMarkdownLabel: documentActions.exportMarkdownLabel,
             exportObsidian: documentActions.exportObsidian,
@@ -3224,6 +3240,27 @@ class MarkdownTabView {
             this.t('viewer.saveSnapshotShort')
         );
         saveSnapshot.appendChild(saveSnapshotLabel);
+        const savePDF = this.createElement('button', {
+            id: 'mktero-save-pdf',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+            'aria-label': this.t('viewer.savePDF'),
+            title: this.t('viewer.savePDF'),
+        });
+        savePDF.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.printer,
+            {
+                className: 'markdown-reader-action-icon',
+                size: 18,
+            }
+        ));
+        const savePDFLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('viewer.savePDFShort')
+        );
+        savePDF.appendChild(savePDFLabel);
         const exportMarkdown = this.createElement('button', {
             id: 'mktero-export-markdown',
             class: 'markdown-reader-action markdown-reader-action--child',
@@ -3326,6 +3363,39 @@ class MarkdownTabView {
         });
         const outputActionGroup = menuGroups[0];
         appendChildren(menu, ...menuGroups);
+        const print = this.createElement('button', {
+            id: 'mktero-print-markdown',
+            class: 'markdown-reader-action markdown-reader-action--child '
+                + 'markdown-toolbar-print-toggle',
+            type: 'button',
+            'aria-label': this.t('viewer.print'),
+            title: this.t('viewer.print'),
+        });
+        const printIdleIcon = createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.printer,
+            {
+                className: 'markdown-reader-action-icon '
+                    + 'markdown-toolbar-print-idle-icon',
+                size: 16,
+            }
+        );
+        const printBusyIcon = createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.loaderCircle,
+            {
+                className: 'markdown-reader-action-icon '
+                    + 'markdown-toolbar-print-busy-icon',
+                size: 16,
+            }
+        );
+        printBusyIcon.setAttribute('hidden', 'hidden');
+        const printLabel = this.createElement(
+            'span',
+            { class: 'markdown-reader-action-label' },
+            this.t('viewer.printShort')
+        );
+        appendChildren(print, printIdleIcon, printBusyIcon, printLabel);
         const exportToggle = this.createElement('button', {
             id: 'mktero-export-actions',
             class: 'markdown-toolbar-export-toggle',
@@ -3365,6 +3435,7 @@ class MarkdownTabView {
         appendChildren(
             exportMenu,
             saveSnapshot,
+            savePDF,
             exportMarkdown,
             exportObsidian,
             exportEpub
@@ -3372,7 +3443,7 @@ class MarkdownTabView {
         const exportActions = this.createElement('div', {
             class: 'markdown-export-actions',
         });
-        appendChildren(exportActions, exportToggle, exportMenu);
+        appendChildren(exportActions, print, exportToggle, exportMenu);
         const status = this.createElement('span', {
             class: 'markdown-reader-action-status',
             'aria-live': 'polite',
@@ -3447,6 +3518,12 @@ class MarkdownTabView {
             restoreCorrectionsLabel,
             saveSnapshot,
             saveSnapshotLabel,
+            savePDF,
+            savePDFLabel,
+            print,
+            printLabel,
+            printIdleIcon,
+            printBusyIcon,
             exportMarkdown,
             exportMarkdownLabel,
             exportObsidian,
@@ -3811,6 +3888,12 @@ class MarkdownTabView {
         });
         this.listen(this.elements.saveSnapshot, 'click', () => {
             this.runDocumentAction('saveSnapshot', 'onSaveSnapshot');
+        });
+        this.listen(this.elements.print, 'click', () => {
+            this.openPrintPreview();
+        });
+        this.listen(this.elements.savePDF, 'click', () => {
+            this.runDocumentAction('savePDF', 'onSavePDF', this.markdownPrintOptions());
         });
         this.listen(this.elements.exportMarkdown, 'click', () => {
             this.runDocumentAction('exportMarkdown', 'onExportMarkdown', {
@@ -4202,6 +4285,56 @@ class MarkdownTabView {
         this.syncResponsiveSidePanels();
     }
 
+    markdownPrintOptions() {
+        return {
+            markdown: this.renderedMarkdown || '',
+            restoredFigures: this.restoredFigureCrops,
+            language: this.renderedTranslationView === 'translated'
+                ? normalizedTranslationLanguage(this.model.translationTargetLanguage)
+                : '',
+            outline: this.outlineHeadings,
+            ownerWindow: this.ownerWindow,
+        };
+    }
+
+    openPrintPreview() {
+        const { elements, model } = this;
+        if (elements.print.disabled || this.documentActionBusy
+            || typeof model.onPrint !== 'function') return;
+
+        const options = this.markdownPrintOptions();
+        const focus = this.exportActionsCompact ? elements.actionToggle : elements.print;
+        const syncActions = () => this.syncDocumentActions(
+            this.model, createLoadingPresentation(this.model, this.t)
+        );
+        this.documentActionBusy = 'print';
+        this.clearDocumentActionStatus();
+        this.setDocumentActionsOpen(false);
+        syncActions();
+        const close = ({ restoreFocus }) => {
+            this.printPreview = null;
+            this.documentActionBusy = null;
+            if (this.destroyed) return;
+            syncActions();
+            if (restoreFocus) focus.focus?.();
+        };
+        try {
+            this.printPreview = openMarkdownPrintPreview({
+                parent: elements.view,
+                title: model.title,
+                translate: this.t,
+                prepare: signal => model.onPrint({ ...options, signal }),
+                onClose: close,
+                onError: error => this.zotero?.logError?.(error),
+            });
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+            close({ restoreFocus: true });
+            this.setDocumentActionStatus('viewer.printFailed', { dismissAfter: true });
+        }
+    }
+
     runDocumentAction(kind, callbackName, ...args) {
         const button = {
             reparse: this.elements.reparse,
@@ -4209,6 +4342,7 @@ class MarkdownTabView {
             openSettings: this.elements.errorSettings,
             openWarningSettings: this.elements.warningSettings,
             saveSnapshot: this.elements.saveSnapshot,
+            savePDF: this.elements.savePDF,
             exportMarkdown: this.elements.exportMarkdown,
             exportObsidian: this.elements.exportObsidian,
             exportEpub: this.elements.exportEpub,
@@ -4247,7 +4381,18 @@ class MarkdownTabView {
         Promise.resolve(operation)
             .then(result => {
                 if (this.destroyed) return;
-                if (feedback?.neutralStatus
+                if (kind === 'savePDF' && result?.status === 'saved') {
+                    this.setDocumentActionStatus(
+                        result.outlined === false
+                            ? this.t('viewer.savePDFNoOutline')
+                            : this.t(feedback.success, {
+                                count: Math.max(1, Number(result.outlineCount) || 1),
+                            }),
+                        { dismissAfter: true }
+                    );
+                }
+                else if (feedback?.neutralStatuses?.includes(result?.status)
+                    || feedback?.neutralStatus
                     && feedback.neutralStatus === result?.status) {
                     this.clearDocumentActionStatus();
                 }
@@ -5458,7 +5603,7 @@ class MarkdownTabView {
     }
 
     handleDocumentSearchShortcut(event, { requireForeground = false } = {}) {
-        if (this.destroyed || event.isComposing) return;
+        if (this.destroyed || this.printPreview || event.isComposing) return;
         if (requireForeground && !this.isMarkdownTabForeground()) return;
         if (requireForeground && this.shortcutBlockedByForeignFocus(event)) {
             return;
@@ -5495,6 +5640,7 @@ class MarkdownTabView {
     handleTabSelection(selected) {
         if (this.destroyed) return;
         if (!selected) {
+            this.printPreview?.close({ restoreFocus: false });
             this.cancelReadingSurfaceFocus();
             return;
         }
@@ -5857,7 +6003,7 @@ class MarkdownTabView {
     }
 
     handleNavigationShortcut(event, { requireForeground = false } = {}) {
-        if (this.destroyed || event.isComposing) return;
+        if (this.destroyed || this.printPreview || event.isComposing) return;
         const direction = navigationChord(event);
         if (!direction) return;
         if (requireForeground && !this.isMarkdownTabForeground()) return;
@@ -5883,7 +6029,8 @@ class MarkdownTabView {
     // focus. Text fields inside the view (find, note search, a comment)
     // still keep the key.
     handleReaderJumpShortcut(event) {
-        if (this.destroyed || event.isComposing || this.isNativeSidebarEvent(event)) return;
+        if (this.destroyed || this.printPreview || event.isComposing
+            || this.isNativeSidebarEvent(event)) return;
         if (isShortcutsPanelShortcut(event)) {
             if (this.shortcutsPanelOpen) return;
             const origin = event.composedPath?.()[0] || event.target;
@@ -6352,6 +6499,15 @@ class MarkdownTabView {
             'title',
             this.t('viewer.saveSnapshot')
         );
+        this.elements.savePDF.setAttribute('aria-label', this.t('viewer.savePDF'));
+        this.elements.savePDF.setAttribute('title', this.t('viewer.savePDF'));
+        this.elements.savePDFLabel.textContent = this.t('viewer.savePDFShort');
+        this.elements.print.setAttribute(
+            'aria-label',
+            this.t('viewer.print')
+        );
+        this.elements.print.setAttribute('title', this.t('viewer.print'));
+        this.elements.printLabel.textContent = this.t('viewer.printShort');
         this.elements.exportMarkdown.setAttribute(
             'aria-label',
             this.t('viewer.exportMarkdown')
@@ -6550,6 +6706,8 @@ class MarkdownTabView {
         // restoration finishes.
         const saveSupported = typeof model.onSaveSnapshot === 'function'
             && model.renderMode !== 'html';
+        const savePDFSupported = typeof model.onSavePDF === 'function'
+            && model.renderMode !== 'html';
         const exportSupported = model.status === 'ready'
             && model.renderMode !== 'html'
             && typeof model.onExportMarkdown === 'function';
@@ -6559,15 +6717,22 @@ class MarkdownTabView {
         const epubSupported = model.status === 'ready'
             && model.renderMode !== 'html'
             && typeof model.onExportEpub === 'function';
+        const printSupported = model.status === 'ready'
+            && model.renderMode !== 'html'
+            && typeof model.onPrint === 'function';
         const saveAvailable = saveSupported && !figureRestorationPending;
+        const savePDFAvailable = savePDFSupported && !figureRestorationPending;
         const exportAvailable = exportSupported && !figureRestorationPending;
         const obsidianAvailable = obsidianSupported
             && !figureRestorationPending;
         const epubAvailable = epubSupported && !figureRestorationPending;
-        const outputSupported = saveSupported
+        const printAvailable = printSupported && !figureRestorationPending;
+        const exportMenuSupported = saveSupported
+            || savePDFSupported
             || exportSupported
             || obsidianSupported
             || epubSupported;
+        const outputSupported = exportMenuSupported || printSupported;
         const correctionAvailable = model.status === 'ready'
             && model.renderMode !== 'html'
             && Array.isArray(model.editableBlocks)
@@ -6588,7 +6753,9 @@ class MarkdownTabView {
         // The overflow menu holds only what is in it. Translation and the
         // citation graph live on the toolbar itself, and the output actions
         // have their own Save and export button unless the pane is narrow.
-        const exportToolbarAvailable = outputSupported
+        const exportActionsAvailable = outputSupported
+            && !this.exportActionsCompact;
+        const exportMenuAvailable = exportMenuSupported
             && !this.exportActionsCompact;
         const documentActionsAvailable = reparseAvailable
             || (outputSupported && this.exportActionsCompact)
@@ -6600,7 +6767,7 @@ class MarkdownTabView {
         const settingsAvailable = readerControlsAvailable
             && typeof model.onOpenSettings === 'function';
         const toolbarAvailable = documentActionsAvailable
-            || exportToolbarAvailable
+            || exportActionsAvailable
             || readerControlsAvailable
             || translationAvailable
             || citationGraphAvailable;
@@ -6623,6 +6790,8 @@ class MarkdownTabView {
         this.elements.editorActions.hidden = !toolbarAvailable;
         this.elements.reparse.hidden = !reparseAvailable;
         this.elements.saveSnapshot.hidden = !saveSupported;
+        this.elements.savePDF.hidden = !savePDFSupported;
+        this.elements.print.hidden = !printSupported;
         this.elements.exportMarkdown.hidden = !exportSupported;
         this.elements.exportObsidian.hidden = !obsidianSupported;
         this.elements.exportEpub.hidden = !epubSupported;
@@ -6634,8 +6803,8 @@ class MarkdownTabView {
         }
         this.elements.restoreCorrections.hidden = !restoreAvailable;
         this.elements.actionToggle.hidden = !documentActionsAvailable;
-        this.elements.exportActions.hidden = !exportToolbarAvailable;
-        this.elements.exportToggle.hidden = !exportToolbarAvailable;
+        this.elements.exportActions.hidden = !exportActionsAvailable;
+        this.elements.exportToggle.hidden = !exportMenuAvailable;
         this.elements.citationGraphButton.hidden = !citationGraphAvailable;
         this.elements.citationGraphButton.disabled = !citationGraphAvailable
             || Boolean(this.documentActionBusy);
@@ -6648,7 +6817,7 @@ class MarkdownTabView {
             && this.elements.settingsButton.hidden;
         this.elements.readerResources.classList.toggle(
             'has-document-actions',
-            documentActionsAvailable || exportToolbarAvailable
+            documentActionsAvailable || exportActionsAvailable
         );
         for (const group of this.elements.actionGroups) {
             group.hidden = [...group.children].every(action => action.hidden);
@@ -6664,6 +6833,12 @@ class MarkdownTabView {
         this.elements.saveSnapshot.disabled = !saveAvailable
             || loadingView.visible
             || Boolean(this.documentActionBusy);
+        this.elements.savePDF.disabled = !savePDFAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
+        this.elements.print.disabled = !printAvailable
+            || loadingView.visible
+            || Boolean(this.documentActionBusy);
         this.elements.exportMarkdown.disabled = !exportAvailable
             || loadingView.visible
             || Boolean(this.documentActionBusy);
@@ -6676,6 +6851,8 @@ class MarkdownTabView {
         const pendingLabel = this.t('viewer.figureRestorationPending');
         for (const [action, labelKey] of [
             [this.elements.saveSnapshot, 'viewer.saveSnapshot'],
+            [this.elements.savePDF, 'viewer.savePDF'],
+            [this.elements.print, 'viewer.print'],
             [this.elements.exportMarkdown, 'viewer.exportMarkdown'],
             [this.elements.exportObsidian, 'viewer.exportObsidian'],
             [this.elements.exportEpub, 'viewer.exportEpub'],
@@ -6687,11 +6864,13 @@ class MarkdownTabView {
         }
         const outputBusy = [
             'saveSnapshot',
+            'savePDF',
             'exportMarkdown',
             'exportObsidian',
             'exportEpub',
         ].includes(this.documentActionBusy);
-        const outputEnabled = (saveAvailable || exportAvailable
+        const outputEnabled = (saveAvailable || savePDFAvailable
+            || exportAvailable
             || obsidianAvailable || epubAvailable)
             && !loadingView.visible;
         this.elements.exportToggle.disabled = !outputEnabled
@@ -6814,6 +6993,9 @@ class MarkdownTabView {
         const saving = this.documentActionBusy === 'saveSnapshot';
         this.elements.saveSnapshot.setAttribute('aria-busy', String(saving));
         this.elements.saveSnapshot.classList.toggle('is-saving', saving);
+        const savingPDF = this.documentActionBusy === 'savePDF';
+        this.elements.savePDF.setAttribute('aria-busy', String(savingPDF));
+        this.elements.savePDF.classList.toggle('is-saving', savingPDF);
         const exporting = this.documentActionBusy === 'exportMarkdown';
         this.elements.exportMarkdown.setAttribute(
             'aria-busy',
@@ -6841,6 +7023,17 @@ class MarkdownTabView {
             'is-exporting',
             exportingEpub
         );
+        const printing = this.documentActionBusy === 'print';
+        this.elements.print.setAttribute('aria-busy', String(printing));
+        this.elements.print.classList.toggle('is-printing', printing);
+        if (printing) {
+            this.elements.printIdleIcon.setAttribute('hidden', 'hidden');
+            this.elements.printBusyIcon.removeAttribute('hidden');
+        }
+        else {
+            this.elements.printIdleIcon.removeAttribute('hidden');
+            this.elements.printBusyIcon.setAttribute('hidden', 'hidden');
+        }
         if (!documentActionsAvailable) {
             this.documentActionsOpen = false;
         }
@@ -7275,16 +7468,27 @@ class MarkdownTabView {
         if (compact === this.exportActionsCompact) return;
         this.exportActionsCompact = compact;
         const focused = this.mount.activeElement;
-        const target = compact
-            ? this.elements.outputActionGroup
-            : this.elements.exportMenu;
-        const outputActions = [
+        const menuActions = [
             this.elements.saveSnapshot,
+            this.elements.savePDF,
             this.elements.exportMarkdown,
             this.elements.exportObsidian,
             this.elements.exportEpub,
         ];
-        appendChildren(target, ...outputActions);
+        const outputActions = [this.elements.print, ...menuActions];
+        if (compact) {
+            appendChildren(
+                this.elements.outputActionGroup,
+                ...outputActions
+            );
+        }
+        else {
+            appendChildren(this.elements.exportMenu, ...menuActions);
+            this.elements.exportActions.insertBefore(
+                this.elements.print,
+                this.elements.exportToggle
+            );
+        }
         // The open menu no longer holds what it showed; close both.
         this.documentActionsOpen = false;
         this.exportActionsOpen = false;
@@ -7295,9 +7499,12 @@ class MarkdownTabView {
             );
         }
         if (outputActions.includes(focused)) {
-            (compact
+            const nextFocus = compact
                 ? this.elements.actionToggle
-                : this.elements.exportToggle).focus?.();
+                : focused === this.elements.print
+                    ? this.elements.print
+                    : this.elements.exportToggle;
+            nextFocus.focus?.();
         }
     }
 
@@ -7392,15 +7599,19 @@ class MarkdownTabView {
         for (const action of [
             this.elements.reparse,
             this.elements.saveSnapshot,
+            this.elements.print,
             this.elements.exportMarkdown,
             this.elements.exportObsidian,
+            this.elements.exportEpub,
             this.elements.reportProblem,
             this.elements.correctionToggle,
             this.elements.restoreCorrections,
         ]) {
             const open = this.elements.exportMenu.contains(action)
                 ? exportVisible
-                : documentVisible;
+                : this.elements.actionMenu.contains(action)
+                    ? documentVisible
+                    : true;
             action.setAttribute('tabindex', open ? '0' : '-1');
         }
         this.elements.editorActions.classList.toggle('is-open', documentVisible);

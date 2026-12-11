@@ -176,6 +176,12 @@ import {
     createZoteroEpubRenderers,
 } from './platform/zotero-epub-renderers.js';
 import {
+    createZoteroMarkdownPrinter,
+} from './platform/zotero-markdown-printer.js';
+import {
+    createMarkdownPrintHTML,
+} from './markdown/markdown-print-document.js';
+import {
     createZoteroMarkdownRevisionStore,
 } from './platform/zotero-markdown-revision-store.js';
 import {
@@ -462,6 +468,7 @@ const runtime = {
     markdownExporter: null,
     obsidianExporter: null,
     epubExporter: null,
+    markdownPrinter: null,
     extractor: null,
     importedExtractor: null,
     importService: null,
@@ -575,7 +582,6 @@ globalThis.startup = async function startup({ id, rootURI }) {
         isWindows: mkteroIsWindows(),
         ...epubRenderers,
     });
-
     const cache = createZoteroMarkdownCache({
         zotero: Zotero,
         ioUtils: IOUtils,
@@ -641,6 +647,26 @@ globalThis.startup = async function startup({ id, rootURI }) {
         cMapUrl: `${rootURI}pdfjs/cmaps/`,
         standardFontDataUrl: `${rootURI}pdfjs/standard_fonts/`,
         wasmUrl: `${rootURI}pdfjs/wasm/`,
+    });
+    runtime.markdownPrinter = createZoteroMarkdownPrinter({
+        writeTemporaryFile: options => writeZoteroTemporaryFile({
+            ...options,
+            tempRoot: Zotero.getTempDirectory().path,
+        }),
+        createFilePicker: createZoteroFilePicker,
+        ioUtils: IOUtils,
+        createPrintSettings: createZoteroPDFPrintSettings,
+        inspectPDF: (bytes, options) => pdfTextEngine.outlinePages(
+            bytes,
+            options
+        ),
+        openPDFPreview: (bytes, options) => pdfTextEngine.openPrintPreview(
+            bytes,
+            options
+        ),
+        openFile: path => Zotero.launchFile(path),
+        translate: runtimeTranslate,
+        logError: logMkteroError,
     });
     const pdfAnnotationLocator = new PDFAnnotationLocator({
         engine: pdfTextEngine,
@@ -1661,6 +1687,8 @@ async function openItemAsMarkdown(itemID, {
         ),
         onOpenSettings: () => openMinerUPreferences(Zotero),
         onSaveSnapshot: () => saveSnapshotForItem(itemID),
+        onPrint: options => printMarkdownForDocument(itemID, options),
+        onSavePDF: options => saveMarkdownPDFForDocument(itemID, options),
         onExportMarkdown: options => exportMarkdownForDocument(itemID, options),
         onExportObsidian: options => exportObsidianForDocument(itemID, options),
         onExportEpub: options => exportEpubForDocument(itemID, options),
@@ -2763,6 +2791,8 @@ function createSavedMarkdownActions(noteID, sourceItem) {
         onSaveSnapshot: sourceItem
             ? () => saveSnapshotForSavedNote(noteID, sourceItem.id)
             : null,
+        onPrint: options => printMarkdownForDocument(noteID, options),
+        onSavePDF: options => saveMarkdownPDFForDocument(noteID, options),
         onExportMarkdown: options => exportMarkdownForDocument(noteID, options),
         onExportObsidian: options => exportObsidianForDocument(noteID, options),
         onExportEpub: options => exportEpubForDocument(noteID, options),
@@ -2980,6 +3010,16 @@ async function exportObsidianForDocument(documentID, options) {
 async function exportEpubForDocument(documentID, options) {
     const presentation = runtime.presenter?.get(documentID);
     return exportEpubForModel(presentation?.model, options);
+}
+
+async function printMarkdownForDocument(documentID, options) {
+    const presentation = runtime.presenter?.get(documentID);
+    return printMarkdownForModel(presentation?.model, options);
+}
+
+async function saveMarkdownPDFForDocument(documentID, options) {
+    const presentation = runtime.presenter?.get(documentID);
+    return saveMarkdownPDFForModel(presentation?.model, options);
 }
 
 async function readRevisionSnapshot({ itemID, cacheKey, signal, throwOnReadError = false }) {
@@ -4388,6 +4428,71 @@ async function exportMarkdownForModel(model, { ownerWindow } = {}) {
     return result;
 }
 
+async function prepareMarkdownPrint(model, {
+    markdown,
+    restoredFigures = null,
+    language = '',
+    signal,
+} = {}) {
+    if (model?.status !== 'ready' || model.renderMode === 'html') {
+        throw new Error('The Markdown document is unavailable');
+    }
+    if (model.figureRestoration?.status === 'pending') {
+        throw new Error('Figures are still being restored');
+    }
+    if (!runtime.markdownPrinter) {
+        throw new Error('Printing is unavailable');
+    }
+    // Paint the loading state before rendering every image.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (signal?.aborted) return null;
+    const html = createMarkdownPrintHTML({
+        title: model.title,
+        markdown: typeof markdown === 'string'
+            ? markdown
+            : model.markdown || '',
+        assets: model.assets,
+        assetBasePath: model.assetBasePath,
+        restoredFigures,
+        language,
+        translate: runtimeTranslate,
+    });
+    return {
+        html,
+        title: model.title,
+    };
+}
+
+async function printMarkdownForModel(model, {
+    outline = [],
+    ownerWindow,
+    signal,
+    ...printOptions
+} = {}) {
+    const request = await prepareMarkdownPrint(model, { ...printOptions, signal });
+    if (!request) return { status: 'cancelled' };
+    return runtime.markdownPrinter.openPreview({
+        ...request,
+        outline,
+        signal,
+        ownerWindow: ownerWindow || Zotero.getMainWindow?.(),
+    });
+}
+
+async function saveMarkdownPDFForModel(model, {
+    outline = [],
+    ownerWindow,
+    ...printOptions
+} = {}) {
+    const request = await prepareMarkdownPrint(model, printOptions);
+    return runtime.markdownPrinter.savePDF({
+        html: request.html,
+        title: request.title,
+        outline,
+        ownerWindow: ownerWindow || Zotero.getMainWindow?.(),
+    });
+}
+
 async function exportEpubForModel(model, { ownerWindow } = {}) {
     if (model?.status !== 'ready' || model.renderMode === 'html') {
         throw new Error('The Markdown document is unavailable');
@@ -5530,6 +5635,25 @@ function createZoteroFilePicker() {
         throw new Error('The Zotero file picker is unavailable');
     }
     return new FilePicker();
+}
+
+function createZoteroPDFPrintSettings({ title = '' } = {}) {
+    const PrintUtils = Zotero.getMainWindow?.()?.PrintUtils;
+    if (typeof PrintUtils?.getPrintSettings !== 'function') {
+        throw new Error('Zotero print settings are unavailable');
+    }
+    const settings = PrintUtils.getPrintSettings(
+        PrintUtils.SAVE_TO_PDF_PRINTER || '',
+        false,
+        true
+    );
+    if (!settings) {
+        throw new Error('Zotero print settings are unavailable');
+    }
+    settings.isInitializedFromPrinter = true;
+    settings.isInitializedFromPrefs = true;
+    settings.title = String(title || '');
+    return settings;
 }
 
 function createMarkdownExportID() {

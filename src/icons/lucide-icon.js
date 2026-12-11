@@ -26,6 +26,7 @@ import {
     Pencil,
     Pin,
     Plus,
+    Printer,
     RefreshCw,
     RotateCcw,
     Save,
@@ -190,6 +191,10 @@ export const LUCIDE_ICONS = Object.freeze({
     plus: Object.freeze({
         name: 'plus',
         nodes: Plus,
+    }),
+    printer: Object.freeze({
+        name: 'printer',
+        nodes: Printer,
     }),
     mktero: Object.freeze({
         name: 'mktero',
