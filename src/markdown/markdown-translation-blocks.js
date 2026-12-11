@@ -23,6 +23,10 @@ import {
     validateTranslatedBlock,
     verifyAlignedBlock,
 } from './translation-alignment.js';
+import {
+    DISPLAY_MATH_BLOCK,
+    markdownWithDisplayMath,
+} from './markdown-math-blocks.js';
 
 export {
     TRANSLATION_PROTECTED_CONTENT_CHANGED,
@@ -44,6 +48,7 @@ const PROTECTED_NODE_TYPES = new Set([
     'URL',
     'FencedCode',
     'CodeBlock',
+    DISPLAY_MATH_BLOCK,
 ]);
 const DOCUMENT_MARKER_PATTERN = /MKTEROBLOCK\d+(?:START|END)MARKER/g;
 const NUMERIC_CITATION_PATTERN = /\[(?:\d{1,4}[a-z]?(?:[ \t]*[-–—,，;；][ \t]*\d{1,4}[a-z]?)*)(?:[ \t]*,[ \t]*)?\]/giu;
@@ -74,7 +79,7 @@ export function collectMarkdownTranslationBlocks(markdown, { chromeRanges } = {}
     // reference list).
     let referenceSection = false;
     let referenceLevel = 0;
-    for (let node = MARKDOWN_PARSER.parse(source).topNode.firstChild;
+    for (let node = markdownWithDisplayMath.parse(source).topNode.firstChild;
         node;
         node = node.nextSibling) {
         const blockMarkdown = source.slice(node.from, node.to);
@@ -164,7 +169,10 @@ function linkEquationContinuations(blocks) {
 }
 
 function isDisplayMathBlock(block) {
-    return block?.type === 'paragraph' && !block.translatable && isStandaloneDisplayMath(block.markdown);
+    return block?.nodeType === DISPLAY_MATH_BLOCK
+        || block?.type === 'paragraph'
+            && !block.translatable
+            && isStandaloneDisplayMath(block.markdown);
 }
 
 export function collectMarkdownTranslationSections(markdown, blocks) {
@@ -1319,6 +1327,9 @@ export function isStandaloneDisplayMath(markdown) {
 
 function translationBlockType(nodeName) {
     if (HEADING_PATTERN.test(nodeName)) return 'heading';
+    // Keep the historical paragraph type for display math. Reader mapping
+    // treats a protected equation as a paragraph-sized source excerpt.
+    if (nodeName === DISPLAY_MATH_BLOCK) return 'paragraph';
     return TRANSLATABLE_NODE_TYPES.get(nodeName) || 'structural';
 }
 

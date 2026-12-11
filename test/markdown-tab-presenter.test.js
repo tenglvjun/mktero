@@ -251,6 +251,66 @@ test('passes the EPUB export action to new and reused reader models', () => {
     }
 });
 
+test('passes the print action to new and reused reader models', () => {
+    const mainWindow = createMainWindow();
+    const harness = createViewHarness();
+    const presenter = createPresenter(mainWindow, harness);
+    const firstPrint = () => ({ status: 'closed' });
+    try {
+        const presentation = presenter.open(42, { onPrint: firstPrint });
+        assert.equal(presentation.model.onPrint, firstPrint);
+        assert.equal(harness.calls[0].model.onPrint, firstPrint);
+
+        presenter.update(presentation, { status: 'ready', markdown: '# Paper' });
+        assert.equal(harness.views[0].renderCalls.at(-1).onPrint, firstPrint);
+
+        presenter.open(42);
+        assert.equal(presentation.model.onPrint, firstPrint);
+
+        const secondPrint = () => ({ status: 'cancelled' });
+        presenter.open(42, { onPrint: secondPrint });
+        assert.equal(presentation.model.onPrint, secondPrint);
+        assert.equal(harness.views[0].renderCalls.at(-1).onPrint, secondPrint);
+
+        presenter.open(42, { onPrint: null });
+        assert.equal(presentation.model.onPrint, null);
+        assert.equal(harness.views[0].renderCalls.at(-1).onPrint, null);
+    }
+    finally {
+        presenter.dispose();
+    }
+});
+
+test('passes the bookmarked PDF action to new and reused reader models', () => {
+    const mainWindow = createMainWindow();
+    const harness = createViewHarness();
+    const presenter = createPresenter(mainWindow, harness);
+    const firstSavePDF = () => ({ status: 'saved' });
+    try {
+        const presentation = presenter.open(42, { onSavePDF: firstSavePDF });
+        assert.equal(presentation.model.onSavePDF, firstSavePDF);
+        assert.equal(harness.calls[0].model.onSavePDF, firstSavePDF);
+
+        presenter.update(presentation, { status: 'ready', markdown: '# Paper' });
+        assert.equal(harness.views[0].renderCalls.at(-1).onSavePDF, firstSavePDF);
+
+        const secondSavePDF = () => ({ status: 'cancelled' });
+        presenter.open(42, { onSavePDF: secondSavePDF });
+        assert.equal(presentation.model.onSavePDF, secondSavePDF);
+        assert.equal(
+            harness.views[0].renderCalls.at(-1).onSavePDF,
+            secondSavePDF
+        );
+
+        presenter.open(42, { onSavePDF: null });
+        assert.equal(presentation.model.onSavePDF, null);
+        assert.equal(harness.views[0].renderCalls.at(-1).onSavePDF, null);
+    }
+    finally {
+        presenter.dispose();
+    }
+});
+
 test('passes reference library actions to the Markdown reader model and refreshes reuse', () => {
     const mainWindow = createMainWindow();
     const harness = createViewHarness();

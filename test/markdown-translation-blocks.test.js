@@ -770,6 +770,55 @@ test('protects display math nested inside lists and blockquotes', () => {
     );
 });
 
+test('keeps a display equation whose first line resembles a list item out of translation', () => {
+    const markdown = [
+        'Before.',
+        '',
+        '$$',
+        '- j \\omega p (\\mathbf {r} _ {0}) = q (\\mathbf {r} _ {0}).\\tag{5}',
+        '$$',
+        '',
+        'Then the pressure field becomes',
+        '',
+        '$$',
+        '\\begin{array}{l} p = q. \\end{array}\\tag{6}',
+        '$$',
+    ].join('\n');
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const equations = blocks.filter(block => block.nodeType === 'DisplayMath');
+
+    assert.equal(equations.length, 2);
+    assert.ok(equations.every(block => !block.translatable));
+    assert.match(equations[0].markdown, /^\$\$\n- j /u);
+    assert.match(equations[0].markdown, /\n\$\$$/u);
+    assert.doesNotMatch(equations[0].requestMarkdown, /\\omega|\\tag/u);
+    assert.ok(blocks.some(block => block.translatable && block.markdown === 'Before.'));
+    const translations = blocks
+        .filter(block => block.translatable)
+        .map(block => ({
+            id: block.id,
+            markdown: block.markdown === 'Before.'
+                ? '之前。'
+                : '然后，压力场变为',
+        }));
+    const views = createDocumentTranslationViews(markdown, blocks, translations);
+
+    assert.match(views.translatedMarkdown, /之前。/u);
+    assert.match(views.translatedMarkdown, /然后，压力场变为/u);
+    assert.match(
+        views.translatedMarkdown,
+        /\\tag\{5\}\n\$\$/u
+    );
+    assert.doesNotMatch(
+        views.translatedMarkdown,
+        /\\tag\{5\} \$\$/u
+    );
+    assert.match(
+        views.translatedMarkdown,
+        /\\begin\{array\}\{l\} p = q\. \\end\{array\}\\tag\{6\}\n\$\$/u
+    );
+});
+
 test('does not translate blocks containing only protected Markdown', () => {
     const blocks = collectMarkdownTranslationBlocks([
         '`model.fit()`',

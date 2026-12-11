@@ -36,6 +36,9 @@ const MAX_TOTAL_MATH_OUTPUT_LENGTH = 1_000_000;
 const MAX_TOTAL_MATH_SOURCE_LENGTH = 100_000;
 const MAX_CAPTION_LINK_SOURCE_LENGTH = 8192;
 const UNSAFE_MATH_COMMAND = /\\(?:csname|def|edef|futurelet|gdef|global|let|newcommand|providecommand|renewcommand|xdef)\b/;
+// Only local object URLs and base64 raster data URLs may reach an image.
+// Remote Markdown images stay blocked, and SVG is excluded from print assets.
+const SAFE_IMAGE_URL = /^(?:blob:.+|data:image\/(?:png|jpe?g|webp|gif|bmp|avif|tiff);base64,[A-Za-z0-9+/]+={0,2})$/i;
 const INLINE_CHILD_TOKEN_TYPES = new Set(['strong', 'em', 'del', 'link', 'image']);
 const MATH_RANGE_TOKEN_TYPES = new Set(['text', 'escape', 'strong', 'em', 'del', 'link']);
 const SAFE_TABLE_TAGS = new Set([
@@ -667,7 +670,7 @@ function renderImageToken(
             + ` alt="${escapeAttribute(alt)}"${titleAttribute}>`;
     }
     const resolved = resolveImageURL(href);
-    if (!resolved || !String(resolved).startsWith('blob:')) {
+    if (!resolved || !SAFE_IMAGE_URL.test(String(resolved))) {
         return `<span class="missing-image">${escapeHTML(
             alt || translate('image.fallbackAlt')
         )}</span>`;
@@ -1555,7 +1558,11 @@ function renderMath(source, displayMode, mathBudget, target = 'mktero') {
         const result = typesetMath(normalizedSource, displayMode, target, mathBudget);
         const rendered = target === 'zotero-note'
             ? result.html
-            : wrapMkteroMath(result.html, displayMode, displayMode && /\\tag\*?\s*\{/.test(result.source));
+            : wrapMkteroMath(
+                result.html,
+                displayMode,
+                displayMode && target !== 'print' && /\\tag\*?\s*\{/.test(result.source)
+            );
         return rendered && mathBudget.claimOutput(rendered)
             ? rendered
             : wrapMathFallback(normalizedSource, displayMode, target);

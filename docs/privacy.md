@@ -12,6 +12,7 @@ This page lists what Mktero sends, where it keeps data, and what local cleanup r
 - Credentials, tokens, caches, corrections, translations, reading positions, local annotations, and the research-note target preference are unencrypted in the active Zotero profile. Mktero does not sync them.
 - Opt-in translation sync uses a stored attachment in your personal Zotero library for each source and language. A completed retranslation updates that attachment. Zotero handles file sync.
 - PDF annotations, Zotero notes, and snapshots sync according to Zotero settings. Mktero does not send notes anywhere.
+- Printing and `Save Bookmarked PDF` render the current Markdown on this computer. Mktero removes the temporary HTML and PDF after rendering. It keeps the bookmarked preview PDF in memory until you close it and writes it to the path you choose when you confirm a save.
 - Reference, citation, and translation requests are bounded and local-first. Logs exclude API tokens, presigned URLs, PDF bytes, and authenticated responses.
 - Problem reports stay on this computer. Copying or saving creates a redacted file; this version does not upload it.
 - Version reporting and daily reading-activity totals go only to Mktero, without a device fingerprint. Mktero runs no third-party analytics.
@@ -74,6 +75,7 @@ The complete data inventory is grouped below by destination: [services](#sent-to
 | Pending/blocked preparation list and account/provider scope | Memory only in the current Zotero session; the pending list is not uploaded or restored after restart | No |
 | Session diagnostic log: recent Mktero errors and stages, conversion job ids, and the versions collected by `Report a problem` | Memory only until Zotero quits. A redacted file only if you copy or save it. Nothing is uploaded | No |
 | Exported Markdown and figures | User-selected local path, including an Obsidian vault. Mktero does not sync that copy | No |
+| Temporary print files and saved PDF | HTML with the current reading view and embedded images, and the rendered PDF, are kept in the Zotero temporary directory and removed after rendering. The preview PDF is kept in memory until closed. A saved PDF goes to the local path you choose. Never uploaded or written to a Mktero cache | No |
 
 ## Account requests and service records
 

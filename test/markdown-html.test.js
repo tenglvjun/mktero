@@ -1123,6 +1123,23 @@ test('does not load unresolved or external Markdown images', () => {
     assert.match(html, /class="missing-image">Remote<\/span>/);
 });
 
+test('accepts local base64 raster images and rejects other data image types', () => {
+    const dataURL = 'data:image/png;base64,AQID';
+    const html = renderMarkdownHTML('![Figure](figure.png)', {
+        resolveImageURL: () => dataURL,
+    });
+    const svg = renderMarkdownHTML('![Vector](figure.svg)', {
+        resolveImageURL: () => 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+    });
+    const script = renderMarkdownHTML('![Script](figure.png)', {
+        resolveImageURL: () => 'data:text/html;base64,PHNjcmlwdD4=',
+    });
+
+    assert.match(html, /<img src="data:image\/png;base64,AQID" alt="Figure">/);
+    assert.match(svg, /class="missing-image">Vector<\/span>/);
+    assert.match(script, /class="missing-image">Script<\/span>/);
+});
+
 test('keeps LaTeX in image alt text plain and accessible', () => {
     const missing = renderMarkdownHTML('![$x$](missing.png)');
     const resolved = renderMarkdownHTML('![$x$](figure.png)', {

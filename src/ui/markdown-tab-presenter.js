@@ -120,6 +120,8 @@ export class MarkdownTabPresenter {
         onOpenCitationGraph,
         onOpenSettings,
         onSaveSnapshot,
+        onPrint,
+        onSavePDF,
         onExportMarkdown,
         onExportObsidian,
         onExportEpub,
@@ -200,6 +202,12 @@ export class MarkdownTabPresenter {
             }
             if (onSaveSnapshot !== undefined) {
                 existing.model.onSaveSnapshot = onSaveSnapshot;
+            }
+            if (onPrint !== undefined) {
+                existing.model.onPrint = onPrint;
+            }
+            if (onSavePDF !== undefined) {
+                existing.model.onSavePDF = onSavePDF;
             }
             if (onExportMarkdown !== undefined) {
                 existing.model.onExportMarkdown = onExportMarkdown;
@@ -333,7 +341,9 @@ export class MarkdownTabPresenter {
                 existing.model.zoteroNotes = zoteroNotes;
                 existing.view.render(existing.model);
             }
-            if (onExportEpub !== undefined) {
+            if (onExportEpub !== undefined
+                || onPrint !== undefined
+                || onSavePDF !== undefined) {
                 existing.view.render(existing.model);
             }
             if (!select || this.selectPresentation(existing, owner)) {
@@ -350,6 +360,8 @@ export class MarkdownTabPresenter {
                 onOpenCitationGraph,
                 onOpenSettings,
                 onSaveSnapshot,
+                onPrint,
+                onSavePDF,
                 onExportMarkdown,
                 onExportObsidian,
                 onExportEpub,

@@ -126,10 +126,11 @@ test('saves an open correction when its tab closes and opens past damaged correc
         const menu = shadow.querySelector('#mktero-export-action-menu');
         assert.deepEqual([...menu.children].filter(action => !action.hidden).map(action => action.id), [
             'mktero-save-snapshot',
+            'mktero-save-pdf',
             'mktero-export-markdown',
             'mktero-export-obsidian',
             'mktero-export-epub',
-        ], 'The bootstrap/presenter path exposes all four export actions');
+        ], 'The bootstrap/presenter path exposes all five export actions');
         await waitFor(() => !shadow.querySelector('#mktero-export-epub').disabled);
         return shadow;
     };

@@ -915,6 +915,74 @@ test('restores unchanged block translations after deleting a source block', asyn
     assert.doesNotMatch(restored.comparisonMarkdown, /Article|文章/);
 });
 
+test('restores a display equation from source when a legacy cache translated its body', async () => {
+    const source = [
+        'Before.',
+        '',
+        '$$',
+        '- j \\omega p (\\mathbf {r} _ {0}) = q (\\mathbf {r} _ {0}).\\tag{5}',
+        '$$',
+        '',
+        'Then the pressure field becomes',
+        '',
+        '$$',
+        '\\begin{array}{l} p = q. \\end{array}\\tag{6}',
+        '$$',
+    ].join('\n');
+    const legacyFormula = '- j \\omega p (\\mathbf {r} _ {0}) = q (\\mathbf {r} _ {0}).\\tag{5}\n$$';
+    const legacy = {
+        translatedMarkdown: '之前。\n\n$$\n- j \\omega p (\\mathbf {r} _ {0}) = q (\\mathbf {r} _ {0}).\\tag{5} $$\n\n然后，压力场变为',
+        comparisonMarkdown: '',
+        blocks: [{
+            id: 'legacy-intro',
+            markdown: '之前。',
+        }, {
+            id: 'legacy-formula',
+            markdown: '- j \\omega p (\\mathbf {r} _ {0}) = q (\\mathbf {r} _ {0}).\\tag{5} $$',
+        }, {
+            id: 'legacy-after',
+            markdown: '然后，压力场变为',
+        }],
+        sourceBlocks: [{
+            id: 'legacy-intro',
+            markdown: 'Before.',
+        }, {
+            id: 'legacy-formula',
+            markdown: legacyFormula,
+        }, {
+            id: 'legacy-after',
+            markdown: 'Then the pressure field becomes',
+        }],
+        ...currentTranslationIdentity(),
+        partial: false,
+        failedBlocks: [],
+    };
+    const { service, cacheErrors } = createCompatibleCacheService(legacy);
+    const restored = await service.getCachedDocumentTranslation({
+        documentKey: 'a'.repeat(64),
+        markdown: source,
+    });
+
+    assert.ok(restored);
+    assert.equal(restored.partial, false);
+    assert.equal(restored.blocks.length, 2);
+    assert.match(restored.translatedMarkdown, /之前。/u);
+    assert.match(restored.translatedMarkdown, /然后，压力场变为/u);
+    assert.match(
+        restored.translatedMarkdown,
+        /\\tag\{5\}\n\$\$/u
+    );
+    assert.doesNotMatch(
+        restored.translatedMarkdown,
+        /\\tag\{5\} \$\$/u
+    );
+    assert.match(
+        restored.translatedMarkdown,
+        /\\begin\{array\}\{l\} p = q\. \\end\{array\}\\tag\{6\}\n\$\$/u
+    );
+    assert.deepEqual(cacheErrors, []);
+});
+
 test('restores a cached translation after deleting a protected citation marker',
     async () => {
     const oldSource = 'Wrist-worn devices identify ovulation [1].';

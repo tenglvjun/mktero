@@ -1,4 +1,8 @@
-import './pdfjs-bootstrap-environment.js';
+import {
+    adoptPDFJSWindowGlobals,
+    createMkteroCanvasFactory,
+    MkteroFilterFactory,
+} from './pdfjs-bootstrap-environment.js';
 import {
     getDocument,
     GlobalWorkerOptions,
@@ -22,6 +26,8 @@ const MAX_PAGES = 10_000;
 const MAX_PAGE_TEXT_LENGTH = 1_000_000;
 const MAX_TOTAL_TEXT_LENGTH = 10_000_000;
 const MAX_TEXT_ITEMS = 250_000;
+const MAX_PRINT_OUTLINE_TEXT_LENGTH = 20_000_000;
+const MAX_PRINT_PREVIEW_EDGE = 1400;
 
 // text-v13 records printed headings verified at PDF bookmark destinations.
 export const PDF_TEXT_INDEX_PROFILE = `pdfjs-${PDFJS_VERSION}|text-v13`;
@@ -53,7 +59,7 @@ export function createPDFJSTextEngine({
             return Promise.reject(error);
         }
     };
-    const openDocument = (fileData, signal) => {
+    const openDocument = (fileData, signal, options = {}) => {
         if (!active) throw indexUnavailableError();
         validatePDFData(fileData);
         throwIfAborted(signal);
@@ -71,6 +77,7 @@ export function createPDFJSTextEngine({
             isImageDecoderSupported: false,
             useWasm: Boolean(wasmUrl),
             verbosity: 0,
+            ...options,
         });
         if (!loadingTask || typeof loadingTask !== 'object') {
             throw new Error('PDF.js loading task is unavailable');
@@ -120,6 +127,90 @@ export function createPDFJSTextEngine({
             }
             finally {
                 await release();
+            }
+        },
+        // Printing needs page object references to write outline destinations.
+        // Keep this separate from extract() so the cached PDF text index keeps
+        // its existing serialized shape and identity.
+        async outlinePages(fileData, { signal } = {}) {
+            const { loadingTask, release } = openDocument(fileData, signal);
+            try {
+                const document = await loadingTask.promise;
+                if (!Number.isSafeInteger(document.numPages)
+                    || document.numPages < 1
+                    || document.numPages > MAX_PAGES) {
+                    throw new Error('PDF page count exceeds the index limit');
+                }
+                const pages = [];
+                let totalTextLength = 0;
+                for (let pageIndex = 0;
+                    pageIndex < document.numPages;
+                    pageIndex++) {
+                    throwIfAborted(signal);
+                    const page = await document.getPage(pageIndex + 1);
+                    const content = await page.getTextContent({
+                        disableNormalization: true,
+                        includeMarkedContent: false,
+                    });
+                    const text = indexPageText(content).rawText;
+                    totalTextLength += text.length;
+                    if (totalTextLength > MAX_PRINT_OUTLINE_TEXT_LENGTH) {
+                        throw new Error('PDF text exceeds the print outline limit');
+                    }
+                    pages.push({
+                        pageIndex,
+                        ref: normalizePageReference(page.ref),
+                        text,
+                    });
+                    page.cleanup?.();
+                }
+                return pages;
+            }
+            finally {
+                await release();
+            }
+        },
+        async openPrintPreview(fileData, { ownerDocument, signal } = {}) {
+            if (!ownerDocument?.defaultView || !ownerDocument.createElementNS) {
+                throw new Error('The PDF preview document is unavailable');
+            }
+            adoptPDFJSWindowGlobals(ownerDocument.defaultView);
+            const { loadingTask, release } = openDocument(fileData, signal, {
+                ownerDocument,
+                CanvasFactory: createMkteroCanvasFactory(() => (
+                    ownerDocument.createElementNS('http://www.w3.org/1999/xhtml', 'canvas')
+                )),
+                FilterFactory: MkteroFilterFactory,
+            });
+            try {
+                const document = await loadingTask.promise;
+                throwIfAborted(signal);
+                if (!Number.isSafeInteger(document.numPages)
+                    || document.numPages < 1
+                    || document.numPages > MAX_PAGES) {
+                    throw new Error('PDF page count exceeds the preview limit');
+                }
+                return {
+                    pageCount: document.numPages,
+                    async renderPage(pageIndex, canvas, { signal: renderSignal } = {}) {
+                        throwIfAborted(signal);
+                        throwIfAborted(renderSignal);
+                        const page = await document.getPage(pageIndex + 1);
+                        throwIfAborted(signal);
+                        throwIfAborted(renderSignal);
+                        try {
+                            await renderPrintPreviewPage(page, canvas, renderSignal);
+                        }
+                        finally {
+                            page.cleanup?.();
+                        }
+                    },
+                    dispose: release,
+                };
+            }
+            catch (error) {
+                await release();
+                throw error;
             }
         },
         async extract(fileData, { signal } = {}) {
@@ -222,6 +313,30 @@ export function createPDFJSTextEngine({
     };
 }
 
+async function renderPrintPreviewPage(page, canvas, signal) {
+    const { width, height } = page.getViewport({ scale: 1 });
+    const edge = Math.max(width, height);
+    if (!Number.isFinite(edge) || width <= 0 || height <= 0) {
+        throw new Error('PDF page geometry is unavailable');
+    }
+    const viewport = page.getViewport({
+        scale: Math.min(2, MAX_PRINT_PREVIEW_EDGE / edge),
+    });
+    canvas.width = Math.max(1, Math.ceil(viewport.width));
+    canvas.height = Math.max(1, Math.ceil(viewport.height));
+    const canvasContext = canvas.getContext('2d', { alpha: false });
+    if (!canvasContext) throw new Error('The PDF preview canvas is unavailable');
+    const task = page.render({ canvas, canvasContext, viewport, annotationMode: 0 });
+    const cancel = () => task.cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+        await task.promise;
+    }
+    finally {
+        signal?.removeEventListener('abort', cancel);
+    }
+}
+
 function indexPageText(content) {
     const source = [];
     const items = [];
@@ -262,6 +377,16 @@ function indexPageText(content) {
         normalizedText: createDehyphenatedPdfAnnotationTextIndex(rawText).text,
         items,
     };
+}
+
+function normalizePageReference(reference) {
+    if (!Number.isSafeInteger(reference?.num)
+        || reference.num < 1
+        || !Number.isSafeInteger(reference?.gen)
+        || reference.gen < 0) {
+        return null;
+    }
+    return { num: reference.num, gen: reference.gen };
 }
 
 function orderPDFTextItems(values) {

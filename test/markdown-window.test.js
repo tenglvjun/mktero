@@ -2865,15 +2865,17 @@ test('disables export and snapshot while figures are still restoring', async () 
         progress: 100,
         markdown: '# Paper',
         figureRestoration: { status: 'pending' },
+        onPrint: () => ({ status: 'closed' }),
         onExportMarkdown: () => { exports++; return { status: 'success' }; },
         onSaveSnapshot: () => ({ status: 'success' }),
     });
     const { view, shadow } = createView(model);
+    const printButton = shadow.querySelector('#mktero-print-markdown');
     const exportButton = shadow.querySelector('#mktero-export-markdown');
     const saveButton = shadow.querySelector('#mktero-save-snapshot');
     const exportToggle = shadow.querySelector('#mktero-export-actions');
     const pendingLabel = 'Figures are still being restored from the PDF. '
-        + 'Export and snapshot become available when they finish.';
+        + 'Print, export, and snapshot become available when they finish.';
 
     // Visible but disabled, so the toolbar does not move when restoration
     // finishes.
@@ -2882,9 +2884,12 @@ test('disables export and snapshot while figures are still restoring', async () 
     assert.equal(exportToggle.getAttribute('title'), pendingLabel);
     assert.equal(exportButton.hidden, false);
     assert.equal(saveButton.hidden, false);
+    assert.equal(printButton.hidden, false);
     assert.equal(exportButton.disabled, true);
     assert.equal(saveButton.disabled, true);
+    assert.equal(printButton.disabled, true);
     assert.equal(exportButton.getAttribute('title'), pendingLabel);
+    assert.equal(printButton.getAttribute('title'), pendingLabel);
 
     exportToggle.click();
     assert.equal(exportToggle.getAttribute('aria-expanded'), 'false');
@@ -2894,6 +2899,7 @@ test('disables export and snapshot while figures are still restoring', async () 
 
     view.render({ ...model, figureRestoration: { status: 'complete' } });
     assert.equal(exportToggle.disabled, false);
+    assert.equal(printButton.disabled, false);
     assert.equal(
         exportToggle.getAttribute('title'),
         'Save or export this paper'
@@ -3418,6 +3424,7 @@ test('groups document actions by purpose and hides groups with nothing in them',
             [...exportMenu.children].map(action => action.id),
             [
                 'mktero-save-snapshot',
+                'mktero-save-pdf',
                 'mktero-export-markdown',
                 'mktero-export-obsidian',
                 'mktero-export-epub',
@@ -3488,6 +3495,7 @@ test('folds Save and export into the document actions in a narrow reading pane',
         markdown: '# Paper',
         sourceKind: 'markdown',
         onSaveSnapshot: () => { saves.push('save'); },
+        onPrint: () => ({ status: 'closed' }),
         onExportMarkdown: () => {},
         onExportObsidian: () => {},
         onExportEpub: () => {},
@@ -3501,6 +3509,7 @@ test('folds Save and export into the document actions in a narrow reading pane',
         const menu = shadow.querySelector('#mktero-document-action-menu');
         const exportMenu = shadow.querySelector('#mktero-export-action-menu');
         const save = shadow.querySelector('#mktero-save-snapshot');
+        const print = shadow.querySelector('#mktero-print-markdown');
         const epub = shadow.querySelector('#mktero-export-epub');
         const outputGroup = menu.firstElementChild;
         assert.equal(MARKDOWN_TOOLBAR_EXPORT_FOLD_WIDTH, 680);
@@ -3509,12 +3518,15 @@ test('folds Save and export into the document actions in a narrow reading pane',
         assert.equal(exportToggle.hidden, false);
         assert.equal(toggle.hidden, true);
         assert.ok(save.parentElement === exportMenu);
+        assert.ok(print.parentElement === exportActions);
+        assert.ok(print.nextElementSibling === exportToggle);
 
         exportToggle.click();
         assert.equal(exportToggle.getAttribute('aria-expanded'), 'true');
         resizeReader(MARKDOWN_TOOLBAR_EXPORT_FOLD_WIDTH);
         // The same buttons move; nothing is duplicated.
         assert.ok(save.parentElement === outputGroup);
+        assert.ok(print.parentElement === outputGroup);
         assert.ok(epub.parentElement === outputGroup);
         assert.equal(shadow.querySelectorAll('#mktero-save-snapshot').length, 1);
         assert.equal(shadow.querySelectorAll('#mktero-export-epub').length, 1);
@@ -3525,16 +3537,20 @@ test('folds Save and export into the document actions in a narrow reading pane',
         assert.equal(toggle.hidden, false);
         assert.equal(outputGroup.hidden, false);
         assert.equal(save.getAttribute('tabindex'), '-1');
+        assert.equal(print.getAttribute('tabindex'), '-1');
 
         toggle.click();
         assert.equal(toggle.getAttribute('aria-expanded'), 'true');
         assert.equal(save.getAttribute('tabindex'), '0');
+        assert.equal(print.getAttribute('tabindex'), '0');
         save.click();
         assert.deepEqual(saves, ['save']);
 
         resizeReader(MARKDOWN_TOOLBAR_EXPORT_FOLD_WIDTH + 1);
         assert.ok(save.parentElement === exportMenu);
+        assert.ok(print.parentElement === exportActions);
         assert.ok(epub.parentElement === exportMenu);
+        assert.ok(exportToggle.nextElementSibling === exportMenu);
         assert.equal(exportToggle.hidden, false);
         assert.equal(toggle.hidden, true);
         assert.equal(outputGroup.hidden, true);
@@ -3940,7 +3956,7 @@ test('exports Markdown from the Save and export menu and reports progress', asyn
     view.destroy();
 });
 
-test('exports EPUB as the fourth Save and export action and reports progress', async () => {
+test('exports EPUB from the Save and export menu and reports progress', async () => {
     let exportOptions;
     let finishExport;
     const model = createModel({
@@ -3964,6 +3980,7 @@ test('exports EPUB as the fourth Save and export action and reports progress', a
         [...exportMenu.children].map(action => action.id),
         [
             'mktero-save-snapshot',
+            'mktero-save-pdf',
             'mktero-export-markdown',
             'mktero-export-obsidian',
             'mktero-export-epub',
@@ -3996,6 +4013,432 @@ test('exports EPUB as the fourth Save and export action and reports progress', a
         'EPUB exported'
     );
     view.destroy();
+});
+
+function installTestPrintDialog(window) {
+    const { document } = window;
+    const createElementNS = document.createElementNS.bind(document);
+    document.createElementNS = (namespace, name) => {
+        const element = createElementNS(namespace, name);
+        if (name === 'dialog') {
+            element.showModal = () => {
+                element.open = true;
+                element.setAttribute('open', '');
+            };
+            element.close = () => {
+                element.open = false;
+                element.removeAttribute('open');
+            };
+        }
+        return element;
+    };
+}
+
+test('previews the displayed Markdown and its sidebar before offering save or print', async () => {
+    const calls = [];
+    const output = [];
+    let finishPrint;
+    const translatedModel = createModel({
+        status: 'ready',
+        progress: 100,
+        markdown: '# Paper\n\nEnglish.',
+        sourceKind: 'markdown',
+        translationStatus: 'ready',
+        translationCompletedBlocks: 1,
+        translationTotalBlocks: 1,
+        translationTargetLanguage: 'zh-CN',
+        translationView: 'translated',
+        translationBlocks: [{
+            id: 'translation-0-0-7-heading',
+            markdown: '# 论文',
+        }],
+        translatedMarkdown: '# 论文\n\n中文。',
+        comparisonMarkdown: '# Paper\n\nEnglish.\n\n# 论文\n\n中文。',
+        translationBlockRanges: [{
+            id: 'translation-0-0-7-heading',
+            type: 'heading',
+            sourceFrom: 0,
+            sourceTo: 7,
+            translatedFrom: 0,
+            translatedTo: 4,
+        }],
+        onPrint: options => {
+            calls.push(options);
+            return new Promise(resolve => {
+                finishPrint = resolve;
+            });
+        },
+    });
+    const { view, shadow } = createView(translatedModel, {}, {
+        configureWindow: installTestPrintDialog,
+    });
+    const print = shadow.querySelector('#mktero-print-markdown');
+    const exportToggle = shadow.querySelector('#mktero-export-actions');
+    const exportActions = shadow.querySelector('.markdown-export-actions');
+    const restoredFigures = new Map([['figure-1', { id: 'figure-1' }]]);
+    view.restoredFigureCrops = restoredFigures;
+
+    try {
+        assert.ok(print);
+        assert.equal(print.parentElement, exportActions);
+        assert.equal(print.nextElementSibling, exportToggle);
+        assert.equal(
+            print.querySelector('svg:not([hidden])')?.getAttribute('data-lucide'),
+            'printer'
+        );
+        assert.equal(
+            print.getAttribute('aria-label'),
+            'Preview the current view, save a PDF with bookmarks, or print to a printer.'
+        );
+        assert.equal(print.getAttribute('tabindex'), '0');
+
+        print.click();
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].markdown, '# 论文\n\n中文。');
+        assert.equal(calls[0].language, 'zh-CN');
+        assert.equal(calls[0].restoredFigures, restoredFigures);
+        assert.deepEqual(calls[0].outline.map(heading => heading.text), ['论文']);
+        assert.equal(print.disabled, true);
+        assert.equal(print.getAttribute('aria-busy'), 'true');
+        assert.equal(print.classList.contains('is-printing'), true);
+        assert.equal(
+            print.querySelector('svg:not([hidden])')?.getAttribute('data-lucide'),
+            'loader-circle'
+        );
+        const dialog = shadow.querySelector('.mktero-print-preview[open]');
+        const action = name => dialog.querySelector(`[data-print-preview-action="${name}"]`);
+        assert.equal(dialog.querySelector('.mktero-print-preview-message').textContent,
+            'Preparing print preview…');
+        assert.equal(action('save').disabled, true);
+        assert.equal(action('print').disabled, true);
+
+        finishPrint({
+            outline: [{ title: '论文', level: 1, pageIndex: 1 }],
+            pageCount: 2,
+            async renderPage(pageIndex) { output.push(['render', pageIndex]); },
+            async print() {
+                output.push(['print']);
+                return { status: 'cancelled' };
+            },
+            async savePDF() {
+                output.push(['save']);
+                return { status: 'saved', outlined: true, outlineCount: 1 };
+            },
+            async dispose() { output.push(['dispose']); },
+        });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(output, [['render', 0]]);
+        assert.equal(dialog.querySelector('canvas').getAttribute('aria-label'), 'Page 1 of 2');
+        assert.equal(action('save').disabled, false);
+        assert.equal(action('print').disabled, false);
+        dialog.querySelector('.mktero-print-preview-outline button').click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(dialog.querySelector('canvas').getAttribute('aria-label'), 'Page 2 of 2');
+        action('save').click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(dialog.querySelector('.mktero-print-preview-output-status').textContent,
+            'Bookmarked PDF saved (outline entries: 1)');
+        action('print').click();
+        await new Promise(resolve => setImmediate(resolve));
+        action('close').click();
+        assert.deepEqual(output, [['render', 0], ['render', 1], ['save'], ['print'], ['dispose']]);
+        assert.equal(shadow.querySelector('.mktero-print-preview'), null);
+        assert.equal(calls[0].signal.aborted, true);
+        assert.equal(print.disabled, false);
+        assert.equal(print.getAttribute('aria-busy'), 'false');
+        assert.equal(print.classList.contains('is-printing'), false);
+        assert.equal(
+            print.querySelector('svg:not([hidden])')?.getAttribute('data-lucide'),
+            'printer'
+        );
+
+        let originalOptions;
+        view.render({
+            ...translatedModel,
+            translationView: 'original',
+            onPrint: options => {
+                originalOptions = options;
+                return { status: 'cancelled' };
+            },
+        });
+        print.click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(originalOptions.markdown, '# Paper\n\nEnglish.');
+        assert.equal(originalOptions.language, '');
+        assert.deepEqual(originalOptions.outline.map(heading => heading.text), ['Paper']);
+        assert.equal(shadow.querySelector('.mktero-print-preview'), null);
+
+        let comparisonOptions;
+        view.render({
+            ...translatedModel,
+            translationView: 'compare',
+            onPrint: options => {
+                comparisonOptions = options;
+                return { status: 'cancelled' };
+            },
+        });
+        print.click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(
+            comparisonOptions.markdown,
+            translatedModel.comparisonMarkdown
+        );
+        assert.equal(comparisonOptions.language, '');
+        assert.deepEqual(comparisonOptions.outline.map(heading => heading.text), ['Paper']);
+        assert.equal(shadow.querySelector('.mktero-print-preview'), null);
+    }
+    finally {
+        view.destroy();
+    }
+});
+
+test('saves a bookmarked PDF from the selected reading view', async () => {
+    let finishSave;
+    let firstOptions;
+    const model = createModel({
+        status: 'ready',
+        progress: 100,
+        markdown: '# Paper\n\nEnglish.',
+        sourceKind: 'markdown',
+        translationStatus: 'ready',
+        translationCompletedBlocks: 1,
+        translationTotalBlocks: 1,
+        translationTargetLanguage: 'zh-CN',
+        translationView: 'translated',
+        translationBlocks: [{
+            id: 'translation-0-0-7-heading',
+            markdown: '# 论文',
+        }],
+        translatedMarkdown: '# 论文\n\n中文。',
+        comparisonMarkdown: '# Paper\n\nEnglish.\n\n# 论文\n\n中文。',
+        translationBlockRanges: [{
+            id: 'translation-0-0-7-heading',
+            type: 'heading',
+            sourceFrom: 0,
+            sourceTo: 7,
+            translatedFrom: 0,
+            translatedTo: 4,
+        }],
+        onSavePDF: options => {
+            firstOptions = options;
+            return new Promise(resolve => {
+                finishSave = resolve;
+            });
+        },
+    });
+    const { view, shadow } = createView(model);
+    const toggle = shadow.querySelector('#mktero-export-actions');
+    const savePDF = shadow.querySelector('#mktero-save-pdf');
+    const status = shadow.querySelector('.markdown-reader-action-status');
+    view.restoredFigureCrops = new Map([['figure-1', { id: 'figure-1' }]]);
+
+    try {
+        assert.ok(savePDF);
+        assert.equal(savePDF.parentElement?.id, 'mktero-export-action-menu');
+        toggle.click();
+        savePDF.click();
+        assert.equal(firstOptions.markdown, '# 论文\n\n中文。');
+        assert.equal(firstOptions.language, 'zh-CN');
+        assert.deepEqual(
+            firstOptions.outline.map(heading => heading.text),
+            ['论文']
+        );
+        assert.equal(status.textContent, 'Preparing bookmarked PDF…');
+
+        finishSave({
+            status: 'saved',
+            path: '/tmp/paper.pdf',
+            outlined: true,
+            outlineCount: 1,
+        });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(
+            status.textContent,
+            'Bookmarked PDF saved (outline entries: 1)'
+        );
+
+        view.render({
+            ...model,
+            onSavePDF: () => new Promise(resolve => {
+                finishSave = resolve;
+            }),
+        });
+        toggle.click();
+        savePDF.click();
+        finishSave({
+            status: 'saved',
+            path: '/tmp/paper.pdf',
+            outlined: false,
+            outlineCount: 0,
+        });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(
+            status.textContent,
+            'The PDF was saved, but its sidebar bookmarks could not be written.'
+        );
+
+        let originalOptions;
+        view.render({
+            ...model,
+            translationView: 'original',
+            onSavePDF: options => {
+                originalOptions = options;
+                return { status: 'cancelled' };
+            },
+        });
+        toggle.click();
+        savePDF.click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(originalOptions.markdown, '# Paper\n\nEnglish.');
+        assert.equal(originalOptions.language, '');
+        assert.deepEqual(
+            originalOptions.outline.map(heading => heading.text),
+            ['Paper']
+        );
+
+        let comparisonOptions;
+        view.render({
+            ...model,
+            translationView: 'compare',
+            onSavePDF: options => {
+                comparisonOptions = options;
+                return { status: 'cancelled' };
+            },
+        });
+        toggle.click();
+        savePDF.click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(comparisonOptions.markdown, model.comparisonMarkdown);
+        assert.equal(comparisonOptions.language, '');
+        assert.deepEqual(
+            comparisonOptions.outline.map(heading => heading.text),
+            ['Paper']
+        );
+    }
+    finally {
+        view.destroy();
+    }
+});
+
+test('keeps print available when it is the only output action', () => {
+    const { view, shadow } = createView(createModel({
+        status: 'ready',
+        progress: 100,
+        markdown: '# Paper',
+        sourceKind: 'markdown',
+        onPrint: () => ({ status: 'closed' }),
+    }));
+
+    try {
+        const print = shadow.querySelector('#mktero-print-markdown');
+        const exportActions = shadow.querySelector('.markdown-export-actions');
+        const exportToggle = shadow.querySelector('#mktero-export-actions');
+        assert.equal(print.hidden, false);
+        assert.equal(print.disabled, false);
+        assert.equal(print.parentElement, exportActions);
+        assert.equal(exportToggle.hidden, true);
+        assert.equal(exportActions.hidden, false);
+    }
+    finally {
+        view.destroy();
+    }
+});
+
+test('disables print during figure restoration and hides it for HTML snapshots', () => {
+    const model = createModel({
+        status: 'ready',
+        progress: 100,
+        markdown: '# Paper',
+        sourceKind: 'markdown',
+        onPrint: () => ({ status: 'closed' }),
+    });
+    const { view, shadow } = createView(model);
+    const print = shadow.querySelector('#mktero-print-markdown');
+
+    try {
+        assert.equal(print.hidden, false);
+        assert.equal(print.disabled, false);
+
+        view.render({
+            ...model,
+            figureRestoration: { status: 'pending' },
+        });
+        assert.equal(print.hidden, false);
+        assert.equal(print.disabled, true);
+        assert.equal(
+            print.getAttribute('title'),
+            'Figures are still being restored from the PDF. Print, export, '
+                + 'and snapshot become available when they finish.'
+        );
+
+        view.render({
+            ...model,
+            renderMode: 'html',
+            snapshotHTML: '<h1>Portable</h1>',
+            snapshotAssets: [],
+        });
+        assert.equal(print.hidden, true);
+    }
+    finally {
+        view.destroy();
+    }
+});
+
+test('reports a print preview failure and releases the toolbar when closed', async () => {
+    let logged = null;
+    const { view, shadow } = createView(createModel({
+        status: 'ready',
+        progress: 100,
+        markdown: '# Paper',
+        sourceKind: 'markdown',
+        onPrint: async () => {
+            throw new Error('print unavailable');
+        },
+    }), {
+        logError: error => {
+            logged = error;
+        },
+    }, { configureWindow: installTestPrintDialog });
+    const print = shadow.querySelector('#mktero-print-markdown');
+
+    try {
+        print.click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(logged?.message, 'print unavailable');
+        const dialog = shadow.querySelector('.mktero-print-preview[open]');
+        assert.equal(dialog.querySelector('.mktero-print-preview-message').textContent,
+            'The print preview could not be opened.');
+        assert.equal(dialog.querySelector('[data-print-preview-action="save"]').disabled, true);
+        dialog.querySelector('[data-print-preview-action="close"]').click();
+        assert.equal(print.disabled, false);
+        assert.equal(print.getAttribute('aria-busy'), 'false');
+    }
+    finally {
+        view.destroy();
+    }
+});
+
+test('closing the reader discards a print preview that finishes preparation later', async () => {
+    let finish;
+    let signal;
+    let disposed = 0;
+    const { view, shadow } = createView(createModel({
+        status: 'ready',
+        markdown: '# Paper',
+        sourceKind: 'markdown',
+        onPrint: options => {
+            signal = options.signal;
+            return new Promise(resolve => { finish = resolve; });
+        },
+    }), {}, { configureWindow: installTestPrintDialog });
+
+    shadow.querySelector('#mktero-print-markdown').click();
+    view.destroy();
+    assert.equal(signal.aborted, true);
+    finish({ async dispose() { disposed++; } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(disposed, 1);
+    assert.equal(shadow.querySelector('.mktero-print-preview'), null);
 });
 
 test('closes a cancelled Markdown export without reporting success', async () => {
