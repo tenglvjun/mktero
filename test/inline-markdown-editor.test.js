@@ -14545,7 +14545,6 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
     { initialView: 'translated', kind: 'table cell', hostsAt: 'constructor', disjoint: true },
 ]) {
     test(`returns to the partial ${kind} translation and scroll position in ${initialView} with ${hostsAt} hosts${disjoint ? ' after disjoint source flashes' : ''}`, async t => {
-        t.mock.timers.enable({ apis: ['setTimeout'] });
         const table = kind === 'table cell';
         const passage = ['Original first sentence.',
             ...(disjoint ? ['Intervening original stays clear.'] : []),
@@ -14674,7 +14673,7 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
         assert.equal(selection.toString(), '选中短语', 'the viewport measure restores the native range');
         // Let CodeMirror observe the native range before its 10 ms focus update.
         document.dispatchEvent(new dom.window.Event('selectionchange'));
-        t.mock.timers.tick(10);
+        await new Promise(resolve => setTimeout(resolve, 10));
         await settleFrame(dom.window);
 
         assert.equal(document.querySelector('.cm-mktero-selection-flash'), null);
