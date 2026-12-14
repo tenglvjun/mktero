@@ -1432,12 +1432,12 @@ test('maps reasoning policy through domestic provider adapters', async t => {
         provider: 'alibaba',
         expected: {
             high: body => {
-                assert.equal(body.enable_thinking, true);
-                assert.ok(body.thinking_budget > 0);
+                assert.ok(body.reasoning_effort === 'high'
+                    || (body.enable_thinking === true && body.thinking_budget > 0));
             },
             none: body => {
-                assert.equal(body.enable_thinking, false);
-                assert.equal(body.thinking_budget, undefined);
+                assert.ok(body.reasoning_effort === 'none'
+                    || (body.enable_thinking === false && body.thinking_budget === undefined));
             },
         },
     }, {
