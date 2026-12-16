@@ -1,0 +1,218 @@
+{
+  "schema": 1,
+  "id": "lmcache-enterprise-inference",
+  "archiveSha256": "6cf18a78bbb7f1d762f6e57244cb78ec59e1f960a67bf9d275732c9370b21871",
+  "pages": 19,
+  "bboxTolerance": 6,
+  "figures": [
+    {
+      "pageIndex": 0,
+      "label": "Figure 1:",
+      "panels": 3,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        523,
+        205,
+        906,
+        506
+      ]
+    },
+    {
+      "pageIndex": 2,
+      "label": "Figure 2:",
+      "panels": 2,
+      "captions": 1,
+      "owned": 1,
+      "bbox": [
+        142,
+        86,
+        873,
+        273
+      ]
+    },
+    {
+      "pageIndex": 2,
+      "label": "Figure 4:",
+      "panels": 2,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        523,
+        331,
+        906,
+        445
+      ]
+    },
+    {
+      "pageIndex": 2,
+      "label": "Figure 3:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        93,
+        333,
+        474,
+        468
+      ]
+    },
+    {
+      "pageIndex": 4,
+      "label": "Figure 5:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        619,
+        86,
+        803,
+        285
+      ]
+    },
+    {
+      "pageIndex": 6,
+      "label": "Figure 6:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        103,
+        86,
+        888,
+        410
+      ]
+    },
+    {
+      "pageIndex": 7,
+      "label": "Figure 7:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        88,
+        377,
+        477,
+        701
+      ]
+    },
+    {
+      "pageIndex": 10,
+      "label": "Figure 8:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        124,
+        96,
+        873,
+        328
+      ]
+    },
+    {
+      "pageIndex": 11,
+      "label": "Figure 9:",
+      "panels": 6,
+      "captions": 1,
+      "owned": 3,
+      "bbox": [
+        112,
+        94,
+        450,
+        357
+      ]
+    },
+    {
+      "pageIndex": 11,
+      "label": "Figure 10:",
+      "panels": 6,
+      "captions": 1,
+      "owned": 3,
+      "bbox": [
+        545,
+        94,
+        879,
+        357
+      ]
+    },
+    {
+      "pageIndex": 12,
+      "label": "Figure 11:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        153,
+        98,
+        842,
+        328
+      ]
+    },
+    {
+      "pageIndex": 13,
+      "label": "Figure 12:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        124,
+        95,
+        873,
+        328
+      ]
+    },
+    {
+      "pageIndex": 13,
+      "label": "Figure 13:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        94,
+        392,
+        464,
+        695
+      ]
+    },
+    {
+      "pageIndex": 13,
+      "label": "Figure 14:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        540,
+        393,
+        879,
+        510
+      ]
+    },
+    {
+      "pageIndex": 14,
+      "label": "Figure 15:",
+      "panels": 1,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        142,
+        96,
+        420,
+        252
+      ]
+    },
+    {
+      "pageIndex": 14,
+      "label": "Figure 16:",
+      "panels": 3,
+      "captions": 1,
+      "owned": 0,
+      "bbox": [
+        588,
+        96,
+        837,
+        454
+      ]
+    }
+  ],
+  "preserved": []
+}

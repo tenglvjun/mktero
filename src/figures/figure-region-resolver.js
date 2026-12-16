@@ -79,6 +79,14 @@ function groupPanels(blocks, panels, limits, budget) {
         else remaining.push(panel);
     }
     const groups = mergeAdjacentExplicitGroups([...explicit.values()], blocks, limits, budget);
+    if (!remaining.length) return absorbUnmeasuredPanels(groups, panels, budget);
+    const captions = remaining.length > 1 ? printedFigureCaptions(blocks, budget) : [];
+    const captionClaims = remaining.length > 1
+        ? (captions ? panelCaptionClaims(remaining, captions, limits, budget) : null)
+        : new Map();
+    if (!captionClaims) {
+        return [...groups, ...remaining.map(panel => ({ panels: [panel], exhausted: true }))];
+    }
     const seen = new Set();
     for (const panel of remaining) {
         if (seen.has(panel.id)) continue;
@@ -89,7 +97,8 @@ function groupPanels(blocks, panels, limits, budget) {
                 if (seen.has(next.id)) continue;
                 if (!consume(budget)) return [...groups, { panels: members, exhausted: true }];
                 if (validBox(members[index].bbox) && validBox(next.bbox)
-                    && adjacent(members[index].bbox, next.bbox, limits)) {
+                    && adjacent(members[index].bbox, next.bbox, limits)
+                    && !separateCaptionClaims(members[index], next, captionClaims)) {
                     seen.add(next.id);
                     members.push(next);
                 }
@@ -98,6 +107,37 @@ function groupPanels(blocks, panels, limits, budget) {
         groups.push({ panels: members, parent: null });
     }
     return absorbUnmeasuredPanels(groups, panels, budget);
+}
+
+function panelCaptionClaims(panels, captions, limits, budget) {
+    const claims = new Map();
+    for (const panel of panels) {
+        const labels = new Set();
+        if (validBox(panel.bbox)) {
+            for (const caption of captions) {
+                if (!consume(budget)) return null;
+                if (!captionNear(caption.bbox, panel.bbox, limits)) continue;
+                const label = parseAcademicFigureCaption(caption.text)?.label
+                    || parseLooseAcademicFigureCaption(caption.text)?.label;
+                if (label) labels.add(label);
+            }
+        }
+        claims.set(panel.id, labels);
+    }
+    return claims;
+}
+
+function separateCaptionClaims(first, second, claims) {
+    return separateCaptionLabelSets(claims.get(first.id), claims.get(second.id));
+}
+
+function separateCaptionLabelSets(firstLabels, secondLabels) {
+    if (!firstLabels?.size || !secondLabels?.size) return false;
+    const firstSpecific = [...firstLabels].filter(label => ![...secondLabels]
+        .some(other => sameFigureLabel(label, other)));
+    const secondSpecific = [...secondLabels].filter(label => ![...firstLabels]
+        .some(other => sameFigureLabel(label, other)));
+    return firstSpecific.length > 0 && secondSpecific.length > 0;
 }
 
 function absorbUnmeasuredPanels(groups, panels, budget) {
@@ -132,6 +172,8 @@ function mergeAdjacentExplicitGroups(groups, blocks, limits, budget) {
     // An incomplete legend list cannot clear any band, so keep the groups
     // apart and let each one preserve instead of merging two figures.
     if (!captions) return groups.map(group => ({ ...group, exhausted: true }));
+    const captionClaims = groupCaptionClaims(groups, captions, limits, budget);
+    if (!captionClaims) return groups.map(group => ({ ...group, exhausted: true }));
     const merged = [];
     const used = new Set();
     for (const group of groups) {
@@ -143,7 +185,8 @@ function mergeAdjacentExplicitGroups(groups, blocks, limits, budget) {
         let changed = true;
         while (changed && box) {
             changed = false;
-            for (const other of groups) {
+            const candidates = explicitMergeCandidates(group, groups, used, box, captionClaims, limits);
+            for (const other of candidates) {
                 if (used.has(other)) continue;
                 if (!consume(budget)) {
                     return [...merged, {
@@ -156,6 +199,10 @@ function mergeAdjacentExplicitGroups(groups, blocks, limits, budget) {
                 // Two groups that claim different "Fig. N" labels are separate
                 // figures even when their panels are geometrically adjacent.
                 if (label && other.label && !sameFigureLabel(label, other.label)) continue;
+                const memberClaims = new Set(members.flatMap(member => [
+                    ...(captionClaims.get(member) || []),
+                ]));
+                if (separateCaptionLabelSets(memberClaims, captionClaims.get(other))) continue;
                 const otherBox = groupBox(other);
                 if (!otherBox || !adjacent(box, otherBox, limits)) continue;
                 // A repeated legend of the same figure (a split caption printed
@@ -176,6 +223,43 @@ function mergeAdjacentExplicitGroups(groups, blocks, limits, budget) {
         });
     }
     return merged;
+}
+
+function groupCaptionClaims(groups, captions, limits, budget) {
+    const claims = new Map();
+    for (const group of groups) {
+        const box = groupBox(group);
+        const labels = new Set();
+        if (box) {
+            for (const caption of captions) {
+                if (!consume(budget)) return null;
+                if (!captionNear(caption.bbox, box, limits)) continue;
+                const label = parseAcademicFigureCaption(caption.text)?.label
+                    || parseLooseAcademicFigureCaption(caption.text)?.label;
+                if (label) labels.add(label);
+            }
+        }
+        claims.set(group, labels);
+    }
+    return claims;
+}
+
+function explicitMergeCandidates(group, groups, used, box, captionClaims, limits) {
+    const candidates = groups.filter(other => other !== group && !used.has(other));
+    const adjacentGroups = candidates.filter(other => {
+        const otherBox = groupBox(other);
+        return otherBox && adjacent(box, otherBox, limits);
+    });
+    const competingClaims = adjacentGroups.some((first, index) => adjacentGroups.slice(index + 1).some(second => (
+        separateCaptionLabelSets(captionClaims.get(first), captionClaims.get(second))
+    )));
+    if (!competingClaims) return candidates;
+    return candidates.sort((first, second) => horizontalProjectionShare(box, groupBox(second))
+        - horizontalProjectionShare(box, groupBox(first)));
+}
+
+function horizontalProjectionShare(first, second) {
+    return validBox(second) ? overlap(first[0], first[2], second[0], second[2]) : 0;
 }
 
 function figureGroupLabel(blocks, parentId) {

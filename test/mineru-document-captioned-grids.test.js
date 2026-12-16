@@ -221,6 +221,30 @@ test('restores a seven-cell grid whose last row is one panel', () => {
     ]);
 });
 
+test('matches a complete grid caption when the PDF splits a touching word across text items', () => {
+    const caption = 'Figure 4. LMCACHE compares six independently detected chart panels (a–f).';
+    const fixture = gridPanels([3, 3]);
+    const last = fixture.blocks.at(-1);
+    const legendTop = last.bbox[3] + 34;
+    fixture.blocks[fixture.blocks.length - 1] = chart(last.bbox, fixture.names.at(-1), {
+        bbox: [MARGIN, legendTop, MARGIN + GRID_WIDTH, legendTop + LEGEND_HEIGHT], text: caption,
+    });
+    const result = bundle(fixture);
+    const pdfText = pdfWith();
+    pdfText.pages[0].items.push(
+        pdfLine('Figure 4. LMC', legendTop, { width: 165 }),
+        { ...pdfLine('ACHE compares six independently detected chart panels (a–f).', legendTop,
+            { left: MARGIN + 165, width: 340 }), transform: [6, 0, 0, 6, MARGIN + 165, PAGE - legendTop - 6] },
+    );
+
+    const { input, candidates } = documentFor(result, pdfText);
+    assert.deepEqual(summary(candidates), [
+        ['Figure 4.', 6, 'compose', null],
+    ]);
+    assert.equal(input.blocks.filter(block => block.pdfFigure).length, 0);
+    assert.equal(input.markdown.split(caption).length - 1, 1);
+});
+
 for (const range of ['(a-f)', '( a — f )', '(a to f)']) {
     test(`restores a shared grid with the panel range ${range}`, () => {
         const fixture = fixtureFor({ rows: [3, 3], caption: SIX_CAPTION.replace('(a–f)', range) });

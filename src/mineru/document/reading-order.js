@@ -60,7 +60,7 @@ export function orderReadingFlow(ir) {
                 sliced !== text ? 'separator' : 'column');
         }
     }
-    ir.blocks = placeFloatsBelowText(blocks, ir.diagnostics);
+    ir.blocks = orderFloatReadingPosition(placeFloatsBelowText(blocks, ir.diagnostics), ir.diagnostics);
     markReferenceSections(ir);
     return ir;
 }
@@ -113,6 +113,81 @@ function placeFloatsBelowText(blocks, diagnostics) {
         output = rest;
     }
     return output;
+}
+
+// Keep independent floats in the order they occupy on the page when MinerU
+// returns them out of sequence. Text stays in its slots, and notes stay with
+// the float to which they were attached.
+function orderFloatReadingPosition(blocks, diagnostics) {
+    const byPage = new Map();
+    for (const [position, block] of blocks.entries()) {
+        if (!byPage.has(block.pageIndex)) byPage.set(block.pageIndex, []);
+        byPage.get(block.pageIndex).push({ block, position });
+    }
+    let output = blocks;
+    for (const [pageIndex, entries] of byPage) {
+        const floats = entries.filter(entry => isFloatBlock(entry.block) && validFloatBox(entry.block.bbox));
+        if (floats.length < 2) continue;
+        const floatsById = new Map(floats.map(entry => [entry.block.id, entry]));
+        const notesByFloat = new Map();
+        for (const entry of entries) {
+            const owner = floatsById.get(entry.block.attachedTo)?.block.id;
+            if (!owner) continue;
+            if (!notesByFloat.has(owner)) notesByFloat.set(owner, []);
+            notesByFloat.get(owner).push(entry.block);
+        }
+        const groups = floats.map(entry => ({
+            ...entry,
+            members: [entry.block, ...(notesByFloat.get(entry.block.id) || [])],
+        }));
+        const ordered = floatRows(groups).flat();
+        const slots = groups.flatMap(group => group.members.map(block => output.indexOf(block)))
+            .sort((left, right) => left - right);
+        const wanted = ordered.flatMap(group => group.members);
+        if (slots.every((slot, index) => output[slot] === wanted[index])) continue;
+        const before = slots.map(slot => output[slot].id);
+        const next = [...output];
+        for (const [index, slot] of slots.entries()) next[slot] = wanted[index];
+        output = next;
+        diagnostics.reorderedBands.push({
+            pageIndex,
+            rule: 'float-spatial',
+            before,
+            after: wanted.map(block => block.id),
+        });
+    }
+    return output;
+}
+
+function floatRows(groups) {
+    const sorted = [...groups].sort((left, right) => left.block.bbox[1] - right.block.bbox[1]
+        || left.block.bbox[0] - right.block.bbox[0] || left.position - right.position);
+    const rows = [];
+    for (const group of sorted) {
+        const matching = rows.map(row => ({
+            row,
+            overlap: Math.min(...row.groups.map(member => (
+                verticalOverlapShare(group.block.bbox, member.block.bbox)
+            ))),
+        })).filter(candidate => candidate.overlap >= FLOAT_OVERLAP_SHARE)
+            .sort((left, right) => right.overlap - left.overlap)[0];
+        if (matching) matching.row.groups.push(group);
+        else rows.push({ top: group.block.bbox[1], groups: [group] });
+    }
+    return rows.sort((left, right) => left.top - right.top)
+        .map(row => row.groups.sort((left, right) => left.block.bbox[0] - right.block.bbox[0]
+            || left.block.bbox[1] - right.block.bbox[1] || left.position - right.position));
+}
+
+function verticalOverlapShare(left, right) {
+    const overlap = Math.min(left[3], right[3]) - Math.max(left[1], right[1]);
+    const shorter = Math.min(left[3] - left[1], right[3] - right[1]);
+    return overlap > 0 && shorter > 0 ? overlap / shorter : 0;
+}
+
+function validFloatBox(bbox) {
+    return Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite)
+        && bbox[2] > bbox[0] && bbox[3] > bbox[1];
 }
 
 function overlapShare(left, right) {

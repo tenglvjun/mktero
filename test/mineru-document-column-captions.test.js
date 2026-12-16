@@ -143,7 +143,7 @@ function candidatesFor(values) {
 
 function summary(candidates) {
     return JSON.stringify(candidates.map(candidate => ({ label: candidate.label,
-        panels: candidate.panelBlockIds.length, decision: candidate.decision, reason: candidate.reason })));
+        panels: candidate.panelBlockIds, decision: candidate.decision, reason: candidate.reason })));
 }
 
 function assertBodiesPreserved(document, bodies) {
@@ -265,8 +265,8 @@ test('does not absorb a neighbouring independently captioned figure into the sta
     const shared = candidates.find(candidate => candidate.label === 'Fig. 12.');
     const independent = candidates.find(candidate => candidate.label === 'Fig. 13.');
     assert.ok(shared && independent, summary(candidates));
-    assert.equal(shared.panelBlockIds.length, 2);
-    assert.equal(independent.panelBlockIds.length, 1);
+    assert.equal(shared.panelBlockIds.length, 2, summary(candidates));
+    assert.equal(independent.panelBlockIds.length, 1, summary(candidates));
     assert.ok(candidates.every(candidate => candidate.decision === 'compose'), summary(candidates));
     assert.ok(shared.panelBlockIds.every(id => !independent.panelBlockIds.includes(id)));
     const { document } = compose(input, candidates);

@@ -160,6 +160,75 @@ test('preserves a shared caption claimed by two nearby groups', () => {
     assert.ok(candidates.every(candidate => candidate.reason === 'ambiguous-caption'));
 });
 
+test('uses separate figure captions to keep adjacent figures from absorbing each other', () => {
+    const { input } = makeFigureInput({
+        boxes: [[100, 100, 450, 200], [500, 100, 700, 200], [710, 100, 900, 200]],
+        interleave: false,
+        parent: false,
+    });
+    const panels = input.blocks.filter(block => block.role === 'panel');
+    for (const panel of panels) panel.parentId = null;
+    const figure4Caption = input.blocks.find(block => block.role === 'caption');
+    figure4Caption.text = 'Figure 4. Right panel pair.';
+    figure4Caption.bbox = [490, 220, 910, 250];
+    const figure3Caption = {
+        id: 'mineru:p0:b4', sourceOrdinal: 4, pageIndex: 0, type: 'caption',
+        role: 'caption', bboxKind: 'caption', bbox: [90, 220, 460, 250],
+        text: 'Figure 3. Left panel.',
+    };
+    input.blocks.push(figure3Caption);
+    input.markdown = [
+        '![](images/panel-0.png)', figure3Caption.text,
+        '![](images/panel-1.png)', '![](images/panel-2.png)', figure4Caption.text,
+    ].join('\n\n');
+    input.pages[0].markdownRange.to = input.markdown.length;
+
+    const candidates = resolveFigureCandidates(bindFigureSourceRanges(input));
+
+    assert.deepEqual(candidates.map(candidate => [candidate.label, candidate.panelBlockIds.length]), [
+        ['Figure 3.', 1],
+        ['Figure 4.', 2],
+    ]);
+    assert.ok(candidates.every(candidate => candidate.decision === 'compose'));
+});
+
+test('keeps explicit adjacent image groups separate when their figure captions disagree', () => {
+    const { input } = makeFigureInput({
+        boxes: [[100, 100, 450, 200], [500, 100, 700, 200], [710, 100, 900, 200]],
+        interleave: false,
+        parent: false,
+    });
+    const panels = input.blocks.filter(block => block.role === 'panel');
+    const parents = panels.map((panel, index) => ({
+        id: 'figure-group-' + index, sourceOrdinal: panels.length + index, pageIndex: 0,
+        type: 'image', role: 'unknown', bboxKind: 'group', bbox: [...panel.bbox],
+    }));
+    for (const [index, panel] of panels.entries()) panel.parentId = parents[index].id;
+    const figure4Caption = input.blocks.find(block => block.role === 'caption');
+    figure4Caption.parentId = parents[2].id;
+    figure4Caption.text = 'Figure 4. Right panel pair.';
+    figure4Caption.bbox = [490, 220, 910, 250];
+    const figure3Caption = {
+        id: 'mineru:p0:b4', sourceOrdinal: 4, pageIndex: 0, type: 'caption',
+        role: 'caption', bboxKind: 'caption', bbox: [90, 220, 460, 250],
+        parentId: parents[0].id, text: 'Figure 3. Left panel.',
+    };
+    input.blocks.push(...parents, figure3Caption);
+    input.markdown = [
+        '![](images/panel-0.png)', figure3Caption.text,
+        '![](images/panel-1.png)', '![](images/panel-2.png)', figure4Caption.text,
+    ].join('\n\n');
+    input.pages[0].markdownRange.to = input.markdown.length;
+
+    const candidates = resolveFigureCandidates(bindFigureSourceRanges(input));
+
+    assert.deepEqual(candidates.map(candidate => [candidate.label, candidate.panelBlockIds.length]), [
+        ['Figure 3.', 1],
+        ['Figure 4.', 2],
+    ]);
+    assert.ok(candidates.every(candidate => candidate.decision === 'compose'));
+});
+
 test('prefers a sibling academic caption over an explicit panel label', () => {
     const caption = 'Figure A6: Open-loop rollouts on Wall and Maze tasks.';
     const markdown = [
