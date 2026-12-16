@@ -201,6 +201,20 @@ test('keeps floats in order when two move after the same text', () => {
     assert.deepEqual(ids(ir), ['heading', 'first', 'second', 'next-page']);
 });
 
+test('orders page floats by their printed position and keeps attached notes with them', () => {
+    const figure13 = block('figure-13', [96, 394, 462, 693], { kind: 'image' });
+    const note13 = { ...block('figure-13-note', [100, 698, 460, 710]),
+        role: 'float-note', attachedTo: figure13.id };
+    const ir = order([
+        figure13,
+        note13,
+        block('figure-12', [126, 97, 871, 326], { kind: 'image' }),
+        block('figure-14', [542, 395, 877, 508], { kind: 'image' }),
+    ]);
+    assert.deepEqual(ids(ir), ['figure-12', 'figure-13', 'figure-13-note', 'figure-14']);
+    assert.equal(ir.diagnostics.reorderedBands.at(-1).rule, 'float-spatial');
+});
+
 test('does not move a float past text in another column or below it', () => {
     const ir = order([
         block('photo', [515, 304, 614, 419], { kind: 'image' }),

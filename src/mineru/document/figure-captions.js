@@ -1209,15 +1209,29 @@ function nextLineInColumn(lines, index) {
 // Every printed line of the page, split into its column runs, with the run's
 // own text and box. Continuation lines are looked up in this same list.
 function captionLines(lines, pageBlocks, columns) {
-    const regions = pageBlocks.flatMap(block => [
-        ...(isProse(block) && !bareLabel(blockPlainText(block)) ? [block] : []),
-        ...captionChildren(block).filter(child => inlineCaption(captionText(child))),
-    ]).filter(block => validBox(block.bbox));
+    const captionRegions = [];
+    const regions = pageBlocks.flatMap(block => {
+        const captions = captionChildren(block).filter(child => (
+            inlineCaption(captionText(child)) && validBox(child.bbox)
+        ));
+        captionRegions.push(...captions);
+        return [
+            ...(isProse(block) && !bareLabel(blockPlainText(block)) ? [block] : []),
+            ...captions,
+        ];
+    }).filter(block => validBox(block.bbox));
     const output = [];
     for (const line of lines) {
         const runs = columnRuns(line, regions, columns) || [{ items: line.items, left: line.left, right: line.right }];
         for (const run of runs) {
-            const text = run.items.map(item => item.text).filter(Boolean).join(' ').replace(/\s+/gu, ' ').trim();
+            // Trust native glyph spacing only where OCR already confirms a caption.
+            const text = captionRegions.some(region => run.items.every(item =>
+                item.bbox[0] >= region.bbox[0] - EDGE_TOLERANCE
+                && item.bbox[1] >= region.bbox[1] - EDGE_TOLERANCE
+                && item.bbox[2] <= region.bbox[2] + EDGE_TOLERANCE
+                && item.bbox[3] <= region.bbox[3] + EDGE_TOLERANCE))
+                ? nativeLineText(run.items)
+                : lineText({ items: run.items });
             if (!text) continue;
             // pdfLines keeps no box on the line itself; each run derives one
             // from its own items.
