@@ -48,6 +48,10 @@ import {
     MARKDOWN_READER_FONT_SIZE_DEFAULT as DEFAULT_READER_FONT_SIZE,
     MARKDOWN_READER_FONT_SIZE_MAX as MAX_READER_FONT_SIZE,
     MARKDOWN_READER_FONT_SIZE_MIN as MIN_READER_FONT_SIZE,
+    MARKDOWN_READER_FONT_WEIGHT_DEFAULT,
+    MARKDOWN_READER_FONT_WEIGHT_OPTIONS,
+    MARKDOWN_READER_THEME_DEFAULT,
+    MARKDOWN_READER_THEME_OPTIONS,
     MARKDOWN_READER_LINE_HEIGHT_DEFAULT,
     MARKDOWN_READER_LINE_HEIGHT_OPTIONS,
     MARKDOWN_READER_NOTES_WIDTH_DEFAULT,
@@ -62,10 +66,13 @@ import {
     normalizeMarkdownReaderAlignment,
     normalizeMarkdownReaderFont,
     normalizeMarkdownReaderFontSize,
+    normalizeMarkdownReaderFontWeight,
+    normalizeMarkdownReaderTheme,
     normalizeMarkdownReaderLineHeight,
     normalizeMarkdownReaderPanelLayout,
     normalizeMarkdownReaderSourcePeek,
     normalizeMarkdownReaderWidth,
+    resolveMarkdownReaderTheme,
 } from '../config/reader-preferences.js';
 import {
     NOTE_ANNOTATION_NOT_IN_PDF,
@@ -336,6 +343,10 @@ export function createMarkdownTabView({
     readerFontSize = DEFAULT_READER_FONT_SIZE,
     onReaderFontChange = null,
     onReaderFontSizeChange = null,
+    readerFontWeight = MARKDOWN_READER_FONT_WEIGHT_DEFAULT,
+    readerTheme = MARKDOWN_READER_THEME_DEFAULT,
+    onReaderFontWeightChange = null,
+    onReaderThemeChange = null,
     readerLineHeight = MARKDOWN_READER_LINE_HEIGHT_DEFAULT,
     readerWidth = MARKDOWN_READER_WIDTH_DEFAULT,
     readerAlignment = MARKDOWN_READER_ALIGNMENT_DEFAULT,
@@ -365,6 +376,10 @@ export function createMarkdownTabView({
         readerFontSize,
         onReaderFontChange,
         onReaderFontSizeChange,
+        readerFontWeight,
+        readerTheme,
+        onReaderFontWeightChange,
+        onReaderThemeChange,
         readerLineHeight,
         readerWidth,
         readerAlignment,
@@ -394,6 +409,10 @@ class MarkdownTabView {
         readerFontSize,
         onReaderFontChange,
         onReaderFontSizeChange,
+        readerFontWeight,
+        readerTheme,
+        onReaderFontWeightChange,
+        onReaderThemeChange,
         readerLineHeight,
         readerWidth,
         readerAlignment,
@@ -426,6 +445,10 @@ class MarkdownTabView {
         this.readerFontSize = normalizeMarkdownReaderFontSize(readerFontSize);
         this.onReaderFontChange = onReaderFontChange;
         this.onReaderFontSizeChange = onReaderFontSizeChange;
+        this.readerFontWeight = normalizeMarkdownReaderFontWeight(readerFontWeight);
+        this.readerTheme = normalizeMarkdownReaderTheme(readerTheme);
+        this.onReaderFontWeightChange = onReaderFontWeightChange;
+        this.onReaderThemeChange = onReaderThemeChange;
         this.readerLineHeight = normalizeMarkdownReaderLineHeight(
             readerLineHeight
         );
@@ -616,6 +639,19 @@ class MarkdownTabView {
         });
         this.setReaderFont(this.readerFont);
         this.setReaderFontSize(this.readerFontSize);
+        try {
+            this.readerDarkMedia = this.ownerWindow.matchMedia?.(
+                '(prefers-color-scheme: dark)'
+            );
+        }
+        catch {
+            this.readerDarkMedia = null;
+        }
+        if (this.readerDarkMedia?.addEventListener) {
+            this.listen(this.readerDarkMedia, 'change', () => this.syncReaderPaper());
+        }
+        this.setReaderTheme(this.readerTheme);
+        this.setReaderFontWeight(this.readerFontWeight);
         this.setReaderLineHeight(this.readerLineHeight);
         this.setReaderWidth(this.readerWidth);
         this.setReaderAlignment(this.readerAlignment);
@@ -2038,7 +2074,7 @@ class MarkdownTabView {
             class: 'markdown-editor-host',
         });
         const primaryPane = this.createElement('section', {
-            class: 'markdown-reading-pane markdown-reading-pane--original',
+            class: 'markdown-reading-pane markdown-reading-pane--original markdown-paper',
             'data-comparison-pane': 'original',
             'aria-label': this.t('ai.translationView.original'),
         });
@@ -2095,7 +2131,7 @@ class MarkdownTabView {
         ));
         const snapshotHost = this.createElement('div', {
             id: 'mktero-snapshot',
-            class: 'markdown-snapshot-host',
+            class: 'markdown-snapshot-host markdown-paper',
             tabindex: '0',
         });
         snapshotHost.hidden = true;
@@ -2442,6 +2478,11 @@ class MarkdownTabView {
             typography: documentActions.typography,
             typographyToggle: documentActions.typographyToggle,
             typographyPanel: documentActions.typographyPanel,
+            readerFontWeightLabel: documentActions.readerFontWeightLabel,
+            readerFontWeightHelp: documentActions.readerFontWeightHelp,
+            readerFontWeightGroup: documentActions.readerFontWeightGroup,
+            readerThemeLabel: documentActions.readerThemeLabel,
+            readerThemeGroup: documentActions.readerThemeGroup,
             readerLineHeightLabel: documentActions.readerLineHeightLabel,
             readerLineHeightGroup: documentActions.readerLineHeightGroup,
             readerWidthLabel: documentActions.readerWidthLabel,
@@ -2788,6 +2829,47 @@ class MarkdownTabView {
             class: 'markdown-typography-font-row',
         });
         appendChildren(readerFontRow, readerFontSizeRow, readerFontFamilyRow);
+        const readerFontWeight = this.createTypographySegmentGroup({
+            id: 'mktero-reader-font-weight',
+            labelKey: 'viewer.fontWeight',
+            attribute: 'data-reader-font-weight',
+            options: MARKDOWN_READER_FONT_WEIGHT_OPTIONS,
+            selected: this.readerFontWeight,
+        });
+        const readerTheme = this.createTypographySegmentGroup({
+            id: 'mktero-reader-theme',
+            labelKey: 'viewer.readerTheme',
+            attribute: 'data-reader-theme',
+            options: MARKDOWN_READER_THEME_OPTIONS,
+            selected: this.readerTheme,
+        });
+        const readerFontWeightHelp = this.createElement('span', {
+            id: 'mktero-reader-font-weight-help',
+            class: 'markdown-typography-help',
+        }, this.t('preferences.reader.fontWeightHelp'));
+        readerFontWeight.row.classList.add('markdown-reader-weight-row');
+        readerFontWeight.row.appendChild(readerFontWeightHelp);
+        readerFontWeight.group.setAttribute('aria-describedby', readerFontWeightHelp.id);
+        for (const button of readerFontWeight.group.children) {
+            button.textContent = button.dataset.readerFontWeight;
+        }
+        readerTheme.group.classList.add('markdown-theme-options');
+        for (const button of readerTheme.group.children) {
+            const swatch = this.createElement('span', {
+                class: 'markdown-theme-swatch',
+                'aria-hidden': 'true',
+                'data-paper': resolveMarkdownReaderTheme(button.dataset.readerTheme, false),
+            }, 'Aa');
+            swatch.appendChild(createLucideIcon(this.document, LUCIDE_ICONS.check, {
+                className: 'markdown-theme-check',
+                size: 12,
+            }));
+            const label = this.createElement('span', {
+                'data-i18n': button.getAttribute('data-i18n'),
+            }, button.textContent);
+            button.removeAttribute('data-i18n');
+            button.replaceChildren(swatch, label);
+        }
         const readerLineHeight = this.createTypographySegmentGroup({
             id: 'mktero-reader-line-height',
             labelKey: 'viewer.lineHeight',
@@ -2858,6 +2940,8 @@ class MarkdownTabView {
         appendChildren(
             typographyPanel,
             readerFontRow,
+            readerFontWeight.row,
+            readerTheme.row,
             readerLineHeight.row,
             readerWidth.row,
             readerAlignment.row,
@@ -3552,6 +3636,11 @@ class MarkdownTabView {
             typography,
             typographyToggle,
             typographyPanel,
+            readerFontWeightLabel: readerFontWeight.label,
+            readerFontWeightHelp,
+            readerFontWeightGroup: readerFontWeight.group,
+            readerThemeLabel: readerTheme.label,
+            readerThemeGroup: readerTheme.group,
             readerLineHeightLabel: readerLineHeight.label,
             readerLineHeightGroup: readerLineHeight.group,
             readerWidthLabel: readerWidth.label,
@@ -3767,6 +3856,17 @@ class MarkdownTabView {
             this.setTranslationLanguagesOpen(false);
             this.setGitHubReposOpen(false);
             this.setTypographyOpen(!this.typographyOpen);
+        });
+        this.listen(this.elements.readerFontWeightGroup, 'click', event => {
+            const button = event.target?.closest?.('[data-reader-font-weight]');
+            if (button) this.changeReaderFontWeight(button.dataset.readerFontWeight);
+        });
+        this.listen(this.elements.readerThemeGroup, 'click', event => {
+            const button = event.target?.closest?.('[data-reader-theme]');
+            if (button) this.changeReaderTheme(button.dataset.readerTheme);
+        });
+        this.listen(this.elements.typographyPanel, 'keydown', event => {
+            this.handleTypographySegmentKeydown(event);
         });
         this.listen(this.elements.readerLineHeightGroup, 'click', event => {
             const button = event.target?.closest?.('[data-reader-line-height]');
@@ -4220,6 +4320,7 @@ class MarkdownTabView {
                     item.target === this.elements.editorSection
                 )) || entries[0];
                 this.syncExportPlacement(entry?.contentRect?.width);
+                if (this.typographyOpen) this.fitTypographyPanel();
             });
             this.toolbarResizeObserver.observe(this.elements.editorSection);
         }
@@ -5190,6 +5291,41 @@ class MarkdownTabView {
         return button;
     }
 
+    handleTypographySegmentKeydown(event) {
+        if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        const button = event.target?.closest?.('.markdown-typography-segment');
+        if (!button) return;
+        const buttons = [...button.parentElement.children];
+        const index = buttons.indexOf(button);
+        const targets = {
+            ArrowRight: (index + 1) % buttons.length,
+            ArrowDown: (index + 1) % buttons.length,
+            ArrowLeft: (index + buttons.length - 1) % buttons.length,
+            ArrowUp: (index + buttons.length - 1) % buttons.length,
+            Home: 0,
+            End: buttons.length - 1,
+        };
+        if (!Object.hasOwn(targets, event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const target = buttons[targets[event.key]];
+        target.click();
+        target.focus?.();
+    }
+
+    fitTypographyPanel() {
+        const { typography, typographyPanel } = this.elements;
+        const host = this.host.getBoundingClientRect();
+        const anchor = typography.getBoundingClientRect();
+        if (!host.width || !host.height) return;
+        const maxHeight = Math.max(0, host.bottom - anchor.bottom - 16);
+        const width = Math.min(300, host.width - 16);
+        const left = Math.min(anchor.left, host.right - width - 8);
+        typographyPanel.style.setProperty('--typography-max-height', maxHeight + 'px');
+        typographyPanel.style.width = width + 'px';
+        typographyPanel.style.left = (Math.max(host.left + 8, left) - anchor.left) + 'px';
+    }
+
     setTypographyOpen(open) {
         const visible = Boolean(open)
             && !this.elements.readerFontSize.hidden;
@@ -5200,7 +5336,13 @@ class MarkdownTabView {
         );
         this.elements.typographyPanel.hidden = !visible;
         this.elements.typography.classList.toggle('is-open', visible);
-        if (!visible) this.setReaderFontOptionsOpen(false);
+        if (visible) {
+            this.fitTypographyPanel();
+        }
+        else {
+            this.elements.typographyPanel.scrollTop = 0;
+            this.setReaderFontOptionsOpen(false);
+        }
     }
 
     setReaderFontOptionsOpen(open) {
@@ -5219,6 +5361,7 @@ class MarkdownTabView {
         this.elements.readerFontFamily.classList.toggle('is-open', visible);
         for (const option of this.readerFontOptionButtons()) {
             const selected = option.getAttribute('aria-selected') === 'true';
+            if (visible && selected) option.scrollIntoView?.({ block: 'nearest' });
             option.setAttribute('tabindex', visible && selected ? '0' : '-1');
         }
     }
@@ -5308,6 +5451,41 @@ class MarkdownTabView {
             = this.readerFontSize >= MAX_READER_FONT_SIZE;
     }
 
+    syncReaderPaper() {
+        const dark = Boolean(this.readerDarkMedia?.matches);
+        const id = resolveMarkdownReaderTheme(this.readerTheme, dark);
+        const section = this.elements.editorSection;
+        section.dataset.paper = id;
+        section.dataset.readerScheme = id === 'dark' ? 'dark' : 'light';
+        const auto = this.elements.readerThemeGroup?.querySelector(
+            '[data-reader-theme="auto"] .markdown-theme-swatch'
+        );
+        if (auto) auto.dataset.paper = resolveMarkdownReaderTheme('auto', dark);
+    }
+
+    setReaderTheme(value) {
+        this.readerTheme = normalizeMarkdownReaderTheme(value);
+        this.syncReaderPaper();
+        this.syncTypographySegment(
+            this.elements.readerThemeGroup,
+            'data-reader-theme',
+            this.readerTheme
+        );
+    }
+
+    setReaderFontWeight(value) {
+        const next = normalizeMarkdownReaderFontWeight(value);
+        const changed = next !== this.readerFontWeight;
+        this.readerFontWeight = next;
+        this.host.style.setProperty('--reader-font-weight', next);
+        this.syncTypographySegment(
+            this.elements.readerFontWeightGroup,
+            'data-reader-font-weight',
+            next
+        );
+        if (changed) this.editor?.requestMeasure?.();
+    }
+
     setReaderLineHeight(value) {
         const next = normalizeMarkdownReaderLineHeight(value);
         const changed = next !== this.readerLineHeight;
@@ -5370,6 +5548,30 @@ class MarkdownTabView {
         for (const option of options) {
             const button = group.querySelector(`[data-i18n="${option.labelKey}"]`);
             if (button) button.textContent = this.t(option.labelKey);
+        }
+    }
+
+    changeReaderFontWeight(value) {
+        const next = normalizeMarkdownReaderFontWeight(value);
+        if (next === this.readerFontWeight) return;
+        this.setReaderFontWeight(next);
+        try {
+            this.onReaderFontWeightChange?.(next);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
+        }
+    }
+
+    changeReaderTheme(value) {
+        const next = normalizeMarkdownReaderTheme(value);
+        if (next === this.readerTheme) return;
+        this.setReaderTheme(next);
+        try {
+            this.onReaderThemeChange?.(next);
+        }
+        catch (error) {
+            this.zotero?.logError?.(error);
         }
     }
 
@@ -6381,6 +6583,22 @@ class MarkdownTabView {
             'aria-label',
             this.t('viewer.typography')
         );
+        this.elements.readerFontWeightLabel.textContent = this.t('viewer.fontWeight');
+        this.elements.readerFontWeightHelp.textContent = this.t('preferences.reader.fontWeightHelp');
+        for (const button of this.elements.readerFontWeightGroup.children) {
+            const label = this.t(button.getAttribute('data-i18n'));
+            button.setAttribute('aria-label', label);
+            button.setAttribute('title', label);
+        }
+        this.elements.readerThemeLabel.textContent = this.t('viewer.readerTheme');
+        this.syncTypographySegmentLabels(
+            this.elements.readerThemeGroup,
+            MARKDOWN_READER_THEME_OPTIONS
+        );
+        const white = this.elements.readerThemeGroup.querySelector('[data-reader-theme="white"]');
+        const description = this.t('viewer.themeWhiteDescription');
+        white.setAttribute('aria-label', description);
+        white.setAttribute('title', description);
         this.elements.readerLineHeightLabel.textContent = this.t(
             'viewer.lineHeight'
         );

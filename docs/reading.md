@@ -82,10 +82,14 @@ These actions read only the rendered document. They send nothing and do not chan
 Open `Typography` (`Aa`) in the toolbar to choose:
 
 - The text font and a body size from 14 to 28 px. Open the font list and select a font to apply it immediately to the current reading view.
+- `Body weight` defaults to 400. If text looks thin, try 500 or 600. Some fonts look the same at adjacent weights.
+- `Reading theme` defaults to `Auto`, which switches between Soft White and Dark Gray with the system. Choose Soft White, Pure White, Snow, Sepia, or Dark Gray to keep the page on that theme. Pure White gives you black text on white even with a dark toolbar.
 - Tight, standard, or loose line height.
 - A narrow, standard, or wide column.
 - Left alignment, the default, or justified body text.
 - `PDF source thumbnail`, on by default.
+
+Theme and weight apply immediately across open Markdown tabs and carry over to new ones. They work in the original, translation, bilingual view, and saved snapshots. The reader keeps the original colors of figures and PDF crops.
 
 The column follows the window width up to the chosen maximum; text, figures, tables, and code share that width. The same options are available in [Configuration](./configuration.md), which lists their defaults and width limits.
 

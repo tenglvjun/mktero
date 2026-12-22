@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    MARKDOWN_READER_FONT_WEIGHT_OPTIONS,
+    MARKDOWN_READER_THEME_OPTIONS,
+} from '../src/config/reader-preferences.js';
+import {
     createLocalization,
     getLocalizationMessageKeys,
     LANGUAGE_ENGLISH,
@@ -20,6 +24,20 @@ test('maps supported Zotero locales and falls back to English', () => {
     }
     assert.equal(resolveLanguage('fr-FR'), LANGUAGE_ENGLISH);
     assert.equal(resolveLanguage(''), LANGUAGE_ENGLISH);
+});
+
+test('names each reading theme and weight in English and Simplified Chinese', () => {
+    const english = createLocalization({ zoteroLocale: 'en-US' });
+    const chinese = createLocalization({ zoteroLocale: 'zh-CN' });
+    const options = [...MARKDOWN_READER_THEME_OPTIONS, ...MARKDOWN_READER_FONT_WEIGHT_OPTIONS];
+    assert.deepEqual(options.map(option => english.t(option.labelKey)), [
+        'Auto', 'Soft White', 'Pure White', 'Snow', 'Sepia', 'Dark Gray',
+        '400 Regular', '500 Medium', '600 Semibold',
+    ]);
+    assert.deepEqual(options.map(option => chinese.t(option.labelKey)), [
+        '自动', '柔白', '纯白', '雪灰', '暖纸', '深灰',
+        '400 常规', '500 中等', '600 偏粗',
+    ]);
 });
 
 test('localizes the outdated document translation hint', () => {

@@ -92,6 +92,45 @@
             </html:div>
             <html:div class="mktero-setting-row mktero-reader-font-row">
                 <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-reader-font-weight">
+                        <html:strong data-i18n="viewer.fontWeight"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-reader-font-weight-help"
+                                data-i18n="preferences.reader.fontWeightHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-reader-font-control">
+                    <html:select id="mktero-reader-font-weight"
+                                 preference="extensions.mktero.readerFontWeight"
+                                 aria-describedby="mktero-reader-font-weight-help">
+                        <html:option value="400" data-i18n="viewer.weightRegular"></html:option>
+                        <html:option value="500" data-i18n="viewer.weightMedium"></html:option>
+                        <html:option value="600" data-i18n="viewer.weightSemibold"></html:option>
+                    </html:select>
+                </html:div>
+            </html:div>
+            <html:div class="mktero-setting-row mktero-reader-font-row">
+                <html:div class="mktero-setting-copy">
+                    <html:label for="mktero-reader-theme">
+                        <html:strong data-i18n="viewer.readerTheme"></html:strong>
+                    </html:label>
+                    <html:small id="mktero-reader-theme-help"
+                                data-i18n="preferences.reader.themeHelp"></html:small>
+                </html:div>
+                <html:div class="mktero-reader-font-control">
+                    <html:select id="mktero-reader-theme"
+                                 preference="extensions.mktero.readerTheme"
+                                 aria-describedby="mktero-reader-theme-help">
+                        <html:option value="auto" data-i18n="viewer.themeAuto"></html:option>
+                        <html:option value="soft" data-i18n="viewer.themeSoft"></html:option>
+                        <html:option value="white" data-i18n="viewer.themeWhite"></html:option>
+                        <html:option value="snow" data-i18n="viewer.themeSnow"></html:option>
+                        <html:option value="sepia" data-i18n="viewer.themeSepia"></html:option>
+                        <html:option value="dark" data-i18n="viewer.themeDark"></html:option>
+                    </html:select>
+                </html:div>
+            </html:div>
+            <html:div class="mktero-setting-row mktero-reader-font-row">
+                <html:div class="mktero-setting-copy">
                     <html:label for="mktero-reader-line-height">
                         <html:strong data-i18n="preferences.reader.lineHeightLabel"></html:strong>
                     </html:label>

@@ -1872,12 +1872,83 @@ main {
     min-height: 0;
 }
 
+/* Swatches and the page share a palette. Only paper surfaces remap the
+   reader's semantic colors, leaving the adjacent toolbar on the app theme. */
+[data-paper='soft'] {
+    --paper-bg: #fffdf9;
+    --paper-fg: #2c3238;
+    --paper-muted: #59616b;
+    --paper-link: #2854ab;
+}
+
+[data-paper='white'] {
+    --paper-bg: #ffffff;
+    --paper-fg: #000000;
+    --paper-muted: #374151;
+    --paper-link: #184787;
+    --paper-translation-fill: transparent;
+}
+
+[data-paper='snow'] {
+    --paper-bg: #eceff4;
+    --paper-fg: #303845;
+    --paper-muted: #545d6c;
+    --paper-link: #214e8a;
+}
+
+[data-paper='sepia'] {
+    --paper-bg: #f4ecd8;
+    --paper-fg: #403427;
+    --paper-muted: #63513f;
+    --paper-link: #2a526c;
+}
+
+[data-paper='dark'] {
+    --paper-bg: #24282e;
+    --paper-fg: #dfe4e9;
+    --paper-muted: #bfc8d4;
+    --paper-link: #a9ceff;
+}
+
+.markdown-editor[data-paper] .markdown-paper {
+    color-scheme: light;
+    --reader-background: var(--paper-bg);
+    --editor-background: var(--paper-bg);
+    --reader-text: var(--paper-fg);
+    --text: var(--paper-fg);
+    --muted: var(--paper-muted);
+    --accent: var(--paper-link);
+    --accent-strong: var(--paper-link);
+    --accent-contrast: var(--paper-bg);
+    --background: var(--paper-bg);
+    --surface: color-mix(in srgb, var(--paper-fg) 5%, var(--paper-bg));
+    --surface-raised: var(--paper-bg);
+    --border: color-mix(in srgb, var(--paper-fg) 24%, var(--paper-bg));
+    --border-subtle: color-mix(in srgb, var(--paper-fg) 13%, var(--paper-bg));
+    --success: #20663c;
+    --warning: #724400;
+    --error: #a40e26;
+    --error-contrast: #ffffff;
+}
+
+.markdown-editor[data-reader-scheme='dark'] .markdown-paper {
+    color-scheme: dark;
+    --success: #67c587;
+    --warning: #ffd27a;
+    --error: #ff8d9b;
+    --error-contrast: #321016;
+}
+
+.markdown-editor[data-reader-scheme='dark'] .markdown-paper img {
+    background-color: #f7f7f7;
+}
+
 .markdown-editor {
     position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
-    background: var(--reader-background);
+    background: var(--paper-bg, var(--reader-background));
     container: markdown-reader / inline-size;
 }
 
@@ -1889,7 +1960,7 @@ main {
     min-height: 0;
     flex: 1 1 auto;
     overflow: hidden;
-    background: var(--reader-background);
+    background: var(--paper-bg, var(--reader-background));
 }
 
 .markdown-source-peek-canvas-host {
@@ -2894,6 +2965,11 @@ main {
     left: 0;
     display: grid;
     width: min(300px, calc(100vw - 24px));
+    max-height: var(--typography-max-height, calc(100vh - 64px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
     gap: 10px;
     padding: 10px;
     border: 1px solid var(--border);
@@ -2963,6 +3039,62 @@ main {
     z-index: 2;
     outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
     outline-offset: 1px;
+}
+
+.markdown-reader-weight-row {
+    grid-template-columns: auto 1fr;
+    align-items: baseline;
+}
+
+.markdown-reader-weight-row .markdown-typography-segments {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    font-variant-numeric: tabular-nums;
+}
+
+.markdown-typography-help {
+    color: var(--muted);
+    font: 11px/1.2 var(--ui-font);
+    text-align: end;
+}
+
+.markdown-typography-segments.markdown-theme-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.markdown-theme-options button.markdown-typography-segment {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    margin: 0;
+    gap: 5px;
+    padding: 3px 3px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 11px;
+}
+
+.markdown-theme-swatch {
+    display: grid;
+    position: relative;
+    min-height: 30px;
+    border-radius: 3px;
+    background: var(--paper-bg);
+    color: var(--paper-fg);
+    font: 18px/1 var(--reader-font);
+    place-items: center;
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.markdown-theme-check {
+    position: absolute;
+    inset-block-start: 3px;
+    inset-inline-end: 3px;
+}
+
+.markdown-theme-options [aria-checked='false'] .markdown-theme-check {
+    visibility: hidden;
 }
 
 .markdown-document-search-toggle,
@@ -3299,6 +3431,8 @@ main {
     left: 0;
     display: grid;
     width: 100%;
+    max-height: max(64px, calc(var(--typography-max-height, 100vh) - 88px));
+    overflow-y: auto;
     gap: 2px;
     padding: 4px;
     border: 1px solid var(--border);
@@ -3458,10 +3592,18 @@ main {
     font-kerning: normal;
     font-optical-sizing: auto;
     font-variant-numeric: oldstyle-nums proportional-nums;
-    font-weight: 400;
+    font-weight: var(--reader-font-weight, 400);
     text-wrap: pretty;
     word-break: normal;
     word-spacing: normal;
+}
+
+.markdown-paper :is(code, pre, .cm-mktero-code, .katex, .math-fallback) {
+    font-weight: 400;
+}
+
+.markdown-paper :is(h1, h2, h3, h4, h5, h6, strong) {
+    font-weight: 700;
 }
 
 .markdown-snapshot-host {
@@ -3862,7 +4004,7 @@ blockquote.mktero-note,
     padding-inline: 18px 4px !important;
     box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 78%, transparent);
     color: var(--reader-text);
-    background: color-mix(in srgb, var(--accent) 3%, transparent);
+    background: var(--paper-translation-fill, color-mix(in srgb, var(--accent) 3%, transparent));
 }
 
 .markdown-editor-host > .cm-editor
@@ -4115,14 +4257,15 @@ blockquote.mktero-note,
 
 .markdown-editor-host > .cm-editor .cm-mktero-search-match {
     border-radius: 2px;
-    background: color-mix(in srgb, var(--warning) 34%, transparent);
+    color: var(--reader-text);
+    background: color-mix(in srgb, var(--warning) 14%, var(--reader-background));
     box-decoration-break: clone;
     -webkit-box-decoration-break: clone;
 }
 
 .markdown-editor-host > .cm-editor .cm-mktero-search-match.is-active {
-    background: color-mix(in srgb, var(--warning) 58%, transparent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 40%, transparent);
+    background: color-mix(in srgb, var(--warning) 24%, var(--reader-background));
+    box-shadow: 0 0 0 1px var(--warning);
 }
 
 .markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation {
@@ -4138,6 +4281,12 @@ blockquote.mktero-note,
         var(--mktero-annotation-color) 24%,
         transparent
     );
+}
+
+/* A top edge survives grayscale without competing with sync underlines. */
+.markdown-editor:is([data-paper='white'], [data-paper='sepia'])
+    .cm-mktero-pdf-annotation--highlight:not(.cm-mktero-search-match) {
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--reader-text) 55%, transparent);
 }
 
 /* A local highlight not yet in the PDF: a quiet dashed edge. One whose sync
@@ -5651,6 +5800,31 @@ blockquote.mktero-note,
 
 .markdown-editor-host > .cm-editor .cm-mktero-code-copy[data-state='failed'] {
     color: var(--error);
+}
+
+.cm-mktero-code-token,
+[data-reader-scheme='light'] .cm-mktero-code-token {
+    color: var(--token-light, inherit);
+    font-style: var(--token-light-style, normal);
+    font-weight: var(--token-light-weight, 400);
+    text-decoration: var(--token-light-decoration, none);
+}
+
+[data-reader-scheme='dark'] .cm-mktero-code-token {
+    color: var(--token-dark, inherit);
+    font-style: var(--token-dark-style, normal);
+    font-weight: var(--token-dark-weight, 400);
+    text-decoration: var(--token-dark-decoration, none);
+}
+
+/* Standalone editors have no paper ancestor. Explicit paper wins by specificity. */
+@media (prefers-color-scheme: dark) {
+    .cm-mktero-code-token {
+        color: var(--token-dark, inherit);
+        font-style: var(--token-dark-style, normal);
+        font-weight: var(--token-dark-weight, 400);
+        text-decoration: var(--token-dark-decoration, none);
+    }
 }
 
 .markdown-editor-host > .cm-editor .cm-mktero-code-token {

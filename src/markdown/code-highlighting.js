@@ -83,7 +83,7 @@ const createMarkdownCodeHighlighter = createBundledHighlighter({
     themes: shikiThemeLoaders,
     engine: createJavaScriptRegexEngine,
 });
-const { codeToTokens } = createSingletonShorthands(
+const { codeToTokensWithThemes } = createSingletonShorthands(
     createMarkdownCodeHighlighter
 );
 
@@ -113,33 +113,39 @@ export async function highlightCodeBlock({
     language,
     theme = 'light',
 }) {
-    const normalizedLanguage = normalizeCodeBlockLanguage(language);
+    const result = await highlightCodeBlockVariants({ code, language });
+    if (!result) return null;
     const normalizedTheme = theme === 'dark' ? 'dark' : 'light';
+    return {
+        language: result.language,
+        theme: normalizedTheme,
+        lines: result.lines.map(line => line.map(({ content, offset, variants }) => ({
+            content,
+            offset,
+            color: variants[normalizedTheme].color,
+            fontStyle: variants[normalizedTheme].fontStyle,
+        }))),
+    };
+}
+
+// Aligned token boundaries let the reader switch palettes without replacing
+// text nodes under a selection, including while highlighting is pending.
+export async function highlightCodeBlockVariants({ code, language }) {
+    const normalizedLanguage = normalizeCodeBlockLanguage(language);
     if (!shouldHighlightCodeBlock(code, normalizedLanguage)) return null;
 
-    const cacheKey = [normalizedTheme, normalizedLanguage, code].join('\0');
+    const cacheKey = [normalizedLanguage, code].join('\0');
     const cached = highlightCache.get(cacheKey);
     if (cached) return cached;
 
     const promise = Promise.resolve()
-        .then(() => codeToTokens(code, {
+        .then(() => codeToTokensWithThemes(code, {
             lang: normalizedLanguage,
-            theme: normalizedTheme === 'dark'
-                ? 'vitesse-dark'
-                : 'vitesse-light',
+            themes: { light: 'vitesse-light', dark: 'vitesse-dark' },
             tokenizeMaxLineLength: MAX_TOKENIZE_LINE_LENGTH,
             tokenizeTimeLimit: TOKENIZE_TIME_LIMIT,
         }))
-        .then(result => ({
-            language: normalizedLanguage,
-            theme: normalizedTheme,
-            lines: result.tokens.map(line => line.map(token => ({
-                content: token.content,
-                color: token.color,
-                fontStyle: token.fontStyle,
-                offset: token.offset,
-            }))),
-        }))
+        .then(lines => ({ language: normalizedLanguage, lines }))
         .catch(() => null);
 
     if (highlightCache.size >= MAX_CACHE_ENTRIES) {

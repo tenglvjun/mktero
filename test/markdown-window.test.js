@@ -97,6 +97,10 @@ function createView(model = createModel(), zotero = {}, options = {}) {
         localization: options.localization,
         readerFont: options.readerFont,
         readerFontSize: options.readerFontSize,
+        readerFontWeight: options.readerFontWeight,
+        readerTheme: options.readerTheme,
+        onReaderFontWeightChange: options.onReaderFontWeightChange,
+        onReaderThemeChange: options.onReaderThemeChange,
         readerLineHeight: options.readerLineHeight,
         readerWidth: options.readerWidth,
         readerAlignment: options.readerAlignment,
@@ -4930,6 +4934,54 @@ test('adjusts the persisted reader font size from the typography popover', () =>
     }
 });
 
+test('selects pure white and a heavier body in the open typography dialog', () => {
+    const writes = [];
+    const { view, shadow } = createView(createModel({
+        status: 'ready', progress: 100, markdown: 'Paper', sourceKind: 'markdown',
+    }), {}, {
+        onReaderThemeChange: value => writes.push(['theme', value]),
+        onReaderFontWeightChange: value => writes.push(['weight', value]),
+    });
+    try {
+        shadow.querySelector('#mktero-typography-toggle').click();
+        const panel = shadow.querySelector('#mktero-typography-panel');
+        assert.equal(panel.querySelectorAll('[data-reader-theme]').length, 6);
+        assert.equal(panel.querySelectorAll('[data-reader-font-weight]').length, 3);
+        const white = panel.querySelector('[data-reader-theme="white"]');
+        assert.equal(white.getAttribute('aria-label'), 'Pure White, black text on white');
+        assert.equal(panel.querySelector('[data-reader-theme="auto"]').getAttribute('aria-checked'), 'true');
+        white.querySelector('.markdown-theme-swatch').click();
+        white.click();
+        panel.querySelector('[data-reader-font-weight="600"]').click();
+        assert.deepEqual(writes, [['theme', 'white'], ['weight', '600']]);
+        assert.equal(white.getAttribute('aria-checked'), 'true');
+        assert.equal(white.getAttribute('tabindex'), '0');
+        assert.equal(panel.hidden, false);
+        assert.equal(shadow.querySelector('.markdown-editor').dataset.paper, 'white');
+        dispatchKeyboardEvent(white, 'ArrowRight');
+        const selected = () => panel.querySelector('[data-reader-theme][aria-checked="true"]');
+        assert.equal(selected().dataset.readerTheme, 'snow');
+        dispatchKeyboardEvent(selected(), 'End');
+        assert.equal(selected().dataset.readerTheme, 'dark');
+        dispatchKeyboardEvent(selected(), 'ArrowDown');
+        assert.equal(selected().dataset.readerTheme, 'auto');
+        dispatchKeyboardEvent(selected(), 'ArrowUp');
+        assert.equal(selected().dataset.readerTheme, 'dark');
+        dispatchKeyboardEvent(selected(), 'Home');
+        assert.equal(selected().dataset.readerTheme, 'auto');
+        assert.equal(panel.querySelectorAll('[data-reader-theme][tabindex="0"]').length, 1);
+        const weight = panel.querySelector('[data-reader-font-weight="600"]');
+        assert.equal(weight.textContent, '600');
+        assert.equal(weight.getAttribute('aria-label'), '600 Semibold');
+        dispatchKeyboardEvent(weight, 'ArrowLeft');
+        assert.deepEqual(writes.at(-1), ['weight', '500']);
+        assert.equal(view.readerTheme, 'auto');
+    }
+    finally {
+        view.destroy();
+    }
+});
+
 test('adjusts line height, width, and alignment from the typography popover', () => {
     const persisted = [];
     const { view, shadow } = createView(createModel({
@@ -4986,6 +5038,52 @@ test('adjusts line height, width, and alignment from the typography popover', ()
         );
     }
     finally {
+        view.destroy();
+    }
+});
+
+test('keeps the paper choice separate from system appearance', () => {
+    let media;
+    let measures = 0;
+    let originalMatchMedia;
+    const { view, shadow, document } = createView(createModel({
+        status: 'ready', progress: 100, markdown: 'Paper', sourceKind: 'markdown',
+    }), {}, {
+        readerTheme: 'white',
+        configureWindow(win) {
+            originalMatchMedia = win.matchMedia;
+            media = new win.EventTarget();
+            media.matches = true;
+            win.matchMedia = () => media;
+        },
+        editorFactory(options) {
+            const editor = createTestInlineEditor(options);
+            editor.requestMeasure = () => { measures += 1; };
+            return editor;
+        },
+    });
+    try {
+        const section = shadow.querySelector('.markdown-editor');
+        const initial = measures;
+        assert.equal(section.dataset.paper, 'white');
+        view.setReaderTheme('auto');
+        assert.equal(section.dataset.paper, 'dark');
+        media.matches = false;
+        media.dispatchEvent(new document.defaultView.Event('change'));
+        assert.equal(section.dataset.paper, 'soft');
+        assert.equal(view.readerTheme, 'auto');
+        assert.equal(measures, initial);
+        view.setReaderFontWeight('600');
+        view.setReaderFontWeight('600');
+        assert.equal(view.host.style.getPropertyValue('--reader-font-weight'), '600');
+        assert.equal(measures, initial + 1);
+        view.destroy();
+        media.matches = true;
+        media.dispatchEvent(new document.defaultView.Event('change'));
+        assert.equal(section.dataset.paper, 'soft');
+    }
+    finally {
+        document.defaultView.matchMedia = originalMatchMedia;
         view.destroy();
     }
 });
@@ -5689,6 +5787,12 @@ test('renders a saved HTML snapshot without exposing PDF actions or editing cont
     try {
         assert.equal(shadow.querySelector('.markdown-reading-layout').hidden, true);
         assert.equal(shadow.querySelector('#mktero-snapshot').hidden, false);
+        const paragraph = shadow.querySelector('#mktero-snapshot p');
+        view.setReaderTheme('sepia');
+        view.setReaderFontWeight('500');
+        assert.equal(shadow.querySelector('[data-paper="sepia"] #mktero-snapshot p'), paragraph);
+        assert.equal(paragraph.textContent, 'Read only.');
+        assert.equal(view.host.style.getPropertyValue('--reader-font-weight'), '500');
         assert.match(
             shadow.querySelector('#mktero-snapshot').textContent,
             /Portable/
@@ -5736,6 +5840,11 @@ test('enhances code blocks in saved HTML snapshots', async () => {
 
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(code.dataset.highlighted, 'true');
+        const token = code.querySelector('.cm-mktero-code-token');
+        assert.ok(token.style.getPropertyValue('--token-dark'));
+        view.setReaderTheme('dark');
+        view.setReaderTheme('white');
+        assert.equal(code.querySelector('.cm-mktero-code-token'), token);
         assert.equal(code.textContent, 'const answer = 42;\n');
     }
     finally {

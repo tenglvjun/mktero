@@ -103,17 +103,23 @@ import {
     getMarkdownReaderDoubleClickCorrection,
     getMarkdownReaderFont,
     getMarkdownReaderFontSize,
+    getMarkdownReaderFontWeight,
     getMarkdownReaderLineHeight,
     getMarkdownReaderSourcePeek,
+    getMarkdownReaderTheme,
     getMarkdownReaderWidth,
     MARKDOWN_READER_FONT_SIZE_MAX,
     MARKDOWN_READER_FONT_SIZE_MIN,
+    observeMarkdownReaderFontWeight,
+    observeMarkdownReaderTheme,
     setMarkdownReaderAlignment,
     setMarkdownReaderDoubleClickCorrection,
     setMarkdownReaderFont,
     setMarkdownReaderFontSize,
+    setMarkdownReaderFontWeight,
     setMarkdownReaderLineHeight,
     setMarkdownReaderSourcePeek,
+    setMarkdownReaderTheme,
     setMarkdownReaderWidth,
 } from '../config/reader-preferences.js';
 import {
@@ -263,6 +269,8 @@ export function createPreferencesController({
     let quotaDirty = false;
     let quotaRefreshTimer = null;
     let disposeQuotaObserver = null;
+    let disposeReaderFontWeight = null;
+    let disposeReaderTheme = null;
     let quotaRequestSequence = 0;
     let quotaUnsupported = false;
     // The account activity request runs once per pane load; a failed request
@@ -459,6 +467,32 @@ export function createPreferencesController({
         readerFontSizeInput.value = String(size);
         readerFontSizeValue.textContent = t('viewer.textSizeValue', { size });
         readerFontSizeInput.addEventListener('input', updateReaderFontSize);
+    }
+
+    function bindReadingSelect(id, get, set, observe) {
+        const input = document.getElementById(id);
+        if (!input) return null;
+        let current = get(zotero);
+        input.value = current;
+        const stop = observe(zotero, value => {
+            current = value;
+            input.value = value;
+        });
+        function change() {
+            if (input.value === current) return;
+            try {
+                current = set(zotero, input.value);
+            }
+            catch (error) {
+                zotero.logError?.(error);
+            }
+            input.value = current;
+        }
+        input.addEventListener('change', change);
+        return () => {
+            input.removeEventListener('change', change);
+            stop();
+        };
     }
 
     function updateReaderLineHeight() {
@@ -1811,6 +1845,18 @@ export function createPreferencesController({
         initializeAIAdvancedSettings();
         initializeReaderFont();
         initializeReaderFontSize();
+        disposeReaderFontWeight = bindReadingSelect(
+            'mktero-reader-font-weight',
+            getMarkdownReaderFontWeight,
+            setMarkdownReaderFontWeight,
+            observeMarkdownReaderFontWeight
+        );
+        disposeReaderTheme = bindReadingSelect(
+            'mktero-reader-theme',
+            getMarkdownReaderTheme,
+            setMarkdownReaderTheme,
+            observeMarkdownReaderTheme
+        );
         initializeReaderLineHeight();
         initializeReaderWidth();
         initializeReaderAlignment();
@@ -2029,6 +2075,10 @@ export function createPreferencesController({
                 updateReaderFontSize
             );
             readerFontInput?.removeEventListener('change', updateReaderFont);
+            disposeReaderFontWeight?.();
+            disposeReaderFontWeight = null;
+            disposeReaderTheme?.();
+            disposeReaderTheme = null;
             readerLineHeightInput?.removeEventListener(
                 'change',
                 updateReaderLineHeight

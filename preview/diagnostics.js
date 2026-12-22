@@ -108,11 +108,25 @@ export function createSelfTest(context) {
         ['code-highlighting', async () => {
             await scrollTo('def decode(blocks, score)');
             const tokens = await waitFor(window, () => {
-                const colored = queryAll('.cm-mktero-code-token')
-                    .filter(node => node.getAttribute('style')?.includes('color'));
+                const colored = queryAll('.cm-mktero-code-token').filter(node => (
+                    window.getComputedStyle(node).color !== window.getComputedStyle(node.parentElement).color
+                ));
                 return colored.length >= 5 ? colored : null;
             });
             if (!tokens) throw new Error('Shiki tokens are not colored');
+            const theme = view.readerTheme;
+            try {
+                view.setReaderTheme('dark');
+                const dark = tokens.map(node => window.getComputedStyle(node).color);
+                view.setReaderTheme('white');
+                if (tokens.some(node => !node.isConnected)
+                    || tokens.every((node, i) => window.getComputedStyle(node).color === dark[i])) {
+                    throw new Error('Code colors did not switch in place with the paper');
+                }
+            }
+            finally {
+                view.setReaderTheme(theme);
+            }
             return { coloredTokens: tokens.length };
         }],
         ['table', async () => {

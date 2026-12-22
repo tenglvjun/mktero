@@ -7,6 +7,8 @@ import {
     getMarkdownReaderFont,
     getMarkdownReaderFontFamily,
     getMarkdownReaderFontSize,
+    getMarkdownReaderFontWeight,
+    getMarkdownReaderTheme,
     getMarkdownReaderLineHeight,
     getMarkdownReaderLineHeightCss,
     getMarkdownReaderWidth,
@@ -39,13 +41,46 @@ import {
     getMarkdownReaderPanelLayout,
     normalizeMarkdownReaderOutlineSegment,
     normalizeMarkdownReaderPanelLayout,
+    resolveMarkdownReaderTheme,
     setMarkdownReaderAlignment,
     setMarkdownReaderFont,
     setMarkdownReaderFontSize,
+    setMarkdownReaderFontWeight,
+    setMarkdownReaderTheme,
     setMarkdownReaderLineHeight,
     setMarkdownReaderPanelLayout,
     setMarkdownReaderWidth,
 } from '../src/config/reader-preferences.js';
+
+test('saves independent body weights and paper choices, resolving auto per window', () => {
+    const stored = new Map();
+    const zotero = { Prefs: {
+        get: key => stored.get(key),
+        set(key, value, global) {
+            assert.equal(global, true);
+            stored.set(key, value);
+        },
+    } };
+    assert.equal(getMarkdownReaderFontWeight(zotero), '400');
+    assert.equal(getMarkdownReaderTheme(zotero), 'auto');
+    assert.equal(stored.size, 0);
+    for (const weight of [400, 500, 600]) {
+        setMarkdownReaderFontWeight(zotero, weight);
+        assert.equal(getMarkdownReaderFontWeight(zotero), String(weight));
+    }
+    for (const theme of ['soft', 'white', 'snow', 'sepia', 'dark']) {
+        setMarkdownReaderTheme(zotero, theme);
+        assert.equal(getMarkdownReaderTheme(zotero), theme);
+        assert.equal(resolveMarkdownReaderTheme(theme, true), theme);
+        assert.equal(resolveMarkdownReaderTheme(theme, false), theme);
+    }
+    assert.equal(stored.get('extensions.mktero.readerFontWeight'), '600');
+    assert.equal(stored.get('extensions.mktero.readerTheme'), 'dark');
+    assert.equal(setMarkdownReaderTheme(zotero, 'url(x)'), 'auto');
+    assert.equal(setMarkdownReaderFontWeight(zotero, '700'), '400');
+    assert.equal(resolveMarkdownReaderTheme('auto', true), 'dark');
+    assert.equal(resolveMarkdownReaderTheme('auto', false), 'soft');
+});
 
 test('normalizes and persists the Markdown reader font size', () => {
     const calls = [];

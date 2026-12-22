@@ -8,6 +8,7 @@
 //   MKTERO_PREVIEW_BROWSERS=chromium,chrome,firefox,webkit,safari \
 //   node scripts/validate-preview-browser.mjs
 import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
@@ -187,6 +188,7 @@ async function runPlaywright(name, playwright) {
 
         const dark = await open({ colorScheme: 'dark' });
         await screenshot(dark.page, 'reader-dark-1280');
+        report.appearance = await checkReadingAppearance(dark.page);
         await dark.context.close();
 
         report.sandboxedEmbed = await runSandboxedEmbed(browser, external, pageErrors);
@@ -208,7 +210,7 @@ async function runPlaywright(name, playwright) {
 // The preview inside the website's sandbox: it must start, pass its own
 // checks, tell the parent it is ready, and have no storage.
 async function runSandboxedEmbed(browser, external, pageErrors) {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: 'dark' });
     await context.route('**/*', route => {
         const url = route.request().url();
         if (url.startsWith(baseURL) || /^(?:blob|data):/.test(url)) return route.continue();
@@ -240,6 +242,7 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
         // The diagnostics report overlays the sidebar. Dismiss it before
         // exercising the same pointer interactions as the public preview.
         await frame.locator('.preview-diagnostics').evaluate(panel => { panel.hidden = true; });
+        assert.equal(await frame.locator('.markdown-editor').getAttribute('data-paper'), 'soft');
         const clickOptions = { timeout: 3000 };
         await frame.getByRole('tab', { name: 'Annotations', exact: true }).click(clickOptions);
         await frame.getByRole('radio', { name: 'Translation: Simplified Chinese', exact: true }).click(clickOptions);
@@ -272,6 +275,80 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
         await context.close();
     }
     return result;
+}
+
+// This page has its own context and starts on a dark system. Exercise both
+// overrides, including the actual paragraph colors inside the shadow tree.
+async function checkReadingAppearance(page) {
+    const palettes = {
+        soft: ['rgb(255, 253, 249)', 'rgb(44, 50, 56)'],
+        white: ['rgb(255, 255, 255)', 'rgb(0, 0, 0)'],
+        snow: ['rgb(236, 239, 244)', 'rgb(48, 56, 69)'],
+        sepia: ['rgb(244, 236, 216)', 'rgb(64, 52, 39)'],
+        dark: ['rgb(36, 40, 46)', 'rgb(223, 228, 233)'],
+    };
+    const toggle = page.locator('#mktero-typography-toggle');
+    const panel = page.locator('#mktero-typography-panel');
+    const theme = id => panel.locator(`[data-reader-theme="${id}"]`);
+    const weight = id => panel.locator(`[data-reader-font-weight="${id}"]`);
+    const open = async () => {
+        if (await panel.isHidden()) await toggle.click({ timeout: 3000 });
+    };
+    const editor = page.locator('.markdown-editor');
+    const paper = () => editor.getAttribute('data-paper');
+    const waitForPaper = id => page.locator(`.markdown-editor[data-paper="${id}"]`)
+        .waitFor({ timeout: 3000 });
+    await open();
+    assert.equal(await paper(), 'dark');
+    for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        const auto = colorScheme === 'light' ? 'soft' : 'dark';
+        await waitForPaper(auto);
+        const chrome = await toggle.evaluate(node => getComputedStyle(node).color);
+        for (const id of [...Object.keys(palettes), 'auto']) {
+            await theme(id).click({ timeout: 3000 });
+            const expected = id === 'auto' ? auto : id;
+            assert.equal(await paper(), expected);
+            const colors = await editor.evaluate(node => [
+                getComputedStyle(node.querySelector('.cm-editor')).backgroundColor,
+                getComputedStyle(node.querySelector('.cm-content')).color,
+            ]);
+            assert.deepEqual(colors, palettes[expected]);
+            assert.equal(await theme(id).getAttribute('aria-checked'), 'true');
+            assert.equal(await toggle.evaluate(node => getComputedStyle(node).color), chrome);
+        }
+    }
+    await theme('white').click();
+    for (const mode of ['original', 'translated', 'compare']) {
+        await page.evaluate(value => window.__mkteroPreview.model.onSetTranslationView(value), mode);
+        await open();
+        for (const value of ['400', '500', '600']) {
+            await weight(value).click({ timeout: 3000 });
+            const line = editor.locator('.cm-line:not(.cm-mktero-heading)').filter({ hasText: /\S/ }).first();
+            assert.deepEqual(await line.evaluate(node => {
+                const style = getComputedStyle(node);
+                return [style.fontWeight, style.color];
+            }), [value, palettes.white[1]]);
+        }
+    }
+    const translated = editor.locator('.cm-mktero-translation-line:not(.cm-mktero-heading)').first();
+    assert.deepEqual(await translated.evaluate(node => {
+        const style = getComputedStyle(node);
+        return [style.color, style.backgroundColor, style.fontWeight];
+    }), [palettes.white[1], 'rgba(0, 0, 0, 0)', '600']);
+    await page.emulateMedia({ colorScheme: 'light' });
+    assert.equal(await paper(), 'white');
+    await page.setViewportSize({ width: 960, height: 480 });
+    await theme('white').press('End');
+    assert.equal(await paper(), 'dark');
+    await panel.locator('#mktero-source-peek-toggle').click({ timeout: 3000 });
+    await panel.locator('#mktero-reader-font-family').click({ timeout: 3000 });
+    await panel.locator('.markdown-reader-font-option').last().click({ timeout: 3000 });
+    const bounds = await panel.boundingBox();
+    assert.ok(bounds.y + bounds.height <= 480 && bounds.x >= 0 && bounds.x + bounds.width <= 960);
+    await page.keyboard.press('Escape');
+    assert.ok(await panel.isHidden());
+    return { colorSchemes: 2, themes: 6, weights: 3, shortWindow: true };
 }
 
 // Real pointer, wheel and keyboard input, which the in-page self-test cannot
