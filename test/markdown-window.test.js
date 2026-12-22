@@ -13710,6 +13710,10 @@ test('a heading has an independent action in original coordinates', t => {
     assert.equal(calls[0].scope.to, markdown.indexOf('## End'));
     assert.equal(calls[0].scope.sourceMarkdown, markdown);
     assert.equal(calls[0].translationView, 'compare');
+    assert.equal(view.translationSourceOffset(), from);
+    view.syncActiveNavigation(markdown.indexOf('Text.'));
+    action.click();
+    assert.equal(view.translationSourceOffset(), markdown.indexOf('Text.'));
 });
 
 test('a section that has not been requested is source text, not a failed translation', async () => {
@@ -13796,7 +13800,7 @@ test('verified batches anchor the first bilingual view and wait for selection th
             events = options;
             const editor = createTestInlineEditor(options);
             editor.hasReadingSelection = () => reading;
-            editor.viewportOffsetForPosition = () => -17;
+            editor.readingViewportAnchor = () => ({ viewportOffset: -17 });
             editor.scrollToOffset = (...args) => scrolls.push(args);
             editor.setDocument = value => documents.push(value.markdown);
             return editor;

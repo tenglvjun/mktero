@@ -21,6 +21,7 @@ import { JSDOM } from 'jsdom';
 import { EditorView } from '@codemirror/view';
 import { pdfjsBuiltinPolyfillPlugin } from '../scripts/pdfjs-builtin-polyfill.mjs';
 import {
+    MarkdownCache,
     createMinerUCacheKey,
     createZoteroMarkdownCache,
     sha256Hex,
@@ -967,6 +968,7 @@ test('uses the language menu without changing the default translation language',
         }
         return result;
     });
+    const saves = t.mock.method(MarkdownCache.prototype, 'putTranslation');
     await import('../src/bootstrap.js?translation-language-cache-regression');
     await globalThis.startup({
         id: 'mktero@tenglvjun.github.io',
@@ -1419,6 +1421,7 @@ test('uses the language menu without changing the default translation language',
         assert.deepEqual(requests, [3, 3]);
         let finish = second.querySelector('#mktero-translate-document');
         assert.match(finish.title, /18 blocks left/);
+        saves.mock.resetCalls();
         providerReplies.push(reply);
         finish.click();
         const running = readerPresentation.model;
@@ -1431,8 +1434,11 @@ test('uses the language menu without changing the default translation language',
         second.querySelector('[data-translation-view="translated"]').click();
         assert.equal(running.translationView, 'translated');
         second.querySelector('[data-translation-view="original"]').click();
-        await waitFor(async () => (await cache.getTranslationByLanguage(cacheKey, 'ko-KR'))
-            ?.untranslatedBlockIDs.length === 10);
+        // The fixture cache and the plugin have separate I/O queues. Read the
+        // checkpoint only once the plugin has committed its metadata.
+        const checkpoint = await waitFor(() => saves.mock.calls[0]);
+        await checkpoint.result;
+        assert.equal((await cache.getTranslationByLanguage(cacheKey, 'ko-KR')).untranslatedBlockIDs.length, 10);
         finish.click();
         await coverage(second, 14);
         assert.equal(running.translationView, 'original');
@@ -1484,7 +1490,9 @@ test('uses the language menu without changing the default translation language',
         providerReplies.push(...Array(16).fill(() => '[]'));
         section(second, '### 2.1').click();
         second.querySelector('[data-section-action="again"]').click();
+        second.querySelector('[data-translation-view="original"]').click();
         await waitFor(() => model.translationStatus === 'ready' && model.translationError);
+        assert.equal(model.translationView, 'original');
         assert.equal(model.translatedMarkdown, previous);
         assert.equal(model.translationCompletedBlocks, 24);
         assert.match(model.translationError, /Previous translations were kept/);
@@ -1527,6 +1535,41 @@ test('uses the language menu without changing the default translation language',
         assert.equal(model.translationView, 'original');
         assert.equal(model.translationCompletedBlocks, 10);
         assert.doesNotMatch(root.querySelector('.cm-content').textContent, /段落/);
+
+        mainWindow.Zotero_Tabs.close('tab-9');
+        const longer = Array.from({ length: 18 }, (_, i) => 'Passage number ' + i + '.').join('\n\n');
+        await cache.put(cacheKey, { markdown: longer, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        toolbarButtons[0].click();
+        await waitFor(() => readerPresentation.model.markdown === longer);
+        const background = readerPresentation.model;
+        const tail = Promise.withResolvers();
+        providerReplies.push(reply, reply, async body => {
+            await tail.promise;
+            return reply(body);
+        });
+        const translating = background.onTranslateDocument();
+        activeMainWindow = secondMainWindow;
+        try {
+            await waitFor(() => background.translationCompletedBlocks === 16);
+            secondMainWindow.document.defaultView.close();
+            activeMainWindow = mainWindow;
+            await waitFor(() => background.translationUntranslatedBlockIDs.length === 2, { attempts: 300 });
+            assert.equal(background.translationStatus, 'loading');
+            assert.match(background.translatedMarkdown, /段落 number 15/);
+        }
+        finally {
+            activeMainWindow = mainWindow;
+            tail.resolve();
+            await translating;
+        }
+        mainWindow.Zotero_Tabs.close('tab-10');
+        const short = 'Passage 10.';
+        await cache.put(cacheKey, { markdown: short, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        toolbarButtons[0].click();
+        await waitFor(() => readerPresentation.model.markdown === short);
+        providerReplies.push(reply);
+        await readerPresentation.model.onTranslateDocument();
+        assert.equal(readerPresentation.model.translationView, 'compare');
     });
 
     const targetObserverID = preferenceObservers.get(
@@ -1853,7 +1896,7 @@ function startTranslation(shadow) {
 
 async function waitFor(read, { attempts = 100 } = {}) {
     for (let attempt = 0; attempt < attempts; attempt++) {
-        const value = await read();
+        const value = read();
         if (value) return value;
         await new Promise(resolve => setTimeout(resolve, 10));
     }

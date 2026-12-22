@@ -11388,6 +11388,20 @@ test('keeps the exact navigation target through scroll and later layout notifica
         assert.equal(view.scrollDOM.scrollTop, 950, 'A wheel must interrupt the programmatic reveal immediately');
         assert.equal(offsets.at(-1), 0);
 
+        view.lineBlockAt = () => ({ top: 600, bottom: 1500, from: 22, to: markdown.length });
+        Object.defineProperty(view, 'documentPadding', { value: { top: 48, bottom: 80 } });
+        view.scrollDOM.scrollTop = 1248;
+        const viewport = editor.readingViewportAnchor(target);
+        view.lineBlockAt = () => ({ top: 600, bottom: 840, from: 22, to: markdown.length });
+        editor.scrollToOffset(target, viewport);
+        notifyScroll();
+        assert.equal(view.scrollDOM.scrollTop, 808, 'Keep the same fraction of a shorter wrapped paragraph');
+        assert.equal(offsets.at(-1), target);
+        view.scrollDOM.scrollTop = 1050;
+        notifyScroll();
+        assert.equal(view.scrollDOM.scrollTop, 1050, 'A passive translation refresh must allow immediate scrolling');
+        assert.equal(offsets.at(-1), 0);
+
         view.lineBlockAt = () => ({ top: 2400, bottom: 2430, from: 22, to: markdown.length });
         editor.scrollToOffset(target, { align: 'center' });
         now = 2000;
@@ -14569,8 +14583,10 @@ for (const { label, hosts } of [
     });
 }
 
-for (const { initialView, kind, hostsAt, disjoint = false } of [
+for (const { initialView, kind, hostsAt, disjoint = false, progressive = false } of [
     { initialView: 'compare', kind: 'paragraph', hostsAt: 'constructor' },
+    { initialView: 'compare', kind: 'paragraph', hostsAt: 'constructor', progressive: true },
+    { initialView: 'translated', kind: 'paragraph', hostsAt: 'constructor', progressive: true },
     { initialView: 'translated', kind: 'paragraph', hostsAt: 'constructor' },
     { initialView: 'translated', kind: 'paragraph', hostsAt: 'document' },
     { initialView: 'compare', kind: 'table cell', hostsAt: 'constructor' },
@@ -14578,7 +14594,7 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
     { initialView: 'translated', kind: 'paragraph', hostsAt: 'document', disjoint: true },
     { initialView: 'translated', kind: 'table cell', hostsAt: 'constructor', disjoint: true },
 ]) {
-    test(`returns to the partial ${kind} translation and scroll position in ${initialView} with ${hostsAt} hosts${disjoint ? ' after disjoint source flashes' : ''}`, async t => {
+    test(`returns to the partial ${kind} translation and scroll position in ${initialView} with ${hostsAt} hosts${disjoint ? ' after disjoint source flashes' : ''}${progressive ? ' after an earlier batch arrives' : ''}`, async t => {
         const table = kind === 'table cell';
         const passage = ['Original first sentence.',
             ...(disjoint ? ['Intervening original stays clear.'] : []),
@@ -14634,9 +14650,13 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
         dom.window.scrollBy = () => {};
         if (hostsAt === 'document') editor.setDocument(documentOptions(initialView, hosts));
         const target = views.blockRanges[1];
-        const view = mockTranslationViewport(document, position => (
-            position >= target.comparisonSourceFrom && position < target.comparisonSourceTo ? 300 : 460
-        ));
+        let translatedTop = 460;
+        const view = mockTranslationViewport(document, position => {
+            if (currentView === 'original') return 300;
+            if (currentView === 'compare' && position >= target.comparisonSourceFrom
+                && position < target.comparisonSourceTo) return 300;
+            return translatedTop;
+        });
         const requestMeasure = view.requestMeasure.bind(view);
         view.requestMeasure = request => {
             if (request?.read) request.write?.(request.read(view), view);
@@ -14692,6 +14712,14 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
         selection.removeAllRanges();
         document.dispatchEvent(new dom.window.Event('selectionchange'));
         await settleFrame(dom.window);
+        if (progressive) {
+            translatedTop += 80;
+            const blocks = collectMarkdownTranslationBlocks(source);
+            const translated = blocks.map((block, index) => alignedTranslationFor(block,
+                index === 0 ? ['A much longer translation of the introduction.'] : sentences));
+            Object.assign(views, createDocumentTranslationViews(source, blocks, translated));
+            if (initialView === 'compare') editor.setDocument(documentOptions('compare'));
+        }
         const back = document.querySelector('[data-action="return-to-translation"]');
         assert.ok(back);
         if (initialView === 'translated') {
@@ -14715,7 +14743,7 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
         assert.equal(editor.getMarkdown(), initialView === 'compare'
             ? views.comparisonMarkdown : views.translatedMarkdown);
         assert.deepEqual(switches, initialView === 'translated' ? ['original', 'translated'] : []);
-        assert.equal(view.scrollDOM.scrollTop, saved.scrollTop);
+        assert.equal(view.scrollDOM.scrollTop, saved.scrollTop + (progressive ? 80 : 0));
         assert.equal(view.scrollDOM.scrollLeft, saved.scrollLeft);
         assert.equal(document.activeElement, view.contentDOM);
         assert.equal(selection.rangeCount, 1);

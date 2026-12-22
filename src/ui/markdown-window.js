@@ -1005,7 +1005,7 @@ class MarkdownTabView {
             };
             let documentChanged = false;
             let translationAnchor = null;
-            let viewportOffset;
+            let viewportAnchor;
             let restoreAnchor = null;
             if (!documentLayerUnchanged) {
                 const figureViews = computeDocumentFigures(this.analysisCache, markdown, {
@@ -1021,11 +1021,11 @@ class MarkdownTabView {
                     && !this.renderedTranslationBlockRanges?.length
                     ? model.translationBlockRanges : this.renderedTranslationBlockRanges;
                 if (documentChanged && sameSource) {
-                    viewportOffset = this.editor.viewportOffsetForPosition?.(this.activeNavigationOffset);
+                    viewportAnchor = this.editor.readingViewportAnchor?.(this.activeNavigationOffset);
                 }
                 translationAnchor = documentChanged
                     && this.renderedMarkdown !== undefined
-                    && (this.activeNavigationOffset > 0 || viewportOffset < 0)
+                    && (this.activeNavigationOffset > 0 || viewportAnchor?.viewportOffset < 0)
                     ? createTranslationReadingPositionAnchor(
                         this.activeNavigationOffset,
                         previousTranslationView,
@@ -1242,7 +1242,7 @@ class MarkdownTabView {
                     this.renderedTranslationView,
                     model.translationBlockRanges
                 );
-                if (position !== null) this.restoreReadingPosition(position, viewportOffset);
+                if (position !== null) this.restoreReadingPosition(position, viewportAnchor);
             }
             else if (restoreAnchor) {
                 this.restoreReadingPosition(
@@ -4016,11 +4016,10 @@ class MarkdownTabView {
             const action = event.target.closest?.('[data-section-action]')?.getAttribute('data-section-action');
             if (!action || !this.sectionMenuAnchor) return;
             const section = this.menuSection;
-            const currentSection = this.sectionMenuAnchor === this.elements.sectionToggle;
             this.closeSectionMenu(true);
             if (action === 'document') this.runDocumentTranslationAction();
             else if (action === 'document-again') this.runDocumentRetranslationAction();
-            else this.runSectionTranslation(section, action, currentSection);
+            else this.runSectionTranslation(section, action);
         });
         this.listen(this.elements.sectionMenu, 'keydown', event => {
             if (event.key === 'Tab') this.closeSectionMenu(true);
@@ -4849,7 +4848,7 @@ class MarkdownTabView {
         );
     }
 
-    async runSectionTranslation(section, action, currentSection = false) {
+    async runSectionTranslation(section, action) {
         const model = this.model;
         const index = this.readerSections;
         if (!section || index?.sections.get(section.from) !== section
@@ -4858,8 +4857,9 @@ class MarkdownTabView {
             || typeof model.onTranslateRange !== 'function') return;
         const item = this.outlineHeadingItems().find(item => item.sourceOffset === section.from);
         if (!item) return;
-        // Only outline actions navigate. The toolbar uses the passage in view.
-        if (!currentSection) {
+        // A passage inside this section takes priority over its heading.
+        const offset = this.translationSourceOffset();
+        if (offset < section.from || offset >= section.to) {
             this.recordNavigationPoint();
             this.syncActiveNavigation(item.offset);
             this.editor.scrollToOffset?.(item.offset);
@@ -9093,12 +9093,12 @@ class MarkdownTabView {
         }
     }
 
-    restoreReadingPosition(offset, viewportOffset) {
+    restoreReadingPosition(offset, viewportAnchor) {
         const requestedOffset = Number(offset);
         if (!Number.isFinite(requestedOffset)) return;
         const normalizedOffset = Math.max(0, Math.trunc(requestedOffset));
         this.syncActiveNavigation(normalizedOffset);
-        if (Number.isFinite(viewportOffset)) this.editor.scrollToOffset?.(normalizedOffset, { viewportOffset });
+        if (viewportAnchor) this.editor.scrollToOffset?.(normalizedOffset, viewportAnchor);
         else this.editor.scrollToOffset?.(normalizedOffset);
     }
 

@@ -232,6 +232,24 @@ function translationSelectionPoint(view, node, offset) {
     return { from, table, text: element.textContent, offset: range.toString().length };
 }
 
+// A batch before the selected passage can shift all its offsets. Only reuse
+// the DOM selection when the same block still anchors the same selected text.
+function remapTranslationReturn(point, pairs, markdown) {
+    if (point.markdown === markdown) return point;
+    const pair = pairs.find(candidate => candidate.id === point.block?.id && !candidate.sourceFallback);
+    if (!pair) return null;
+    const shift = pair.from - point.block.from;
+    const from = point.ranges[0].from;
+    const to = point.ranges.at(-1).to;
+    if (from + shift >= pair.to || to + shift > markdown.length
+        || markdown.slice(from + shift, to + shift) !== point.markdown.slice(from, to)) return null;
+    return {
+        ...point,
+        ranges: point.ranges.map(range => ({ from: range.from + shift, to: range.to + shift })),
+        domPoints: point.domPoints.map(saved => saved && { ...saved, from: saved.from + shift }),
+    };
+}
+
 function restoredTranslationDOMPoint(view, point) {
     if (!point) return null;
     const selector = point.table
@@ -282,7 +300,7 @@ function requestEditorScroll(
     requestedDocument,
     correctAfterRender = true,
     align = 'start',
-    viewportOffset
+    viewportAnchor
 ) {
     // Outline, search, notes, landmarks, and citation jumps all land here.
     // Expand before measuring so a collapsed section has a real height.
@@ -303,7 +321,7 @@ function requestEditorScroll(
                 top: block.top,
                 bottom: block.bottom,
                 align,
-                viewportOffset,
+                viewportAnchor,
                 targetIsRendered: position >= editorView.viewport.from
                     && position <= editorView.viewport.to,
             };
@@ -311,7 +329,14 @@ function requestEditorScroll(
         write(measurement, editorView) {
             if (!measurement || editorView.state.doc !== requestedDocument) return;
             const nextTop = navigationScrollTop(editorView, measurement);
-            holdNavigationReveal(editorView, nextTop, measurement);
+            if (viewportAnchor) {
+                // A passive refresh must yield immediately to scrolling, including
+                // keyboard, touch and scrollbar input between successive batches.
+                navigationReveals.set(editorView, {
+                    document: requestedDocument, position, scrollTop: nextTop, until: 0,
+                });
+            }
+            else holdNavigationReveal(editorView, nextTop, measurement);
             editorView.scrollDOM.scrollTop = nextTop;
             if (correctAfterRender && !measurement.targetIsRendered) {
                 // Offscreen block-widget heights are estimates until this scroll renders them.
@@ -321,7 +346,7 @@ function requestEditorScroll(
                     requestedDocument,
                     false,
                     align,
-                    viewportOffset
+                    viewportAnchor
                 );
             }
         },
@@ -330,7 +355,14 @@ function requestEditorScroll(
 
 function navigationScrollTop(editorView, measurement) {
     const top = Math.max(0, Number(measurement.top) || 0);
-    if (Number.isFinite(measurement.viewportOffset)) return Math.max(0, top - measurement.viewportOffset);
+    if (measurement.viewportAnchor) {
+        const { viewportOffset, blockHeight } = measurement.viewportAnchor;
+        // A wrapped paragraph can shrink to a few lines when its translation
+        // arrives. Preserve the fraction already read within that paragraph.
+        const scale = viewportOffset < 0 && blockHeight > 0
+            ? Math.max(0, measurement.bottom - top) / blockHeight : 1;
+        return Math.max(0, top + editorView.documentPadding.top - viewportOffset * scale);
+    }
     if (measurement.align !== 'center') return top;
     const clientHeight = Number(editorView.scrollDOM?.clientHeight);
     if (!Number.isFinite(clientHeight) || clientHeight <= 0) return top;
@@ -1455,7 +1487,7 @@ export function createInlineMarkdownEditor({
         }
     };
     const returnToTranslation = () => {
-        const point = translationReturnPoint;
+        let point = translationReturnPoint;
         if (!point || destroyed || point.sourceMarkdown !== currentTranslationSourceMarkdown) {
             clearTranslationReturn();
             return;
@@ -1467,11 +1499,10 @@ export function createInlineMarkdownEditor({
         finally {
             translationNavigationInProgress = false;
         }
-        if (view.state.doc.toString() !== point.markdown || currentTranslationView !== point.view) {
-            clearTranslationReturn();
-            return;
-        }
         clearTranslationReturn();
+        if (currentTranslationView !== point.view) return;
+        point = remapTranslationReturn(point, currentTranslationPairs, currentTranslationMarkdown);
+        if (!point) return;
         invalidateTranslationSelection();
         activateDOMGlobals(ownerWindow);
         const from = point.ranges[0].from;
@@ -1486,6 +1517,9 @@ export function createInlineMarkdownEditor({
             && currentTranslationView === point.view
             && currentTranslationSourceMarkdown === point.sourceMarkdown
             && annotationSelectionClearEpoch === selectionEpoch;
+        if (point.markdown !== currentTranslationMarkdown) {
+            point.scrollTop = Math.max(0, view.lineBlockAt(from).top - point.viewportOffset);
+        }
         holdNavigationReveal(view, point.scrollTop);
         view.scrollDOM.scrollTop = point.scrollTop;
         view.scrollDOM.scrollLeft = point.scrollLeft;
@@ -1528,8 +1562,11 @@ export function createInlineMarkdownEditor({
         if (active.view === 'translated' && (typeof hostRevealTranslationSource !== 'function'
             || typeof hostSetTranslationView !== 'function')) return;
         clearTranslationReturn();
+        const from = active.ranges[0].from;
         translationReturnPoint = {
             view: active.view,
+            block: currentTranslationPairs.find(pair => pair.from <= from && from < pair.to),
+            viewportOffset: view.lineBlockAt(from).top - view.scrollDOM.scrollTop,
             markdown: view.state.doc.toString(),
             sourceMarkdown: currentTranslationSourceMarkdown,
             ranges: active.ranges,
@@ -2328,7 +2365,12 @@ export function createInlineMarkdownEditor({
         currentSourceActionRanges = nextSourceActionRanges;
         if (sourceChanged) {
             cancelledTranslationKey = null;
-            if (!translationNavigationInProgress) clearTranslationReturn();
+            if (!translationNavigationInProgress && translationReturnPoint
+                && (currentTranslationView !== nextTranslationView
+                    || translationReturnPoint.sourceMarkdown !== sourceValue
+                    || !remapTranslationReturn(translationReturnPoint, nextPairs, value))) {
+                clearTranslationReturn();
+            }
         }
         const capabilityChanged = canSaveTranslation !== canAnnotateTranslation;
         canSaveTranslation = canAnnotateTranslation;
@@ -2548,14 +2590,14 @@ export function createInlineMarkdownEditor({
                 until: 0,
             });
         },
-        viewportOffsetForPosition(offset) {
+        readingViewportAnchor(offset) {
             if (!view.scrollDOM.clientHeight || offset < 0 || offset > view.state.doc.length) return undefined;
             const block = view.lineBlockAt(offset);
-            const top = view.scrollDOM.scrollTop;
+            const top = view.scrollDOM.scrollTop - view.documentPadding.top;
             if (block.bottom < top || block.top > top + view.scrollDOM.clientHeight) return undefined;
-            return block.top - top;
+            return { viewportOffset: block.top - top, blockHeight: block.bottom - block.top };
         },
-        scrollToOffset(offset, { align = 'start', viewportOffset } = {}) {
+        scrollToOffset(offset, options = {}) {
             activateDOMGlobals(ownerWindow);
             const requested = Number(offset);
             const position = Number.isFinite(requested)
@@ -2567,8 +2609,8 @@ export function createInlineMarkdownEditor({
                 position,
                 requestedDocument,
                 true,
-                align === 'center' ? 'center' : 'start',
-                viewportOffset
+                options.align === 'center' ? 'center' : 'start',
+                Number.isFinite(options.viewportOffset) ? options : null
             );
         },
         setDocumentSearchHighlights(value = {}) {

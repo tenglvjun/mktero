@@ -99,7 +99,8 @@ export class MarkdownTranslationService {
         this.createCacheKey = createCacheKey;
         this.createAbortController = createAbortController;
         this.createSessionId = createSessionId;
-        this.timers = { setTimer, clearTimer, now };
+        this.timers = { setTimer, clearTimer };
+        this.now = now;
         this.onCacheError = onCacheError;
     }
 
@@ -347,6 +348,7 @@ export class MarkdownTranslationService {
         onSnapshot,
         onCheckpoint,
         priorityOffset,
+        timers = this.timers,
         alignmentBlockID,
         scope,
         retryBlockIDs = null,
@@ -515,7 +517,8 @@ export class MarkdownTranslationService {
             const snapshots = typeof onSnapshot === 'function' && batches.length > 1
                 && !completeBaseline && !keepReading
                 ? createTranslationSnapshots({
-                    ...this.timers,
+                    ...timers,
+                    now: this.now,
                     signal,
                     total: requestedIDs.size,
                     publish: (translations, failures) => {

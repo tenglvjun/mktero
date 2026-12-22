@@ -601,7 +601,6 @@ globalThis.startup = async function startup({ id, rootURI }) {
     initializeCitationGraph(localization);
     initializeReferenceImport();
     runtime.translationService = new MarkdownTranslationService({
-        ...createWindowTimers(() => liveZoteroWindow()),
         aiGateway: new AISDKGateway({
             createAbortController: createZoteroAbortController,
             runtimeWindow: () => liveZoteroWindow(),
@@ -3486,7 +3485,7 @@ async function translateDocument(documentID, {
         }
     }
     const priorityOffset = presentation.view?.translationSourceOffset?.();
-    const translationRequest = { view: completedTranslationView };
+    const translationRequest = { view: completedTranslationView || (!previousTranslation ? 'compare' : undefined) };
     let lastSnapshot = null;
     presentation.translationLanguageSelection = translationRequest;
     const ownsDocument = () => runtime.presenter?.get(documentID) === presentation
@@ -3534,17 +3533,17 @@ async function translateDocument(documentID, {
                 existingTranslation: previousTranslation,
                 forceRetranslate,
                 priorityOffset,
+                // A different main window can gain focus and close mid-request.
+                timers: createWindowTimers(() => presentation.owner.document.defaultView),
                 onSnapshot: snapshot => {
                     if (signal.aborted || !ownsRequest() || !hasCurrentTranslationProfile(snapshot)
                         || snapshot.documentKey !== String(cacheKey) || snapshot.sourceMarkdown !== markdown
                         || snapshot.targetLanguage !== targetLanguage) return;
                     const model = presentation.model;
-                    const view = translationRequest.view
-                        || (lastSnapshot || previousTranslation ? model.translationView : 'compare');
                     lastSnapshot = snapshot;
                     runtime.presenter.update(presentation, {
                         ...documentTranslationChanges(snapshot, {
-                            translationView: view,
+                            translationView: translationRequest.view || model.translationView,
                             configuredTargetLanguage: model.translationConfiguredTargetLanguage,
                         }),
                         translationStatus: 'loading',
@@ -3584,7 +3583,7 @@ async function translateDocument(documentID, {
             throw new Error('The document translation profile is unavailable');
         }
         if (!ownsRequest()) return result;
-        if (!result.partial && !result.attemptFailures?.length) {
+        if (canPublishTranslation(result)) {
             publishCompletedTranslation(presentation, documentID, result, ownsDocument);
         }
         const preservePrevious = result.partial && (
@@ -3597,7 +3596,7 @@ async function translateDocument(documentID, {
         );
         if (preservePrevious) {
             runtime.presenter.update(presentation, {
-                ...restoreTranslationResult(previousTranslation, {
+                ...restoreTranslationResult({ ...previousTranslation, view: presentation.model.translationView }, {
                     error: targetLanguage === previousTranslation.targetLanguage
                         ? runtimeTranslate('ai.retryKeptPrevious', { count: result.failedBlocks.length })
                         : runtimeTranslate('ai.documentTranslationPartial', { failed: result.failedBlocks.length }),
@@ -3662,6 +3661,10 @@ async function translateDocument(documentID, {
         if (error?.name !== 'AbortError') logMkteroError(error);
         throw error;
     }
+}
+
+function canPublishTranslation(result) {
+    return !result.partial && !result.attemptFailures?.length;
 }
 
 function publishCompletedTranslation(presentation, documentID, result, ownsDocument) {
@@ -4306,7 +4309,7 @@ async function publishDocumentTranslation(itemID, model, variants, {
 } = {}) {
     const attachments = runtime.translationAttachments;
     if (!itemID || !attachments?.syncEnabled() || signal?.aborted
-        || !variants.some(variant => !variant.partial && !variant.attemptFailures?.length)) return;
+        || !variants.some(canPublishTranslation)) return;
     const format = await prepareDocumentTranslationAttachment(model);
     if (!format || signal?.aborted) return;
     for (const variant of variants) {
