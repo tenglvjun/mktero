@@ -12,6 +12,7 @@ import { rootSelectionFor } from './root-selection.js';
 export function createCaptionSelectionController({
     parent,
     editorDOM,
+    ignorePress = () => false,
     onGestureStart = () => {},
     onSelectionChange = () => {},
 }) {
@@ -40,7 +41,7 @@ export function createCaptionSelectionController({
         && caption.contains(selection.anchorNode)
         && caption.contains(selection.focusNode));
     const begin = event => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || ignorePress(event)) return;
         clear();
         onGestureStart();
         const point = captionPointerPoint(event);

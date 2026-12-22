@@ -68,7 +68,8 @@ import { createImagePreview } from './image-preview.js';
 import { createCitationPopup } from './citation-popup.js';
 import { clearReaderTextSelection, rootSelectionFor } from './root-selection.js';
 import { createCaptionSelectionController } from './caption-selection-controller.js';
-import { createAnnotationPopup } from './annotation-popup.js';
+import { annotationErrorKey, createAnnotationPopup, selectionAnnotationDraft } from './annotation-popup.js';
+import { createAnnotationToolController } from './annotation-tool-controller.js';
 import { createTranslationSourcePopup } from './translation-source-popup.js';
 import { selectedTableCellRanges } from './rendered-source-alignment.js';
 import {
@@ -386,6 +387,7 @@ export function createInlineMarkdownEditor({
     resolveRestoredFigureURL,
     openLink,
     createMarkdownAnnotation,
+    getAnnotationTool = () => null,
     getSynchronizedAnnotationIDs,
     changeAnnotationColor,
     updateAnnotationComment,
@@ -426,6 +428,7 @@ export function createInlineMarkdownEditor({
     onRestoreCorrection,
     onCorrectionError,
     onActiveCorrectionChange,
+    onTableCorrectionActivityChange,
     localization = createLocalization(),
     analysisCache = null,
 }) {
@@ -443,7 +446,7 @@ export function createInlineMarkdownEditor({
         view?.dispatch({ effects: setRetainedSelection.of(null) });
     };
     const saveSelectionAnnotation = typeof createMarkdownAnnotation === 'function'
-        ? async (annotation, selectionContext) => {
+        ? async (annotation, selectionContext, toolRange) => {
             const epoch = annotationSelectionClearEpoch;
             const doc = view.state.doc;
             const translated = selectionContext?.rangesAreSource === true
@@ -454,6 +457,7 @@ export function createInlineMarkdownEditor({
             );
             clearFinishedAnnotationSelection(epoch, () => {
                 if (view.state.doc !== doc) return false;
+                if (toolRange) return view.state.selection.main.eq(toolRange) && matchesToolSelection(toolRange);
                 // Keyboard or native selection changes may arrive before the next frame.
                 const selection = translated && rootSelectionFor(parent);
                 return !selection || selection.isCollapsed || (
@@ -562,7 +566,7 @@ export function createInlineMarkdownEditor({
     const editingMode = new Compartment();
     let correctionManagementEnabled = false;
     const canStartCorrectionOnDoubleClick = () => (
-        correctionManagementEnabled || isDoubleClickCorrectionEnabled()
+        !getAnnotationTool() && (correctionManagementEnabled || isDoubleClickCorrectionEnabled())
     );
     let correctionBlocks = [];
     let correctedBlockIDs = [];
@@ -582,6 +586,7 @@ export function createInlineMarkdownEditor({
     let currentTranslationView = 'original';
     let selectionFlashTimer = null;
     let captionSelection = null;
+    let annotationTool = null;
     let annotationSelectionClearEpoch = 0;
     // When an annotation refresh republished the same text. CodeMirror then
     // restores its scroll anchor, and that scroll must not dismiss a selection
@@ -894,6 +899,7 @@ export function createInlineMarkdownEditor({
                     figurePreviewPopup,
                     annotationPopup,
                     isHoverLocked: () => Boolean(activeCorrection
+                        || annotationTool?.isActive()
                         || tableCorrectionEditing
                         || translationSourcePopup.isOpen()),
                     openPageMarker: offset => (
@@ -924,6 +930,7 @@ export function createInlineMarkdownEditor({
                             }
                             activeTableCorrection = null;
                             tableCorrectionEditing = false;
+                            onTableCorrectionActivityChange?.(false);
                             if (!activeCorrection) correctionToolbar?.hide();
                             return;
                         }
@@ -938,6 +945,7 @@ export function createInlineMarkdownEditor({
                             return;
                         }
                         activeTableCorrection = state;
+                        if (!tableCorrectionEditing) onTableCorrectionActivityChange?.(true);
                         tableCorrectionEditing = true;
                         annotationPopup.close();
                         if (typeof state.save !== 'function'
@@ -1561,7 +1569,8 @@ export function createInlineMarkdownEditor({
         translationSelectionScheduled = false;
         // Original selections have no translated-side marks to clear. Even an
         // empty transaction can restore the editor cursor over a widget range.
-        if (destroyed || !view || currentTranslationView === 'original' || translationDragPointer !== null) return;
+        if (destroyed || !view || currentTranslationView === 'original'
+            || translationDragPointer !== null || annotationTool?.isActive()) return;
         const nativeSelection = rootSelectionFor(parent);
         if (translationSourcePopup.contains(nativeSelection?.anchorNode)
             || annotationPopup.isNoteOpen()) return;
@@ -1746,6 +1755,7 @@ export function createInlineMarkdownEditor({
     // Mouse compatibility events and their pointer events describe the same drag.
     const dragPointer = event => event.pointerType === 'mouse' ? 'mouse' : event.pointerId ?? 'mouse';
     const startTranslationDrag = event => {
+        if (annotationTool.consumes(event)) return;
         if (translationDragPointer !== null || currentTranslationView === 'original'
             || event.button !== 0 || event.isPrimary === false) return;
         translationDragPointer = dragPointer(event);
@@ -1786,8 +1796,41 @@ export function createInlineMarkdownEditor({
         selectionSources.set(context, { doc: view.state.doc, hiddenRanges });
         return context;
     };
+    function matchesToolSelection({ from, to }) {
+        const selection = rootSelectionFor(parent);
+        if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return false;
+        const range = selection.getRangeAt(0);
+        return selectionNodeInEditor(view, range.startContainer)
+            && selectionNodeInEditor(view, range.endContainer)
+            && selectionMarkdownPosition(view, range.startContainer, range.startOffset, 'start') === from
+            && selectionMarkdownPosition(view, range.endContainer, range.endOffset, 'end') === to;
+    }
+
+    async function commitToolSelection({ tool, doc, from, to }) {
+        if (destroyed || view.state.doc !== doc || tool !== getAnnotationTool()) return;
+        const range = view.state.selection.main;
+        if (range.empty || range.from !== from || range.to !== to) return;
+        const epoch = annotationSelectionClearEpoch;
+        const stillSelected = () => view.state.doc === doc && view.state.selection.main.eq(range);
+        try {
+            const result = matchesToolSelection(range) && readSourceSelection();
+            if (!result?.selection) {
+                if (doc.sliceString(from, to).trim()) onAnnotationActionError?.('annotation.toolRetry');
+                clearFinishedAnnotationSelection(epoch, stillSelected);
+                return;
+            }
+            const context = sourceSelectionContext(result.hiddenRanges);
+            await saveSelectionAnnotation(selectionAnnotationDraft(result.selection, tool), context, range);
+        }
+        catch (error) {
+            if (destroyed || view.state.doc !== doc) return;
+            onAnnotationActionError?.(annotationErrorKey(error, 'annotation.createFailed'), error);
+            clearFinishedAnnotationSelection(epoch, stillSelected);
+        }
+    }
+
     const openSelectedMarkdownActions = event => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || annotationTool.consumes(event)) return;
         // Clamp before the annotation reads the selection. A drag that never
         // left the caption must not keep the paragraphs Firefox pulled in.
         captionSelection.prepare(event);
@@ -1871,7 +1914,11 @@ export function createInlineMarkdownEditor({
         const clear = () => {
             if (destroyed || epoch !== annotationSelectionClearEpoch || !canClear()) return;
             captionSelection.clear();
-            clearReaderTextSelection(parent, view?.root);
+            const selection = rootSelectionFor(parent);
+            if (selection?.isCollapsed || (selectionNodeInEditor(view, selection?.anchorNode)
+                && selectionNodeInEditor(view, selection?.focusNode))) {
+                clearReaderTextSelection(parent, view?.root);
+            }
             // The note input keeps a retained highlight of its own. Collapsing
             // the editor selection while that input is open can steal its focus.
             if (parent.querySelector('.mktero-annotation-note-input')) return;
@@ -1954,9 +2001,30 @@ export function createInlineMarkdownEditor({
             event.stopPropagation();
         }
     };
+    annotationTool = createAnnotationToolController({
+        view,
+        getTool: () => {
+            if (destroyed || !saveSelectionAnnotation || activeCorrection || tableCorrectionEditing
+                || correctionManagementEnabled || currentTranslationView === 'translated') return null;
+            return getAnnotationTool();
+        },
+        getSourceRanges: () => currentSourceActionRanges,
+        onStart() {
+            activateDOMGlobals(ownerWindow);
+            annotationSelectionClearEpoch++;
+            captionSelection.clear();
+            annotationPopup.cancelScheduledOpen();
+            annotationPopup.close({ saveNote: true });
+            invalidateTranslationSelection();
+            openSelectionKey = null;
+        },
+        onCommit: commitToolSelection,
+        onInvalidRange: () => onAnnotationActionError?.('annotation.toolSourceRange'),
+    });
     captionSelection = createCaptionSelectionController({
         parent,
         editorDOM: view.dom,
+        ignorePress: event => annotationTool.consumes(event),
         onGestureStart: () => { annotationSelectionClearEpoch += 1; },
         onSelectionChange: scheduleTranslationSelectionUpdate,
     });
@@ -2161,6 +2229,7 @@ export function createInlineMarkdownEditor({
         correctionBusy = false;
         correctionToolbar?.setBusy(false);
         correctionToolbar?.hide();
+        if (tableCorrectionEditing) onTableCorrectionActivityChange?.(false);
         tableCorrectionEditing = false;
         activeTableCorrection = null;
         for (const feature of referenceFeatureList) {
@@ -2189,7 +2258,7 @@ export function createInlineMarkdownEditor({
                 value.length
             );
         }
-        currentSourceActionRanges = Array.isArray(sourceActionRanges)
+        const nextSourceActionRanges = Array.isArray(sourceActionRanges)
             ? normalizeSourceActionRanges(sourceActionRanges, value.length)
             : null;
         const sourceValue = String(sourceMarkdown || '');
@@ -2234,8 +2303,15 @@ export function createInlineMarkdownEditor({
             : [];
         const nextTranslationView = ['compare', 'translated'].includes(translationView)
             ? translationView : 'original';
-        if (documentChanged || currentTranslationView !== nextTranslationView
-            || currentTranslationSourceMarkdown !== sourceValue) {
+        const sourceChanged = documentChanged || currentTranslationView !== nextTranslationView
+            || currentTranslationSourceMarkdown !== sourceValue;
+        if (sourceChanged || (annotationTool.isActive()
+            && JSON.stringify(currentSourceActionRanges) !== JSON.stringify(nextSourceActionRanges))) {
+            annotationTool.cancel();
+            annotationSelectionClearEpoch++;
+        }
+        currentSourceActionRanges = nextSourceActionRanges;
+        if (sourceChanged) {
             cancelledTranslationKey = null;
             if (!translationNavigationInProgress) clearTranslationReturn();
         }
@@ -2345,6 +2421,9 @@ export function createInlineMarkdownEditor({
         // what the reader asked to copy.
         cancelCopyDelivery() {
             copyDelivery?.cancel();
+        },
+        cancelAnnotationGesture() {
+            annotationTool.cancel();
         },
         hasActiveCorrection() {
             return Boolean(activeCorrection);
@@ -2515,6 +2594,7 @@ export function createInlineMarkdownEditor({
         destroy() {
             if (destroyed) return;
             destroyed = true;
+            annotationTool.destroy();
             navigationReveals.delete(view);
             if (selectionFlashTimer !== null) {
                 ownerWindow.clearTimeout?.(selectionFlashTimer);
