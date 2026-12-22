@@ -5,6 +5,8 @@ import {
     getMarkdownReaderAlignment,
     getMarkdownReaderFont,
     getMarkdownReaderFontSize,
+    getMarkdownReaderFontWeight,
+    getMarkdownReaderTheme,
     getMarkdownReaderLineHeight,
     getMarkdownReaderPanelLayout,
     getMarkdownReaderSourcePeek,
@@ -12,18 +14,24 @@ import {
     normalizeMarkdownReaderAlignment,
     normalizeMarkdownReaderFont,
     normalizeMarkdownReaderFontSize,
+    normalizeMarkdownReaderFontWeight,
+    normalizeMarkdownReaderTheme,
     normalizeMarkdownReaderLineHeight,
     normalizeMarkdownReaderSourcePeek,
     normalizeMarkdownReaderWidth,
     observeMarkdownReaderAlignment,
     observeMarkdownReaderFont,
     observeMarkdownReaderFontSize,
+    observeMarkdownReaderFontWeight,
+    observeMarkdownReaderTheme,
     observeMarkdownReaderLineHeight,
     observeMarkdownReaderSourcePeek,
     observeMarkdownReaderWidth,
     setMarkdownReaderAlignment,
     setMarkdownReaderFont,
     setMarkdownReaderFontSize,
+    setMarkdownReaderFontWeight,
+    setMarkdownReaderTheme,
     setMarkdownReaderLineHeight,
     setMarkdownReaderPanelLayout,
     setMarkdownReaderSourcePeek,
@@ -70,6 +78,8 @@ export class MarkdownTabPresenter {
         this.localization = localization;
         this.readerFont = getMarkdownReaderFont(zotero);
         this.readerFontSize = getMarkdownReaderFontSize(zotero);
+        this.readerFontWeight = getMarkdownReaderFontWeight(zotero);
+        this.readerTheme = getMarkdownReaderTheme(zotero);
         this.readerLineHeight = getMarkdownReaderLineHeight(zotero);
         this.readerWidth = getMarkdownReaderWidth(zotero);
         this.readerAlignment = getMarkdownReaderAlignment(zotero);
@@ -85,6 +95,14 @@ export class MarkdownTabPresenter {
         this.disposeReaderFontSizeObserver = observeMarkdownReaderFontSize(
             zotero,
             size => this.applyReaderFontSize(size)
+        );
+        this.disposeReaderFontWeightObserver = observeMarkdownReaderFontWeight(
+            zotero,
+            value => this.applyReaderFontWeight(value)
+        );
+        this.disposeReaderThemeObserver = observeMarkdownReaderTheme(
+            zotero,
+            value => this.applyReaderTheme(value)
         );
         this.disposeReaderLineHeightObserver = observeMarkdownReaderLineHeight(
             zotero,
@@ -416,6 +434,10 @@ export class MarkdownTabPresenter {
             readerFontSize: this.readerFontSize,
             onReaderFontChange: font => this.updateReaderFont(font),
             onReaderFontSizeChange: size => this.updateReaderFontSize(size),
+            readerFontWeight: this.readerFontWeight,
+            readerTheme: this.readerTheme,
+            onReaderFontWeightChange: value => this.updateReaderFontWeight(value),
+            onReaderThemeChange: value => this.updateReaderTheme(value),
             readerLineHeight: this.readerLineHeight,
             readerWidth: this.readerWidth,
             readerAlignment: this.readerAlignment,
@@ -559,6 +581,50 @@ export class MarkdownTabPresenter {
         for (const presentation of this.presentations.values()) {
             presentation.view.setReaderFontSize?.(normalized);
         }
+    }
+
+    applyReaderFontWeight(value) {
+        const next = normalizeMarkdownReaderFontWeight(value);
+        if (next === this.readerFontWeight) return;
+        this.readerFontWeight = next;
+        for (const { view } of this.presentations.values()) {
+            view.setReaderFontWeight?.(next);
+        }
+    }
+
+    updateReaderFontWeight(value) {
+        const next = normalizeMarkdownReaderFontWeight(value);
+        if (next === this.readerFontWeight) return next;
+        try {
+            setMarkdownReaderFontWeight(this.zotero, next);
+        }
+        catch (error) {
+            this.zotero.logError?.(error);
+        }
+        this.applyReaderFontWeight(next);
+        return next;
+    }
+
+    applyReaderTheme(value) {
+        const next = normalizeMarkdownReaderTheme(value);
+        if (next === this.readerTheme) return;
+        this.readerTheme = next;
+        for (const { view } of this.presentations.values()) {
+            view.setReaderTheme?.(next);
+        }
+    }
+
+    updateReaderTheme(value) {
+        const next = normalizeMarkdownReaderTheme(value);
+        if (next === this.readerTheme) return next;
+        try {
+            setMarkdownReaderTheme(this.zotero, next);
+        }
+        catch (error) {
+            this.zotero.logError?.(error);
+        }
+        this.applyReaderTheme(next);
+        return next;
     }
 
     applyReaderLineHeight(value) {
@@ -711,6 +777,10 @@ export class MarkdownTabPresenter {
         this.disposeReaderFontObserver = null;
         this.disposeReaderFontSizeObserver?.();
         this.disposeReaderFontSizeObserver = null;
+        this.disposeReaderFontWeightObserver?.();
+        this.disposeReaderFontWeightObserver = null;
+        this.disposeReaderThemeObserver?.();
+        this.disposeReaderThemeObserver = null;
         this.disposeReaderLineHeightObserver?.();
         this.disposeReaderLineHeightObserver = null;
         this.disposeReaderWidthObserver?.();

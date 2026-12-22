@@ -10,6 +10,10 @@ export const MARKDOWN_READER_SOURCE_PEEK_PREF
 export const MARKDOWN_READER_SOURCE_PEEK_DEFAULT = true;
 export const MARKDOWN_READER_DOUBLE_CLICK_CORRECTION_PREF
     = 'extensions.mktero.readerDoubleClickCorrection';
+export const MARKDOWN_READER_FONT_WEIGHT_PREF = 'extensions.mktero.readerFontWeight';
+export const MARKDOWN_READER_FONT_WEIGHT_DEFAULT = '400';
+export const MARKDOWN_READER_THEME_PREF = 'extensions.mktero.readerTheme';
+export const MARKDOWN_READER_THEME_DEFAULT = 'auto';
 export const MARKDOWN_READER_LINE_HEIGHT_PREF
     = 'extensions.mktero.readerLineHeight';
 export const MARKDOWN_READER_LINE_HEIGHT_DEFAULT = 'standard';
@@ -63,6 +67,20 @@ export const MARKDOWN_READER_FONT_OPTIONS = Object.freeze([
         labelKey: 'viewer.fontTimesNewRoman',
         family: '"Times New Roman", Georgia, Cambria, serif',
     }),
+]);
+
+export const MARKDOWN_READER_FONT_WEIGHT_OPTIONS = Object.freeze([
+    Object.freeze({ value: '400', labelKey: 'viewer.weightRegular' }),
+    Object.freeze({ value: '500', labelKey: 'viewer.weightMedium' }),
+    Object.freeze({ value: '600', labelKey: 'viewer.weightSemibold' }),
+]);
+export const MARKDOWN_READER_THEME_OPTIONS = Object.freeze([
+    Object.freeze({ value: 'auto', labelKey: 'viewer.themeAuto' }),
+    Object.freeze({ value: 'soft', labelKey: 'viewer.themeSoft' }),
+    Object.freeze({ value: 'white', labelKey: 'viewer.themeWhite' }),
+    Object.freeze({ value: 'snow', labelKey: 'viewer.themeSnow' }),
+    Object.freeze({ value: 'sepia', labelKey: 'viewer.themeSepia' }),
+    Object.freeze({ value: 'dark', labelKey: 'viewer.themeDark' }),
 ]);
 
 export const MARKDOWN_READER_LINE_HEIGHT_OPTIONS = Object.freeze([
@@ -244,6 +262,62 @@ export function setMarkdownReaderDoubleClickCorrection(zotero, value) {
         MARKDOWN_READER_DOUBLE_CLICK_CORRECTION_PREF,
         value === true,
         true
+    );
+}
+
+export function normalizeMarkdownReaderFontWeight(value) {
+    const id = String(value ?? '').trim();
+    return MARKDOWN_READER_FONT_WEIGHT_OPTIONS.some(option => option.value === id)
+        ? id : MARKDOWN_READER_FONT_WEIGHT_DEFAULT;
+}
+
+export function normalizeMarkdownReaderTheme(value) {
+    const id = String(value ?? '').trim();
+    return MARKDOWN_READER_THEME_OPTIONS.some(option => option.value === id)
+        ? id : MARKDOWN_READER_THEME_DEFAULT;
+}
+
+export function resolveMarkdownReaderTheme(value, prefersDark) {
+    const id = normalizeMarkdownReaderTheme(value);
+    if (id !== 'auto') return id;
+    return prefersDark ? 'dark' : 'soft';
+}
+
+export function getMarkdownReaderFontWeight(zotero) {
+    const value = zotero?.Prefs?.get?.(MARKDOWN_READER_FONT_WEIGHT_PREF, true);
+    return normalizeMarkdownReaderFontWeight(value);
+}
+
+export function setMarkdownReaderFontWeight(zotero, value) {
+    const weight = normalizeMarkdownReaderFontWeight(value);
+    zotero?.Prefs?.set?.(MARKDOWN_READER_FONT_WEIGHT_PREF, weight, true);
+    return weight;
+}
+
+export function observeMarkdownReaderFontWeight(zotero, onChange) {
+    return observeReaderPreference(
+        zotero,
+        MARKDOWN_READER_FONT_WEIGHT_PREF,
+        value => onChange(normalizeMarkdownReaderFontWeight(value))
+    );
+}
+
+export function getMarkdownReaderTheme(zotero) {
+    const value = zotero?.Prefs?.get?.(MARKDOWN_READER_THEME_PREF, true);
+    return normalizeMarkdownReaderTheme(value);
+}
+
+export function setMarkdownReaderTheme(zotero, value) {
+    const id = normalizeMarkdownReaderTheme(value);
+    zotero?.Prefs?.set?.(MARKDOWN_READER_THEME_PREF, id, true);
+    return id;
+}
+
+export function observeMarkdownReaderTheme(zotero, onChange) {
+    return observeReaderPreference(
+        zotero,
+        MARKDOWN_READER_THEME_PREF,
+        value => onChange(normalizeMarkdownReaderTheme(value))
     );
 }
 

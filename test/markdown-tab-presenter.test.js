@@ -80,6 +80,8 @@ function createViewHarness() {
                 destroyCalls: 0,
                 readerFontCalls: [],
                 readerFontSizeCalls: [],
+                readerFontWeightCalls: [],
+                readerThemeCalls: [],
                 readerLineHeightCalls: [],
                 readerWidthCalls: [],
                 readerAlignmentCalls: [],
@@ -92,6 +94,12 @@ function createViewHarness() {
                 },
                 setReaderFont(font) {
                     this.readerFontCalls.push(font);
+                },
+                setReaderFontWeight(value) {
+                    this.readerFontWeightCalls.push(value);
+                },
+                setReaderTheme(value) {
+                    this.readerThemeCalls.push(value);
                 },
                 setReaderLineHeight(value) {
                     this.readerLineHeightCalls.push(value);
@@ -431,6 +439,8 @@ test('persists reader font size changes across Markdown tabs and sessions', () =
     assert.deepEqual(unregisteredObservers, [
         'extensions.mktero.readerFont-observer',
         'extensions.mktero.readerFontSize-observer',
+        'extensions.mktero.readerFontWeight-observer',
+        'extensions.mktero.readerTheme-observer',
         'extensions.mktero.readerLineHeight-observer',
         'extensions.mktero.readerWidth-observer',
         'extensions.mktero.readerAlignment-observer',
@@ -475,6 +485,17 @@ test('persists reader font changes across Markdown tabs and sessions', () => {
     presenter.open(43);
     assert.equal(harness.calls[0].readerFont, 'cambria');
     assert.equal(harness.calls[1].readerFont, 'cambria');
+    assert.equal(harness.calls[0].readerTheme, 'auto');
+    assert.equal(harness.calls[0].readerFontWeight, '400');
+
+    harness.calls[0].onReaderThemeChange('white');
+    harness.calls[0].onReaderFontWeightChange('600');
+    assert.equal(stored.get('extensions.mktero.readerTheme'), 'white');
+    assert.equal(stored.get('extensions.mktero.readerFontWeight'), '600');
+    for (const view of harness.views) {
+        assert.deepEqual(view.readerThemeCalls, ['white']);
+        assert.deepEqual(view.readerFontWeightCalls, ['600']);
+    }
 
     harness.calls[0].onReaderFontChange('times-new-roman');
     harness.calls[0].onReaderLineHeightChange('loose');
@@ -505,15 +526,41 @@ test('persists reader font changes across Markdown tabs and sessions', () => {
         'system-serif',
     ]);
 
+    presenter.open(44);
+    assert.equal(harness.calls[2].readerTheme, 'white');
+    assert.equal(harness.calls[2].readerFontWeight, '600');
     presenter.dispose();
     assert.deepEqual(unregisteredObservers, [
         'extensions.mktero.readerFont-observer',
         'extensions.mktero.readerFontSize-observer',
+        'extensions.mktero.readerFontWeight-observer',
+        'extensions.mktero.readerTheme-observer',
         'extensions.mktero.readerLineHeight-observer',
         'extensions.mktero.readerWidth-observer',
         'extensions.mktero.readerAlignment-observer',
         'extensions.mktero.readerSourcePeek-observer',
     ]);
+});
+
+test('keeps typography available for this session when preference writes fail', () => {
+    const harness = createViewHarness();
+    const errors = [];
+    const presenter = createPresenter(createMainWindow(), harness, {
+        Prefs: { set(key) { throw new Error(key); } },
+        logError: error => errors.push(error.message),
+    });
+    try {
+        presenter.open(42);
+        harness.calls[0].onReaderThemeChange('dark');
+        harness.calls[0].onReaderFontWeightChange('500');
+        presenter.open(43);
+        assert.equal(harness.calls[1].readerTheme, 'dark');
+        assert.equal(harness.calls[1].readerFontWeight, '500');
+        assert.deepEqual(errors, ['extensions.mktero.readerTheme', 'extensions.mktero.readerFontWeight']);
+    }
+    finally {
+        presenter.dispose();
+    }
 });
 
 test('synchronizes reader typography across Zotero windows and cleans up', () => {
@@ -550,6 +597,12 @@ test('synchronizes reader typography across Zotero windows and cleans up', () =>
     preferenceObservers.get('extensions.mktero.readerSourcePeek')(false);
     assert.deepEqual(first.view.readerSourcePeekCalls, [false]);
     assert.deepEqual(second.view.readerSourcePeekCalls, [false]);
+    preferenceObservers.get('extensions.mktero.readerFontWeight')('500');
+    preferenceObservers.get('extensions.mktero.readerTheme')('sepia');
+    for (const { view } of [first, second]) {
+        assert.deepEqual(view.readerFontWeightCalls, ['500']);
+        assert.deepEqual(view.readerThemeCalls, ['sepia']);
+    }
     preferenceObservers.get('extensions.mktero.readerLineHeight')('loose');
     assert.deepEqual(first.view.readerLineHeightCalls, ['loose']);
     assert.deepEqual(second.view.readerLineHeightCalls, ['loose']);
@@ -566,6 +619,8 @@ test('synchronizes reader typography across Zotero windows and cleans up', () =>
     assert.deepEqual(unregisteredObservers, [
         'multi-window-extensions.mktero.readerFont-observer',
         'multi-window-extensions.mktero.readerFontSize-observer',
+        'multi-window-extensions.mktero.readerFontWeight-observer',
+        'multi-window-extensions.mktero.readerTheme-observer',
         'multi-window-extensions.mktero.readerLineHeight-observer',
         'multi-window-extensions.mktero.readerWidth-observer',
         'multi-window-extensions.mktero.readerAlignment-observer',

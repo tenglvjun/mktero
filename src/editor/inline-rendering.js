@@ -101,7 +101,7 @@ import {
     normalizeText,
 } from '../markdown/text-normalization.js';
 import {
-    highlightCodeBlock,
+    highlightCodeBlockVariants,
     normalizeCodeBlockLanguage,
 } from '../markdown/code-highlighting.js';
 import {
@@ -773,14 +773,9 @@ function enhanceRenderedCodeBlock(
     pre.replaceWith(content);
     content.append(pre);
     pre.dataset.language = language;
-    pre.dataset.theme = resolveCodeTheme(document);
     container.insertBefore(toolbar, content);
 
-    void highlightCodeBlock({
-        code,
-        language,
-        theme: pre.dataset.theme,
-    }).then(result => {
+    void highlightCodeBlockVariants({ code, language }).then(result => {
         if (!result
             || codeElement.textContent !== code
             || hasActiveCodeSelection(document, codeElement)) {
@@ -789,7 +784,6 @@ function enhanceRenderedCodeBlock(
         if (highlightedCodeText(result.lines) !== code) return;
         renderHighlightedCode(codeElement, result.lines, document);
         codeElement.dataset.highlighted = 'true';
-        codeElement.dataset.theme = result.theme;
     });
 }
 
@@ -939,13 +933,8 @@ function renderHighlightedCode(codeElement, lines, document) {
             if (!token.content) continue;
             const span = createHTMLNode(document, 'span');
             span.className = 'cm-mktero-code-token';
-            if (isSafeTokenColor(token.color)) {
-                span.style.color = token.color;
-            }
-            const fontStyle = Number(token.fontStyle) || 0;
-            if (fontStyle & 1) span.style.fontStyle = 'italic';
-            if (fontStyle & 2) span.style.fontWeight = '600';
-            if (fontStyle & 4) span.style.textDecoration = 'underline';
+            applyTokenStyle(span, '--token-light', token.variants.light);
+            applyTokenStyle(span, '--token-dark', token.variants.dark);
             span.textContent = token.content;
             fragment.append(span);
         }
@@ -963,18 +952,11 @@ function createHTMLNode(document, tagName) {
     return document.createElement(tagName);
 }
 
-function resolveCodeTheme(document) {
-    const matchMedia = document.defaultView?.matchMedia;
-    if (typeof matchMedia !== 'function') return 'light';
-    try {
-        return matchMedia.call(
-            document.defaultView,
-            '(prefers-color-scheme: dark)'
-        ).matches ? 'dark' : 'light';
-    }
-    catch {
-        return 'light';
-    }
+function applyTokenStyle(span, prefix, { color, fontStyle }) {
+    if (isSafeTokenColor(color)) span.style.setProperty(prefix, color);
+    if (fontStyle & 1) span.style.setProperty(prefix + '-style', 'italic');
+    if (fontStyle & 2) span.style.setProperty(prefix + '-weight', '600');
+    if (fontStyle & 4) span.style.setProperty(prefix + '-decoration', 'underline');
 }
 
 function hasActiveCodeSelection(document, codeElement) {

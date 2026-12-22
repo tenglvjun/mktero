@@ -292,6 +292,69 @@ test('configures the Markdown reader font size from preferences', async () => {
     assert.equal(withoutServiceSourceWrites(writes).length, 6);
 });
 
+test('synchronizes paper preferences without writing on initialization', async t => {
+    const markup = await readFile(new URL('../ui/preferences.xhtml', import.meta.url), 'utf8');
+    const { window } = new JSDOM(markup, { contentType: 'application/xhtml+xml' });
+    const { document } = window;
+    const key = 'extensions.mktero.readerTheme';
+    const weightKey = 'extensions.mktero.readerFontWeight';
+    const values = new Map([[key, 'invalid'], [weightKey, '500']]);
+    const observers = new Map();
+    const writes = [];
+    const Prefs = {
+        get: name => values.get(name),
+        set(name, value, global) {
+            if (name === key || name === weightKey) writes.push([name, value, global]);
+            values.set(name, value);
+            observers.get(name)?.(value);
+        },
+        registerObserver(name, callback) {
+            observers.set(name, callback);
+            return name;
+        },
+        unregisterObserver: name => observers.delete(name),
+    };
+    const controller = createPreferencesController({
+        document, zotero: { Prefs, logError: assert.fail }, accountFetch: assert.fail,
+        cache: { getStats: async () => ({ entries: 0, sizeBytes: 0 }) },
+    });
+    t.after(() => { controller.destroy(); window.close(); });
+    await controller.init();
+    const theme = document.getElementById('mktero-reader-theme');
+    const weight = document.getElementById('mktero-reader-font-weight');
+    assert.deepEqual([...theme.options].map(option => option.value), [
+        'auto', 'soft', 'white', 'snow', 'sepia', 'dark',
+    ]);
+    assert.deepEqual([...weight.options].map(option => option.value), ['400', '500', '600']);
+    for (const input of [theme, weight]) {
+        assert.ok(input.labels[0].textContent.trim());
+        const help = document.getElementById(input.getAttribute('aria-describedby'));
+        assert.ok(help.textContent.trim());
+    }
+    assert.equal(theme.value, 'auto');
+    assert.equal(weight.value, '500');
+    assert.deepEqual(writes, []);
+    theme.value = 'white';
+    theme.dispatchEvent(new window.Event('change'));
+    assert.deepEqual(writes, [[key, 'white', true]]);
+    Prefs.set(weightKey, '600', true);
+    assert.equal(weight.value, '600');
+    assert.equal(writes.length, 2);
+    controller.destroy();
+    assert.equal(observers.has(key) || observers.has(weightKey), false);
+    weight.value = '400';
+    weight.dispatchEvent(new window.Event('change'));
+    assert.equal(writes.length, 2);
+    await controller.init();
+    assert.equal(weight.value, '600');
+    assert.equal(theme.value, 'white');
+    weight.value = '500';
+    weight.dispatchEvent(new window.Event('change'));
+    assert.deepEqual(writes.slice(2), [[weightKey, '500', true]]);
+    Prefs.set(key, 'snow', true);
+    assert.equal(theme.value, 'snow');
+});
+
 test('defaults double-click correction to off and remembers a manual choice', async t => {
     const markup = await readFile(new URL('../ui/preferences.xhtml', import.meta.url), 'utf8');
     const { window } = new JSDOM(markup, { contentType: 'application/xhtml+xml' });

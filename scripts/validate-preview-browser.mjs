@@ -8,6 +8,7 @@
 //   MKTERO_PREVIEW_BROWSERS=chromium,chrome,firefox,webkit,safari \
 //   node scripts/validate-preview-browser.mjs
 import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
@@ -187,6 +188,7 @@ async function runPlaywright(name, playwright) {
 
         const dark = await open({ colorScheme: 'dark' });
         await screenshot(dark.page, 'reader-dark-1280');
+        report.appearance = await checkReadingAppearance(dark.page);
         await dark.context.close();
 
         report.sandboxedEmbed = await runSandboxedEmbed(browser, external, pageErrors);
@@ -208,7 +210,7 @@ async function runPlaywright(name, playwright) {
 // The preview inside the website's sandbox: it must start, pass its own
 // checks, tell the parent it is ready, and have no storage.
 async function runSandboxedEmbed(browser, external, pageErrors) {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: 'dark' });
     await context.route('**/*', route => {
         const url = route.request().url();
         if (url.startsWith(baseURL) || /^(?:blob|data):/.test(url)) return route.continue();
@@ -240,6 +242,7 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
         // The diagnostics report overlays the sidebar. Dismiss it before
         // exercising the same pointer interactions as the public preview.
         await frame.locator('.preview-diagnostics').evaluate(panel => { panel.hidden = true; });
+        assert.equal(await frame.locator('.markdown-workspace').getAttribute('data-paper'), 'soft');
         const clickOptions = { timeout: 3000 };
         await frame.getByRole('tab', { name: 'Annotations', exact: true }).click(clickOptions);
         await frame.getByRole('radio', { name: 'Translation: Simplified Chinese', exact: true }).click(clickOptions);
@@ -272,6 +275,133 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
         await context.close();
     }
     return result;
+}
+
+// This page has its own context and starts on a dark system. Exercise both
+// overrides, including the actual paragraph colors inside the shadow tree.
+async function checkReadingAppearance(page) {
+    const palettes = {
+        soft: { page: 'rgb(255, 253, 249)', text: 'rgb(44, 50, 56)', panel: 'rgb(243, 241, 237)' },
+        white: { page: 'rgb(255, 255, 255)', text: 'rgb(0, 0, 0)', panel: 'rgb(243, 243, 243)' },
+        snow: { page: 'rgb(236, 239, 244)', text: 'rgb(48, 56, 69)', panel: 'rgb(225, 230, 237)' },
+        sepia: { page: 'rgb(244, 236, 216)', text: 'rgb(64, 52, 39)', panel: 'rgb(233, 223, 201)' },
+        dark: { page: 'rgb(36, 40, 46)', text: 'rgb(223, 228, 233)', panel: 'rgb(29, 33, 38)' },
+    };
+    const toggle = page.locator('#mktero-typography-toggle');
+    const panel = page.locator('#mktero-typography-panel');
+    const theme = id => panel.locator(`[data-reader-theme="${id}"]`);
+    const weight = id => panel.locator(`[data-reader-font-weight="${id}"]`);
+    const open = async () => {
+        if (await panel.isHidden()) await toggle.click({ timeout: 3000 });
+    };
+    const editor = page.locator('.markdown-editor');
+    const paper = () => page.locator('.markdown-workspace').getAttribute('data-paper');
+    const waitForPaper = id => page.locator(`.markdown-workspace[data-paper="${id}"]`)
+        .waitFor({ timeout: 3000 });
+    // Supply an empty Zotero note list just for the three-column checks.
+    await page.evaluate(() => {
+        const { view } = window.__mkteroPreview;
+        view.syncZoteroNotesAdapter({
+            zoteroNotes: { list: async () => ({ status: 'ready', notes: [] }) },
+        });
+        view.setSidePanelVisibility('notes', true, { source: 'restore' });
+    });
+    const sidePanels = page.locator('.markdown-outline:visible, .markdown-notes:visible');
+    await open();
+    assert.equal(await paper(), 'dark');
+    for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        const auto = colorScheme === 'light' ? 'soft' : 'dark';
+        await waitForPaper(auto);
+        const chrome = await toggle.evaluate(node => getComputedStyle(node).color);
+        for (const id of [...Object.keys(palettes), 'auto']) {
+            await theme(id).click({ timeout: 3000 });
+            const expected = id === 'auto' ? auto : id;
+            assert.equal(await paper(), expected);
+            const colors = await editor.evaluate(node => [
+                getComputedStyle(node.querySelector('.cm-editor')).backgroundColor,
+                getComputedStyle(node.querySelector('.cm-content')).color,
+            ]);
+            const palette = palettes[expected];
+            assert.deepEqual(colors, [palette.page, palette.text]);
+            const sides = await sidePanels.evaluateAll(nodes => nodes.map(node => {
+                const style = getComputedStyle(node);
+                const title = node.querySelector('.markdown-outline-title, .mktero-zotero-notes-title');
+                return [style.backgroundColor, getComputedStyle(title).color, style.colorScheme];
+            }));
+            const side = [palette.panel, palette.text, expected === 'dark' ? 'dark' : 'light'];
+            assert.deepEqual(sides, [side, side]);
+            assert.equal(await theme(id).getAttribute('aria-checked'), 'true');
+            assert.equal(await toggle.evaluate(node => getComputedStyle(node).color), chrome);
+        }
+    }
+    await toggle.click();
+    await page.evaluate(() => window.__mkteroPreview.view.syncZoteroNotesAdapter());
+    const rect = await textRect(page, 'Scientific PDFs store text', { center: true });
+    assert.ok(rect, 'Expected the opening paragraph in the viewport');
+    await page.mouse.move(rect.x0, rect.y0);
+    await page.mouse.down();
+    await page.mouse.move(rect.x1, rect.y1, { steps: 8 });
+    await page.mouse.up();
+    const selection = () => page.evaluate(() => {
+        const range = document.getSelection();
+        return [range.toString(), range.anchorOffset, range.focusOffset];
+    });
+    const before = await selection();
+    assert.equal(before[0], 'Scientific PDFs store text');
+    await open();
+    await theme('white').click();
+    assert.deepEqual(await selection(), before);
+
+    await page.locator('.markdown-document-search-toggle').click();
+    await page.locator('.markdown-document-search-input').fill('pairwise ranking');
+    const active = editor.locator('.cm-mktero-search-match.is-active');
+    await active.waitFor({ timeout: 3000 });
+    const match = () => active.evaluate(node => {
+        const annotation = node.closest('[data-annotation-id]') || node.querySelector('[data-annotation-id]');
+        return [node.textContent, annotation?.dataset.annotationId, node.closest('.cm-scroller').scrollTop];
+    });
+    await open();
+    const found = await match();
+    assert.deepEqual(found.slice(0, 2), ['pairwise ranking', 'PREVIEW1']);
+    await theme('dark').click();
+    assert.deepEqual(await match(), found);
+    await theme('white').click();
+    assert.deepEqual(await match(), found);
+    await toggle.click();
+    await page.locator('.markdown-document-search-toggle').click();
+    await page.evaluate(() => window.__mkteroPreview.view.editor.scrollToOffset(0));
+    for (const mode of ['original', 'translated', 'compare']) {
+        await page.evaluate(value => window.__mkteroPreview.model.onSetTranslationView(value), mode);
+        await open();
+        for (const value of ['400', '500', '600']) {
+            await weight(value).click({ timeout: 3000 });
+            const line = editor.locator('.cm-line:not(.cm-mktero-heading)').filter({ hasText: /\S/ }).first();
+            assert.deepEqual(await line.evaluate(node => {
+                const style = getComputedStyle(node);
+                return [style.fontWeight, style.color];
+            }), [value, palettes.white.text]);
+        }
+    }
+    const translated = editor.locator('.cm-mktero-translation-line:not(.cm-mktero-heading)').first();
+    assert.deepEqual(await translated.evaluate(node => {
+        const style = getComputedStyle(node);
+        return [style.color, style.backgroundColor, style.fontWeight];
+    }), [palettes.white.text, 'rgba(0, 0, 0, 0)', '600']);
+    await page.emulateMedia({ colorScheme: 'light' });
+    assert.equal(await paper(), 'white');
+    await page.setViewportSize({ width: 960, height: 480 });
+    await page.evaluate(() => { document.body.style.zoom = '1.25'; });
+    await theme('white').press('End');
+    assert.equal(await paper(), 'dark');
+    await panel.locator('#mktero-source-peek-toggle').click({ timeout: 3000 });
+    await panel.locator('#mktero-reader-font-family').click({ timeout: 3000 });
+    await panel.locator('.markdown-reader-font-option').last().click({ timeout: 3000 });
+    const bounds = await panel.boundingBox();
+    assert.ok(bounds.y + bounds.height <= 480 && bounds.x >= 0 && bounds.x + bounds.width <= 960);
+    await page.keyboard.press('Escape');
+    assert.ok(await panel.isHidden());
+    return { colorSchemes: 2, themes: 6, weights: 3, shortWindow: true, retainedMatch: found };
 }
 
 // Real pointer, wheel and keyboard input, which the in-page self-test cannot

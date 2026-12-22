@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createInlineMarkdownEditor } from '../src/editor/inline-markdown-editor.js';
+import { enhanceRenderedCodeBlocks } from '../src/editor/inline-rendering.js';
 
 function waitForAsyncRendering() {
     return new Promise(resolve => setImmediate(resolve));
@@ -46,12 +47,32 @@ test('renders a language toolbar, copies code, and asynchronously highlights tok
 
     await waitForAsyncRendering();
     assert.equal(code.dataset.highlighted, 'true');
-    assert.ok(code.querySelector('.cm-mktero-code-token'));
+    const token = code.querySelector('.cm-mktero-code-token');
+    assert.ok(token.style.getPropertyValue('--token-light'));
+    assert.ok(token.style.getPropertyValue('--token-dark'));
+    assert.equal(token.style.color, '');
     assert.equal(code.textContent, 'const answer = 42;\n');
     assert.equal(editor.getMarkdown(), markdown);
 
     editor.destroy();
     dom.window.close();
+});
+
+test('late highlighting keeps selected code and replaced text intact', async t => {
+    const block = '<pre><code class="language-js">const x = 1;</code></pre>';
+    const dom = new JSDOM(block.repeat(3));
+    t.after(() => dom.window.close());
+    const { document } = dom.window;
+    enhanceRenderedCodeBlocks(document.body, document);
+    const [selected, changed, control] = document.querySelectorAll('code');
+    dom.window.getSelection().selectAllChildren(selected);
+    changed.textContent = 'new text';
+    await waitForAsyncRendering();
+    await waitForAsyncRendering();
+    assert.equal(control.dataset.highlighted, 'true');
+    assert.equal(changed.textContent, 'new text');
+    assert.equal(selected.childElementCount, 0);
+    assert.equal(dom.window.getSelection().toString(), 'const x = 1;');
 });
 
 test('keeps untrusted code as text and skips copying blank blocks', async () => {

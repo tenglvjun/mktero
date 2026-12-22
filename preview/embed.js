@@ -33,8 +33,7 @@ export function lightOnlyStyles(styles) {
     return String(styles).replace(DARK_QUERY, 'not all');
 }
 
-// The reader picks its code theme with matchMedia, so that has to answer
-// "light" too.
+// The reader resolves its automatic paper with matchMedia as well.
 export function forceLightColorScheme(target) {
     const matchMedia = target.matchMedia.bind(target);
     target.matchMedia = query => matchMedia(isDarkSchemeQuery(query) ? 'not all' : query);

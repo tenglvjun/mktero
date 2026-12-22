@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     highlightCodeBlock,
+    highlightCodeBlockVariants,
     normalizeCodeBlockLanguage,
     shouldHighlightCodeBlock,
 } from '../src/markdown/code-highlighting.js';
@@ -27,6 +28,18 @@ test('applies highlighting only within supported code budgets', () => {
         false
     );
 });
+
+test('provides both code palettes with one copy of the source', async () => {
+    const code = 'const first = 41;\nconst answer = first + 1;\n';
+    const result = await highlightCodeBlockVariants({ code, language: 'js' });
+    assert.equal(result.language, 'javascript');
+    assert.equal(result.lines.map(line => line.map(t => t.content).join('')).join('\n'), code);
+    assert.ok(result.lines.flat().some(({ variants }) => (
+        variants.light.color && variants.dark.color && variants.light.color !== variants.dark.color
+    )));
+    assert.equal(await highlightCodeBlockVariants({ code, language: 'text' }), null);
+});
+
 test('returns Shiki tokens while preserving code text and line breaks', async () => {
     const code = [
         'const answer = 42;',

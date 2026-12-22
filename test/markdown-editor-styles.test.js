@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { ZOTERO_ANNOTATION_COLORS } from '../src/core/pdf-annotation.js';
 import { MARKDOWN_TOOLBAR_EXPORT_FOLD_WIDTH } from '../src/ui/markdown-window.js';
 
 const MARKDOWN_STYLES = readFileSync(
@@ -32,6 +33,70 @@ function pixelDeclaration(body, property) {
     return Number(match[1]);
 }
 
+function rgb(hex) {
+    return hex.slice(1).match(/../g).map(channel => parseInt(channel, 16));
+}
+
+function luminance(channels) {
+    const [r, g, b] = channels.map(byte => {
+        const x = byte / 255;
+        return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a, b) {
+    const x = luminance(a);
+    const y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+function mixColors(foreground, background, opacity) {
+    return foreground.map((value, index) => Math.round(
+        opacity * value + (1 - opacity) * background[index]
+    ));
+}
+
+test('keeps text legible over annotations and overlapping search matches', () => {
+    const active = ruleBody('.markdown-editor-host > .cm-editor .cm-mktero-search-match.is-active');
+    const opacity = Number(active.match(/var\(--warning\) (\d+)%/)[1]) / 100;
+    for (const id of ['soft', 'white', 'snow', 'sepia', 'dark']) {
+        const body = ruleBody("[data-paper='" + id + "']");
+        function read(name) {
+            const property = new RegExp('--paper-' + name + ':\\s*(#[a-f0-9]{6})', 'i');
+            return rgb(body.match(property)[1]);
+        }
+        const paper = read('bg');
+        const panel = read('panel');
+        const colors = [read('fg'), read('muted'), read('link')];
+        const scope = id === 'dark'
+            ? ".markdown-workspace[data-reader-scheme='dark'] .markdown-paper"
+            : '.markdown-workspace[data-paper] .markdown-paper';
+        const search = rgb(ruleBody(scope).match(/--warning: (#[a-f0-9]{6})/i)[1]);
+        assert.ok(contrast(colors[0], paper) >= 7, id);
+        if (id === 'white') {
+            assert.deepEqual(paper, [255, 255, 255]);
+            assert.deepEqual(colors[0], [0, 0, 0]);
+        }
+        for (const color of colors) {
+            assert.ok(contrast(color, paper) >= 4.5, id);
+            assert.ok(contrast(color, panel) >= 4.5, id + ' side panels');
+        }
+        for (const mark of ZOTERO_ANNOTATION_COLORS) {
+            const marker = rgb(mark.value);
+            const fill = mixColors(marker, paper, 0.24);
+            for (const color of colors) {
+                assert.ok(contrast(color, fill) >= 4.5, id + ' ' + mark.name);
+            }
+            const searchOverMark = mixColors(search, fill, opacity);
+            const markOverSearch = mixColors(marker, mixColors(search, paper, opacity), 0.24);
+            assert.ok(contrast(colors[0], searchOverMark) >= 4.5, id + ' ' + mark.name);
+            assert.ok(contrast(colors[0], markOverSearch) >= 4.5, id + ' ' + mark.name);
+        }
+    }
+    assert.match(active, /, transparent\)/);
+});
+
 test('uses balanced typography for long-form Markdown', () => {
     const host = ruleBody(':host');
 
@@ -55,7 +120,7 @@ test('uses balanced typography for long-form Markdown', () => {
         '.markdown-snapshot-host,',
         '.markdown-editor-host > .cm-editor',
     ].join('\n'));
-    assert.match(sharedTypography, /font-weight:\s*400/);
+    assert.match(sharedTypography, /font-weight:\s*var\(--reader-font-weight,\s*400\)/);
     assert.match(sharedTypography, /font-kerning:\s*normal/);
     assert.match(sharedTypography, /font-optical-sizing:\s*auto/);
     assert.match(
@@ -883,7 +948,8 @@ test('keeps block-level comparison in one full-size reading surface', () => {
     assert.match(translation, /padding-inline:\s*18px 4px !important/);
     assert.match(translation, /box-shadow:\s*inset 3px 0 0/);
     assert.match(translation, /color:\s*var\(--reader-text\)/);
-    assert.match(translation, /background:\s*color-mix/);
+    assert.match(translation, /background:\s*var\(--paper-translation-fill, color-mix/);
+    assert.match(ruleBody("[data-paper='white']"), /--paper-translation-fill:\s*transparent/);
     assert.doesNotMatch(translation, /border-radius/);
     assert.match(boundary, /height:\s*0/);
     assert.match(boundary, /min-height:\s*0/);

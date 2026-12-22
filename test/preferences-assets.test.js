@@ -55,6 +55,8 @@ test('ships conversion, AI, cache preferences, and localized Markdown UI assets'
         /pref\("extensions\.mktero\.openCitationsAccessToken", ""\)/
     );
     assert.match(prefs, /pref\("extensions\.mktero\.readerFontSize", 18\)/);
+    assert.match(prefs, /pref\("extensions\.mktero\.readerFontWeight", "400"\)/);
+    assert.match(prefs, /pref\("extensions\.mktero\.readerTheme", "auto"\)/);
     assert.doesNotMatch(prefs, /extensions\.mktero\.aiEnabled/);
     assert.match(prefs, /pref\("extensions\.mktero\.aiProvider", "openai"\)/);
     assert.match(prefs, /pref\("extensions\.mktero\.aiProtocol", "openai-responses"\)/);
@@ -141,6 +143,8 @@ test('ships conversion, AI, cache preferences, and localized Markdown UI assets'
     assert.doesNotMatch(pane, /id="mktero-citation-section"/);
     assert.match(pane, /preference="extensions\.mktero\.readerFontSize"/);
     assert.match(pane, /preference="extensions\.mktero\.readerFont"/);
+    assert.match(pane, /preference="extensions\.mktero\.readerFontWeight"/);
+    assert.match(pane, /preference="extensions\.mktero\.readerTheme"/);
     assert.match(pane, /preference="extensions\.mktero\.readerSourcePeek"/);
     assert.match(pane, /preference="extensions\.mktero\.readerLineHeight"/);
     assert.match(pane, /preference="extensions\.mktero\.readerWidth"/);
@@ -362,7 +366,7 @@ test('keeps preference fields in an aligned responsive grid layout', async () =>
         (pane.match(
             /class="mktero-setting-row mktero-(?:field|reader-font)-row[^\"]*"/g
         ) || []).length,
-        21
+        23
     );
     assert.equal(
         (pane.match(
