@@ -23,6 +23,7 @@ export function openDiagnosticReportDialog({
     saveText,
     openIssue = null,
     returnFocus = null,
+    readerView = null,
 }) {
     pruneClosedDialogs();
     if (!document?.createElementNS || !parent?.appendChild) {
@@ -45,6 +46,7 @@ export function openDiagnosticReportDialog({
         copyText,
         saveText,
         openIssue,
+        readerView,
         returnFocus: returnFocus || activeElementWithin(parent, document),
     });
     openByParent.set(parent, dialog);
@@ -79,6 +81,7 @@ function createDialog({
     copyText,
     saveText,
     openIssue,
+    readerView,
     returnFocus,
 }) {
     const element = (tagName, attributes = {}, text = '') => {
@@ -279,6 +282,7 @@ function createDialog({
         if (closed) return;
         closed = true;
         generation += 1;
+        unbindTheme?.();
         openDialogs.delete(api);
         if (openByParent.get(parent) === api) openByParent.delete(parent);
         backdrop.remove();
@@ -370,6 +374,7 @@ function createDialog({
         next.focus?.();
     });
 
+    const unbindTheme = readerView?.bindDialogTheme(backdrop);
     parent.appendChild(backdrop);
     const api = {
         element: backdrop,
@@ -443,9 +448,7 @@ function removeStyle(document) {
     }
 }
 
-// The dialog lives in the Zotero main window, outside the Markdown shadow
-// root, so it defines its own palette instead of reading the reader's
-// variables, and every box sets its own sizing.
+// Outside a Markdown tab the report uses the Zotero window palette.
 const DIAGNOSTIC_DIALOG_STYLE = `
 .mktero-diagnostics-backdrop {
     --mktero-diag-surface: #e9edf1;
@@ -470,6 +473,17 @@ const DIAGNOSTIC_DIALOG_STYLE = `
         --mktero-diag-link: #8fb0ff;
         --mktero-diag-shadow: 0 8px 24px rgb(0 0 0 / 34%);
     }
+}
+.mktero-diagnostics-backdrop[data-reader-scheme] {
+    --mktero-diag-surface: var(--mktero-reader-surface);
+    --mktero-diag-raised: var(--mktero-reader-surface-raised);
+    --mktero-diag-border: var(--mktero-reader-border);
+    --mktero-diag-text: var(--mktero-reader-text);
+    --mktero-diag-muted: var(--mktero-reader-muted);
+    --mktero-diag-accent: var(--mktero-reader-accent);
+    --mktero-diag-accent-text: var(--mktero-reader-accent-contrast);
+    --mktero-diag-link: var(--mktero-reader-accent);
+    --mktero-diag-shadow: var(--mktero-reader-shadow-float);
 }
 .mktero-diagnostics-backdrop,
 .mktero-diagnostics-backdrop * {

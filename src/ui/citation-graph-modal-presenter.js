@@ -81,7 +81,7 @@ const MODAL_STYLES = `
 .citation-graph-modal-close:focus-visible {
     border-color: var(--mktero-modal-border, #cbd5e1);
     color: var(--mktero-modal-text, #202124);
-    background: rgb(100 116 139 / 10%);
+    background: var(--material-hover, rgb(100 116 139 / 10%));
 }
 
 .citation-graph-modal-close:focus-visible {
@@ -102,14 +102,32 @@ const MODAL_STYLES = `
 }
 
 @media (prefers-color-scheme: dark) {
-    .citation-graph-modal-dialog,
-    .citation-graph-modal-header {
+    :host {
         --mktero-modal-border: #424a55;
         --mktero-modal-surface: #24282e;
         --mktero-modal-text: #edf1f5;
         --mktero-modal-muted: #aab2bc;
         --mktero-modal-accent: #8fb4ff;
     }
+}
+
+:host([data-reader-scheme]) {
+    --mktero-modal-surface: var(--mktero-reader-surface-raised);
+    --mktero-modal-text: var(--mktero-reader-text);
+    --mktero-modal-muted: var(--mktero-reader-muted);
+    --mktero-modal-border: var(--mktero-reader-border);
+    --mktero-modal-accent: var(--mktero-reader-accent);
+    --material-background: var(--mktero-reader-surface-raised);
+    --material-toolbar: var(--mktero-reader-surface);
+    --material-sidebar: var(--mktero-reader-surface);
+    --material-menu: var(--mktero-reader-surface-raised);
+    --material-hover: color-mix(in srgb, var(--mktero-reader-accent) 10%, transparent);
+    --material-selected: color-mix(in srgb, var(--mktero-reader-accent) 16%, transparent);
+    --fill-primary: var(--mktero-reader-text);
+    --fill-secondary: var(--mktero-reader-muted);
+    --fill-quaternary: var(--mktero-reader-border);
+    --fill-quinary: var(--mktero-reader-border-subtle);
+    --accent-blue: var(--mktero-reader-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -152,8 +170,9 @@ export class CitationGraphModalPresenter {
         focusItemID,
         sourceItemID = focusItemID,
         forceRefresh = false,
+        readerTab = null,
     } = {}) {
-        const owner = this.zotero.getMainWindow?.();
+        const owner = readerTab?.owner ?? this.zotero.getMainWindow?.();
         if (!owner?.document?.createElementNS) {
             throw new Error(this.message('error.tabManagerUnavailable'));
         }
@@ -216,6 +235,7 @@ export class CitationGraphModalPresenter {
             owner,
             document,
             host,
+            unbindTheme: readerTab?.view.bindDialogTheme(host, () => view.draw()),
             backdrop,
             dialog,
             closeButton,
@@ -337,6 +357,7 @@ export class CitationGraphModalPresenter {
         const presentation = this.presentation;
         if (!presentation || presentation.closed) return;
         presentation.closed = true;
+        presentation.unbindTheme?.();
         presentation.controller?.abort?.();
         presentation.controller = null;
         presentation.owner.removeEventListener?.(

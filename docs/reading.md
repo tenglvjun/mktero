@@ -90,7 +90,7 @@ Open `Typography` (`Aa`) in the toolbar to choose:
 - Left alignment, the default, or justified body text.
 - `PDF source thumbnail`, on by default.
 
-The reader toolbar and both side panels use a slightly darker shade of the page color. Toolbar menus and the search box follow the reading theme too. Zotero's native sidebar and note editor follow Zotero's appearance. Figures and PDF crops keep their original colors.
+The reader toolbar and both side panels use a slightly darker shade of the page color. Toolbar menus, search, and dialogs opened from the reader follow the reading theme. These include the PDF parsing settings, problem report, citation graph, and print preview. The preview shows white paper to match the printed page. Zotero's native sidebar and note editor follow Zotero's appearance. Figures and PDF crops keep their original colors.
 
 Theme and weight apply immediately across open Markdown tabs and carry over to new ones. They work in the original, translation, bilingual view, and saved snapshots.
 

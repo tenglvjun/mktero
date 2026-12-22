@@ -254,7 +254,7 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
         // The diagnostics report overlays the sidebar. Dismiss it before
         // exercising the same pointer interactions as the public preview.
         await frame.locator('.preview-diagnostics').evaluate(panel => { panel.hidden = true; });
-        assert.equal(await frame.locator('.markdown-workspace').getAttribute('data-paper'), 'soft');
+        assert.equal(await frame.locator('.mktero-tab-view').getAttribute('data-paper'), 'soft');
         const clickOptions = { timeout: 3000 };
         await frame.getByRole('tab', { name: 'Annotations', exact: true }).click(clickOptions);
         await frame.getByRole('radio', { name: 'Translation: Simplified Chinese', exact: true }).click(clickOptions);
@@ -307,8 +307,8 @@ async function checkReadingAppearance(page) {
         if (await panel.isHidden()) await toggle.click({ timeout: 3000 });
     };
     const editor = page.locator('.markdown-editor');
-    const paper = () => page.locator('.markdown-workspace').getAttribute('data-paper');
-    const waitForPaper = id => page.locator(`.markdown-workspace[data-paper="${id}"]`)
+    const paper = () => page.locator('.mktero-tab-view').getAttribute('data-paper');
+    const waitForPaper = id => page.locator(`.mktero-tab-view[data-paper="${id}"]`)
         .waitFor({ timeout: 3000 });
     // Supply an empty Zotero note list just for the three-column checks.
     await page.evaluate(() => {

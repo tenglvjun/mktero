@@ -367,7 +367,7 @@
     min-width: 0;
     overflow: auto;
     padding: clamp(12px, 2vw, 24px);
-    background: var(--background);
+    background: var(--surface);
 }
 
 .mktero-print-preview-pages canvas {
@@ -1875,7 +1875,7 @@ main {
     min-height: 0;
 }
 
-/* The workspace and theme swatches share the same palettes. */
+/* The reader and theme swatches share the same palettes. */
 [data-paper='soft'] {
     --paper-bg: #fffdf9;
     --paper-panel: #f3f1ed;
@@ -1917,8 +1917,8 @@ main {
     --paper-link: #a9ceff;
 }
 
-/* The toolbar, menus, search box and side panels inherit the reading theme. */
-.markdown-workspace[data-paper] {
+/* Dialogs are siblings of the workspace inside the reader tab. */
+.mktero-tab-view[data-paper] {
     color-scheme: light;
     color: var(--paper-fg);
     --reader-background: var(--paper-bg);
@@ -1940,11 +1940,11 @@ main {
     --error-contrast: #ffffff;
 }
 
-.markdown-workspace[data-paper] .markdown-paper {
+.mktero-tab-view[data-paper] .markdown-paper {
     --surface: color-mix(in srgb, var(--paper-fg) 5%, var(--paper-bg));
 }
 
-.markdown-workspace[data-reader-scheme='dark'] {
+.mktero-tab-view[data-reader-scheme='dark'] {
     color-scheme: dark;
     --success: #67c587;
     --warning: #ffd27a;
@@ -1952,7 +1952,7 @@ main {
     --error-contrast: #321016;
 }
 
-.markdown-workspace[data-reader-scheme='dark'] :is(.markdown-paper img, img.markdown-outline-thumb) {
+.mktero-tab-view[data-reader-scheme='dark'] :is(.markdown-paper img, img.markdown-outline-thumb) {
     background-color: #f7f7f7;
 }
 
@@ -4418,7 +4418,7 @@ blockquote.mktero-note,
 }
 
 /* A top edge survives grayscale without competing with sync underlines. */
-.markdown-workspace:is([data-paper='white'], [data-paper='sepia'])
+.mktero-tab-view:is([data-paper='white'], [data-paper='sepia'])
     .cm-mktero-pdf-annotation--highlight:not(.cm-mktero-search-match) {
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--reader-text) 55%, transparent);
 }

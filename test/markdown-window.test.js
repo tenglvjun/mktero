@@ -4171,6 +4171,8 @@ test('previews the displayed Markdown and its sidebar before offering save or pr
             'loader-circle'
         );
         const dialog = shadow.querySelector('.mktero-print-preview[open]');
+        view.setReaderTheme('dark');
+        assert.equal(dialog.closest('[data-paper]')?.dataset.paper, 'dark');
         const action = name => dialog.querySelector(`[data-print-preview-action="${name}"]`);
         assert.equal(dialog.querySelector('.mktero-print-preview-message').textContent,
             'Preparing print preview…');
@@ -5019,7 +5021,7 @@ test('selects pure white and a heavier body in the open typography dialog', () =
         assert.equal(white.getAttribute('aria-checked'), 'true');
         assert.equal(white.getAttribute('tabindex'), '0');
         assert.equal(panel.hidden, false);
-        assert.equal(shadow.querySelector('.markdown-workspace').dataset.paper, 'white');
+        assert.equal(shadow.querySelector('.mktero-tab-view').dataset.paper, 'white');
         dispatchKeyboardEvent(white, 'ArrowRight');
         const selected = () => panel.querySelector('[data-reader-theme][aria-checked="true"]');
         assert.equal(selected().dataset.readerTheme, 'snow');
@@ -5155,20 +5157,20 @@ test('shares the resolved theme across the reading surface and both side panels'
         },
     });
     try {
-        const workspace = shadow.querySelector('.markdown-workspace');
+        const tab = shadow.querySelector('.mktero-tab-view');
         const initial = measures;
         for (const selector of ['.markdown-outline', '.markdown-paper', '.markdown-notes']) {
-            assert.equal(shadow.querySelector(selector).closest('[data-paper]'), workspace);
+            assert.equal(shadow.querySelector(selector).closest('[data-paper]'), tab);
         }
-        assert.equal(workspace.dataset.paper, 'white');
-        assert.equal(workspace.dataset.readerScheme, 'light');
+        assert.equal(tab.dataset.paper, 'white');
+        assert.equal(tab.dataset.readerScheme, 'light');
         view.setReaderTheme('auto');
-        assert.equal(workspace.dataset.paper, 'dark');
-        assert.equal(workspace.dataset.readerScheme, 'dark');
+        assert.equal(tab.dataset.paper, 'dark');
+        assert.equal(tab.dataset.readerScheme, 'dark');
         media.matches = false;
         media.dispatchEvent(new document.defaultView.Event('change'));
-        assert.equal(workspace.dataset.paper, 'soft');
-        assert.equal(workspace.dataset.readerScheme, 'light');
+        assert.equal(tab.dataset.paper, 'soft');
+        assert.equal(tab.dataset.readerScheme, 'light');
         assert.equal(view.readerTheme, 'auto');
         assert.equal(measures, initial);
         view.setReaderFontWeight('600');
@@ -5178,7 +5180,7 @@ test('shares the resolved theme across the reading surface and both side panels'
         view.destroy();
         media.matches = true;
         media.dispatchEvent(new document.defaultView.Event('change'));
-        assert.equal(workspace.dataset.paper, 'soft');
+        assert.equal(tab.dataset.paper, 'soft');
     }
     finally {
         document.defaultView.matchMedia = originalMatchMedia;
@@ -13641,6 +13643,8 @@ test('per-PDF settings use reader pickers and a switch with reversible draft cha
     const model = field('modelVersion');
     const language = field('language');
     const ocr = field('isOCR');
+    view.setReaderTheme('sepia');
+    assert.equal(ocr.closest('[data-paper]')?.dataset.paper, 'sepia');
     assert.equal(panel.querySelectorAll('select, input[type="checkbox"]').length, 0);
     for (const input of [scope, model, language]) {
         assert.equal(input.className, shadow.querySelector('#mktero-reader-font-family').className);

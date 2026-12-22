@@ -231,6 +231,10 @@ const ADD_TO_NOTE_ERROR_KEYS = new Map([
     [NOTE_SELECTION_NOT_LOCATED, 'notes.addToNoteNotLocated'],
 ]);
 const SOURCE_PEEK_DELAY_MS = 80;
+const DIALOG_THEME_PROPERTIES = [
+    'surface', 'surface-raised', 'text', 'muted', 'border', 'border-subtle',
+    'accent', 'accent-contrast', 'warning', 'shadow-float',
+];
 // Reading-pane width at or below which the Save and export button folds into
 // the document actions menu. Measured in the reader preview: with the button,
 // the English toolbar needs about 651px when the translated tab shows a long
@@ -455,6 +459,7 @@ class MarkdownTabView {
         this.onReaderFontSizeChange = onReaderFontSizeChange;
         this.readerFontWeight = normalizeMarkdownReaderFontWeight(readerFontWeight);
         this.readerTheme = normalizeMarkdownReaderTheme(readerTheme);
+        this.dialogThemeListeners = new Set();
         this.onReaderFontWeightChange = onReaderFontWeightChange;
         this.onReaderThemeChange = onReaderThemeChange;
         this.readerLineHeight = normalizeMarkdownReaderLineHeight(
@@ -1239,6 +1244,7 @@ class MarkdownTabView {
             this.zotero?.logError?.(error);
         }
         this.destroyed = true;
+        this.dialogThemeListeners.clear();
         this.printPreview?.close({ restoreFocus: false });
         this.onNativeSidebarChange = null;
         this.cancelReadingSurfaceFocus();
@@ -5460,12 +5466,39 @@ class MarkdownTabView {
             = this.readerFontSize >= MAX_READER_FONT_SIZE;
     }
 
+    // Window-level dialogs sit outside this tab's shadow root. Copy only the
+    // resolved palette to each dialog so Zotero and other tabs keep their own.
+    bindDialogTheme(target, onChange) {
+        const { view } = this.elements;
+        const sync = () => {
+            const style = this.ownerWindow.getComputedStyle(view);
+            target.dataset.readerScheme = view.dataset.readerScheme;
+            target.style.colorScheme = view.dataset.readerScheme;
+            for (const name of DIALOG_THEME_PROPERTIES) {
+                target.style.setProperty(
+                    '--mktero-reader-' + name,
+                    style.getPropertyValue('--' + name)
+                );
+            }
+        };
+        sync();
+        const update = () => {
+            sync();
+            onChange?.();
+        };
+        this.dialogThemeListeners.add(update);
+        return () => this.dialogThemeListeners.delete(update);
+    }
+
     syncReaderPaper() {
         const dark = Boolean(this.readerDarkMedia?.matches);
         const id = resolveMarkdownReaderTheme(this.readerTheme, dark);
-        const { workspace } = this.elements;
-        workspace.dataset.paper = id;
-        workspace.dataset.readerScheme = id === 'dark' ? 'dark' : 'light';
+        const { view } = this.elements;
+        if (view.dataset.paper !== id) {
+            view.dataset.paper = id;
+            view.dataset.readerScheme = id === 'dark' ? 'dark' : 'light';
+            for (const sync of this.dialogThemeListeners) sync();
+        }
         const auto = this.elements.readerThemeGroup?.querySelector(
             '[data-reader-theme="auto"] .markdown-theme-swatch'
         );

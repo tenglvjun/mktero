@@ -1648,8 +1648,11 @@ async function openCitationGraph(itemID, { forceRefresh = false } = {}) {
     if (!runtime.citationLibrary || !runtime.citationPresenter) {
         throw new Error(runtimeTranslate('graph.loadFailed'));
     }
+    const readerTab = runtime.presenter?.getForSourceItem(itemID);
     const origin = await runtime.citationLibrary.resolveGraphOrigin(itemID);
+    if (readerTab?.closed || !runtime.citationPresenter) return;
     return runtime.citationPresenter.open({
+        readerTab,
         libraryID: origin.libraryID,
         focusItemID: origin.itemID,
         sourceItemID: itemID,
@@ -2784,7 +2787,7 @@ async function openSavedMarkdownNote(noteID) {
             runtime.cacheLifecycle?.retry();
         },
         onOpenSettings: () => openMinerUPreferences(Zotero),
-        onReportProblem: reportProblemForItem(sourceItem?.id ?? null),
+        onReportProblem: reportProblemForItem(sourceItem?.id ?? null, noteID),
         ...createSavedMarkdownActions(noteID, sourceItem),
     });
     try {
@@ -5778,6 +5781,9 @@ function registerDiagnosticMenu(window) {
         translate: runtimeTranslate,
         onCommand: () => openDiagnosticReport(window, {
             source: DIAGNOSTIC_SOURCES.HELP_MENU,
+            readerView: runtime.presenter?.list().find(tab => (
+                tab.owner === window && tab.tabID === window.Zotero_Tabs?.selectedID
+            ))?.view,
             itemID: selectedDiagnosticItemID({
                 zotero: Zotero,
                 window,
@@ -5807,6 +5813,7 @@ function openDiagnosticReport(ownerWindow, {
     source = DIAGNOSTIC_SOURCES.HELP_MENU,
     itemID = null,
     returnFocus = null,
+    readerView = null,
 } = {}) {
     const document = ownerWindow?.document;
     const parent = document?.documentElement;
@@ -5818,6 +5825,7 @@ function openDiagnosticReport(ownerWindow, {
         parent,
         translate: runtimeTranslate,
         returnFocus,
+        readerView,
         buildReport: input => buildDiagnosticPackage(input, {
             source,
             context,
@@ -5836,11 +5844,13 @@ function openDiagnosticReport(ownerWindow, {
     });
 }
 
-function reportProblemForItem(itemID) {
-    return ({ source, returnFocus } = {}) => openDiagnosticReport(
-        Zotero.getMainWindow?.(),
-        { source, itemID, returnFocus }
-    );
+function reportProblemForItem(itemID, documentID = itemID) {
+    return ({ source, returnFocus } = {}) => {
+        const tab = runtime.presenter?.get(documentID);
+        return openDiagnosticReport(tab?.owner ?? Zotero.getMainWindow?.(), {
+            source, itemID, returnFocus, readerView: tab?.view,
+        });
+    };
 }
 
 async function buildDiagnosticPackage(input, { source, context, failure }) {
