@@ -828,10 +828,10 @@ async function checkAnnotationTools(page, useTouch) {
             )),
         };
     });
-    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
+    const touch = (type, x, y, radius = 5) => cdp.send('Input.dispatchTouchEvent', {
         type,
         touchPoints: type === 'touchEnd' || type === 'touchCancel'
-            ? [] : [{ x, y, id: 1, radiusX: 5, radiusY: 5 }],
+            ? [] : [{ x, y, id: 1, radiusX: radius, radiusY: radius }],
     });
     const samples = [
         ['highlight', 'Rule-based methods', false],
@@ -893,13 +893,16 @@ async function checkAnnotationTools(page, useTouch) {
             const root = window.__mkteroPreview.view.host.shadowRoot;
             const port = root.querySelector('.cm-scroller').getBoundingClientRect();
             const column = root.querySelector('.cm-content').getBoundingClientRect();
-            return { x: (port.left + column.left) / 2, y: port.top + port.height * 0.7 };
+            return { left: (port.left + column.left) / 2, right: column.right + 6, y: port.top + port.height * 0.7 };
         });
-        await touch('touchStart', edge.x, edge.y);
-        for (let i = 1; i <= 10; i++) await touch('touchMove', edge.x, edge.y - i * 13);
-        await touch('touchEnd');
-        await page.waitForFunction(top => window.__mkteroPreview.view.host.shadowRoot
-            .querySelector('.cm-scroller').scrollTop > top + 20, before.top, { timeout: 2000 });
+        for (const [x, dx, radius] of [[edge.right, -4, 18], [edge.left, 0, 5]]) {
+            const { top } = await read();
+            await touch('touchStart', x, edge.y, radius);
+            for (let i = 1; i <= 10; i++) await touch('touchMove', x + i * dx, edge.y - i * 13, radius);
+            await touch('touchEnd');
+            await page.waitForFunction(start => window.__mkteroPreview.view.host.shadowRoot
+                .querySelector('.cm-scroller').scrollTop > start + 20, top, { timeout: 2000 });
+        }
         assert.deepEqual((await read()).rows, before.rows);
         await cdp.detach();
     }

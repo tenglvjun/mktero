@@ -53,16 +53,32 @@ export function createAnnotationToolController({
             && pointerTouchesRect(event, view.coordsForChar(index), tolerance));
     }
 
+    // A wide contact can target a neighboring line with touch-action: none
+    // even when its center is in the margin. Normal scroller hits pan natively.
+    function retargetedMargin(event) {
+        if (event.pointerType !== 'touch') return false;
+        const target = event.target.closest?.('.cm-line');
+        if (!target || target.matches(TRANSLATED_LINE)) return false;
+        const bounds = content.getBoundingClientRect();
+        return (event.clientX < bounds.left || event.clientX >= bounds.right)
+            && pointerTouchesRect(event, view.scrollDOM.getBoundingClientRect());
+    }
+
     function begin(event) {
         if (event.pointerId === secondPointer || !acceptsPress(event)) return;
         const tool = getTool();
         if (!isPDFTextAnnotationType(tool)) return;
-        const line = textLineAt(event);
-        if (!line || line.matches(TRANSLATED_LINE)) return;
-        const start = resolvePointerSelectionPoint(view, event);
-        if (!start || !withinSource(getSourceRanges(), start.pos, start.pos)) return;
+        const margin = retargetedMargin(event);
+        let anchor = null;
+        if (!margin) {
+            const line = textLineAt(event);
+            if (!line || line.matches(TRANSLATED_LINE)) return;
+            const start = resolvePointerSelectionPoint(view, event);
+            if (!start || !withinSource(getSourceRanges(), start.pos, start.pos)) return;
+            anchor = start.pos;
+        }
         event.preventDefault();
-        if (!touchesText(event, start.pos)) {
+        if (!margin && !touchesText(event, anchor)) {
             // Don't let a compatibility mouse drag open the ordinary popup.
             cancelledPointer = event.pointerId;
             return;
@@ -70,9 +86,10 @@ export function createAnnotationToolController({
         drag = {
             pointerId: event.pointerId, pointerType: event.pointerType,
             x: event.clientX, y: event.clientY, threshold: event.pointerType === 'touch' ? 6 : 3,
-            tool, doc: view.state.doc, anchor: start.pos, preview: null, moved: false,
+            tool, doc: view.state.doc, anchor, preview: null, moved: false,
+            marginScrollTop: margin ? view.scrollDOM.scrollTop : null,
         };
-        onStart();
+        if (!margin) onStart();
     }
 
     function stop() {
@@ -112,8 +129,15 @@ export function createAnnotationToolController({
             cancel();
             return false;
         }
+        if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < drag.threshold) {
+            return false;
+        }
+        if (drag.marginScrollTop !== null) {
+            drag.moved = true;
+            view.scrollDOM.scrollTop = drag.marginScrollTop + drag.y - event.clientY;
+            return false;
+        }
         if (!drag.moved) {
-            if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < drag.threshold) return false;
             drag.moved = true;
             view.focus();
             if (!drag) return false;
@@ -149,7 +173,8 @@ export function createAnnotationToolController({
     function move(event) {
         if (drag?.pointerId !== event.pointerId) return;
         // A pointer can enter and leave a translation within one paint frame.
-        if (getSourceRanges() && elementAtPointer(view, event)?.closest(TRANSLATED_LINE)) {
+        if (drag.marginScrollTop === null && getSourceRanges()
+            && elementAtPointer(view, event)?.closest(TRANSLATED_LINE)) {
             cancel();
             onInvalidRange();
             return;

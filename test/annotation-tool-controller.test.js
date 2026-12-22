@@ -128,6 +128,28 @@ test('rejects presses and releases in the empty space after a short line', t => 
     assert.deepEqual(commits, []);
 });
 
+test('a wide contact retargeted from the margin to a line only scrolls, even when it moves into text', t => {
+    const { view, line, send, commits } = setup(t);
+    const win = line.ownerDocument.defaultView;
+    const port = line.ownerDocument.createElement('div');
+    port.getBoundingClientRect = () => ({ left: -24, right: 184, top: 0, bottom: 24, width: 208, height: 24 });
+    view.scrollDOM = port;
+    port.scrollTop = 100;
+    for (const x of [-8, 168]) {
+        const start = port.scrollTop;
+        send('pointerdown', x);
+        line.dispatchEvent(new win.PointerEvent('pointermove', {
+            bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 80, clientY: 2,
+        }));
+        line.dispatchEvent(new win.PointerEvent('pointerup', {
+            bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 80, clientY: 2, button: 0,
+        }));
+        assert.equal(port.scrollTop, start + 10);
+        assert.ok(view.state.selection.main.empty);
+        assert.equal(commits.length, 0);
+    }
+});
+
 test('a translated line crossed between frames cancels the entire gesture', t => {
     const { line, send, commits, rejected } = setup(t, [{ from: 0, to: 5 }]);
     send('pointerdown', 10);
