@@ -1358,7 +1358,7 @@ export function createInlineRenderingExtension({
         blockHeightRecorder(context.blockHeights),
         Prec.highest(EditorView.domEventHandlers({
             mouseover(event, view) {
-                if (selectionActionsLocked(context)) return false;
+                if (selectionActionsLocked(context) || isHoverLocked()) return false;
                 const interaction = referenceInteraction(event, view, context);
                 if (!interaction?.hoverPreview) interaction?.open();
                 return false;

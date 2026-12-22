@@ -1338,6 +1338,7 @@ class MarkdownTabView {
         if (this.destroyed || !this.elements?.actionStatus) return;
         this.setDocumentActionStatus(messageKey || 'annotation.actionFailed', {
             dismissAfter: true,
+            toolHint: Boolean(this.annotationTool),
         });
     }
 
@@ -1454,7 +1455,9 @@ class MarkdownTabView {
         const createAnnotation = this.model.onCreateMarkdownAnnotation;
         const feedback = selectionContext?.rangesAreSource === true
             ? { itemID, localID: null, key: null, skipped: selectionContext.skippedBlockCount || 0 } : null;
-        if (feedback || this.translatedAnnotationFeedback) this.clearDocumentActionStatus();
+        if (feedback || this.translatedAnnotationFeedback || this.elements.actionStatus.hasAttribute('data-tool-hint')) {
+            this.clearDocumentActionStatus();
+        }
         this.translatedAnnotationFeedback = feedback;
         let saved;
         try {
@@ -5183,10 +5186,11 @@ class MarkdownTabView {
         }
     }
 
-    setDocumentActionStatus(key, { dismissAfter = false, translatedAnnotation = null } = {}) {
+    setDocumentActionStatus(key, { dismissAfter = false, translatedAnnotation = null, toolHint = false } = {}) {
         this.clearDocumentActionStatus();
         this.translatedAnnotationFeedback = translatedAnnotation;
-        if (translatedAnnotation) this.elements.actionStatus.setAttribute('data-annotation-feedback', 'true');
+        if (translatedAnnotation || toolHint) this.elements.actionStatus.setAttribute('data-annotation-feedback', 'true');
+        if (toolHint) this.elements.actionStatus.setAttribute('data-tool-hint', key);
         const status = this.t(key);
         this.elements.actionStatus.textContent = translatedAnnotation?.skipped
             ? this.t('annotation.translatedPartialSave', {
@@ -6614,9 +6618,8 @@ class MarkdownTabView {
             button.setAttribute('title', this.t(key));
             button.setAttribute('aria-description', this.t('annotation.toolHint'));
         }
-        if (this.elements.actionStatus.hasAttribute('data-tool-hint')) {
-            this.elements.actionStatus.textContent = this.t('annotation.toolHint');
-        }
+        const hint = this.elements.actionStatus.getAttribute('data-tool-hint');
+        if (hint) this.elements.actionStatus.textContent = this.t(hint);
         this.host.setAttribute('aria-label', this.t('viewer.label'));
         this.elements.progressHeadingLabel.textContent = this.t('loading.progress');
         this.elements.editorSection.setAttribute(
@@ -6998,9 +7001,7 @@ class MarkdownTabView {
             button.setAttribute('aria-pressed', String(button.dataset.annotationToolButton === next));
         }
         if (next && actionStatus.hidden && !this.translatedAnnotationFeedback) {
-            this.setDocumentActionStatus('annotation.toolHint', { dismissAfter: true });
-            actionStatus.setAttribute('data-annotation-feedback', 'true');
-            actionStatus.setAttribute('data-tool-hint', 'true');
+            this.setDocumentActionStatus('annotation.toolHint', { dismissAfter: true, toolHint: true });
         }
         else if (!next && actionStatus.hasAttribute('data-tool-hint')) {
             this.clearDocumentActionStatus();
