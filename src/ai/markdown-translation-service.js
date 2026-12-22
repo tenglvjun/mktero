@@ -73,6 +73,9 @@ export class MarkdownTranslationService {
         createCacheKey = defaultCreateCacheKey,
         createAbortController = createRuntimeAbortController,
         createSessionId = createRandomSessionId,
+        setTimer = globalThis.setTimeout,
+        clearTimer = globalThis.clearTimeout,
+        now = Date.now,
         onCacheError = () => {},
     }) {
         if (typeof aiGateway?.generateText !== 'function') {
@@ -96,6 +99,7 @@ export class MarkdownTranslationService {
         this.createCacheKey = createCacheKey;
         this.createAbortController = createAbortController;
         this.createSessionId = createSessionId;
+        this.timers = { setTimer, clearTimer, now };
         this.onCacheError = onCacheError;
     }
 
@@ -340,6 +344,9 @@ export class MarkdownTranslationService {
         markdown,
         signal,
         onProgress,
+        onSnapshot,
+        onCheckpoint,
+        priorityOffset,
         alignmentBlockID,
         scope,
         retryBlockIDs = null,
@@ -459,79 +466,99 @@ export class MarkdownTranslationService {
                 requestBlocks
             );
             const batches = sections.flatMap(createUnitTranslationBatches);
-            const {
-                translations: requestedTranslations,
-                failures,
-                model,
-                usage,
-            } =
-                await requestDocumentTranslationBatches({
+            prioritizeReadingBatch(batches, priorityOffset);
+            const identity = {
+                translationKey,
+                documentKey: normalizedDocumentKey,
+                sourceMarkdown: source,
+                cacheHit: false,
+            };
+            const sourceBlocks = createTranslationSourceBlocks(translatableBlocks);
+            const buildResult = (translations, failures, model) => {
+                const { attemptFailures, ...coverage } = mergeTranslationCoverage(
+                    translatableBlocks, baseline, translations, failures,
+                    Boolean(allowedIDs || forceRetranslate && baseline?.partial)
+                );
+                const views = buildDocumentTranslationViews(
+                    source, blocks, coverage.blocks, figureMap, settings.targetLanguage
+                );
+                const value = {
+                    ...views,
+                    ...coverage,
+                    sourceBlocks,
+                    settingsIdentity,
+                    model: String(model || settings.model),
+                    targetLanguage: settings.targetLanguage,
+                    promptVersion: TRANSLATION_PROMPT_VERSION,
+                    translationProfile: TRANSLATION_PROFILE_ID,
+                };
+                return { value, attemptFailures };
+            };
+            let cacheStatus = cached?.partial ? 'partial'
+                : cached ? 'complete' : 'missing';
+            let cacheWriteFailed = Boolean(this.cache?.putTranslation && !translationKey);
+            const save = async value => {
+                try {
+                    await this.cache.putTranslation(normalizedDocumentKey, translationKey, value, { signal });
+                    cacheStatus = value.partial ? 'partial' : 'complete';
+                    cacheWriteFailed = false;
+                }
+                catch (error) {
+                    if (signal?.aborted) return;
+                    this.onCacheError(error);
+                    cacheWriteFailed = true;
+                }
+            };
+            const canSave = translationKey && this.cache?.putTranslation;
+            const completeBaseline = cached && !cached.partial || visible && !visible.partial;
+            const keepReading = forceRetranslate && existingTranslation?.status === 'ready';
+            const snapshots = typeof onSnapshot === 'function' && batches.length > 1
+                && !completeBaseline && !keepReading
+                ? createTranslationSnapshots({
+                    ...this.timers,
+                    signal,
+                    total: requestedIDs.size,
+                    publish: (translations, failures) => {
+                        const { value } = buildResult(translations, failures);
+                        if (!value.partial || !value.completedBlocks) return null;
+                        onSnapshot({ ...identity, ...value, cacheStatus, cacheWriteFailed });
+                        return value;
+                    },
+                    checkpoint: canSave ? async value => {
+                        await save(value);
+                        if (!signal?.aborted) onCheckpoint?.({ cacheStatus, cacheWriteFailed });
+                    } : null,
+                }) : null;
+            let requested;
+            try {
+                requested = await requestDocumentTranslationBatches({
                     aiGateway: this.aiGateway,
                     settings,
                     batches,
                     sessionId: this.createSessionId(),
                     signal,
                     onProgress: progress,
+                    onValidatedBatch: snapshots?.accept,
                     createAbortController: this.createAbortController,
                     initialCompletedBlocks: retainedCompletedBlocks,
                     progressTotalBlocks: translatableBlocks.length,
                 });
-            const { attemptFailures, ...coverage } = mergeTranslationCoverage(
-                translatableBlocks, baseline, requestedTranslations, failures,
-                Boolean(allowedIDs || forceRetranslate && baseline?.partial)
-            );
-            const translations = coverage.blocks;
-            const views =
-                buildDocumentTranslationViews(
-                    source,
-                    blocks,
-                    translations,
-                    figureMap,
-                    settings.targetLanguage
-                );
-            const value = {
-                ...views,
-                ...coverage,
-                sourceBlocks: createTranslationSourceBlocks(translatableBlocks),
-                settingsIdentity,
-                model: String(model || settings.model),
-                targetLanguage: settings.targetLanguage,
-                promptVersion: TRANSLATION_PROMPT_VERSION,
-                translationProfile: TRANSLATION_PROFILE_ID,
-            };
-            throwIfDocumentAborted(signal);
-            let cacheStatus = cached?.partial ? 'partial'
-                : cached ? 'complete' : 'missing';
-            let cacheWriteFailed = Boolean(this.cache?.putTranslation && !translationKey);
-            const preservesCompleteCache = value.partial
-                && (
-                    cached && !cached.partial
-                    || visible && !visible.partial
-                );
-            if (translationKey
-                && this.cache?.putTranslation
-                && !preservesCompleteCache) {
-                try {
-                    await this.cache.putTranslation(normalizedDocumentKey, translationKey, value, { signal });
-                    cacheStatus = value.partial ? 'partial' : 'complete';
-                }
-                catch (error) {
-                    this.onCacheError(error);
-                    cacheWriteFailed = true;
-                }
             }
+            finally {
+                if (snapshots) await snapshots.finish(!requested);
+            }
+            const { translations: requestedTranslations, failures, model, usage } = requested;
+            const { value, attemptFailures } = buildResult(requestedTranslations, failures, model);
+            throwIfDocumentAborted(signal);
+            if (canSave && !(value.partial && completeBaseline)) await save(value);
             throwIfDocumentAborted(signal);
             progress('complete', {
-                completed: coverage.completedBlocks,
+                completed: value.completedBlocks,
                 total: translatableBlocks.length,
             });
             const result = {
+                ...identity,
                 ...value,
-                translationKey,
-                documentKey: normalizedDocumentKey,
-                sourceMarkdown: source,
-                settingsIdentity,
-                cacheHit: false,
                 cacheStatus,
                 ...(cacheWriteFailed ? { cacheWriteFailed } : {}),
                 ...(attemptFailures ? { attemptFailures } : {}),
@@ -991,6 +1018,81 @@ function collectUnitResponse(blocks, plans, entries, response, targetLanguage) {
     return { translations, failures };
 }
 
+function prioritizeReadingBatch(batches, offset) {
+    if (!Number.isSafeInteger(offset)) return;
+    const index = batches.findIndex(batch => batch.translatableBlocks.some(block => (
+        block.from <= offset && offset < block.to
+    )));
+    if (index <= 0) return;
+    const [current] = batches.splice(index, 1);
+    batches.unshift(current);
+}
+
+function createTranslationSnapshots({ signal, total, publish, checkpoint, setTimer, clearTimer, now }) {
+    // Each block belongs to one batch. The coverage merge restores source order.
+    const translations = [];
+    const failures = [];
+    let lastPublished = -Infinity;
+    let lastSaved = -Infinity;
+    let publishTimer = null;
+    let saveTimer = null;
+    let pending = null;
+    let writing = null;
+    let finished = false;
+
+    function savePending() {
+        if (!pending || writing || saveTimer !== null || finished || signal?.aborted) return;
+        const delay = 2000 - (now() - lastSaved);
+        if (delay > 0) {
+            saveTimer = setTimer(() => {
+                saveTimer = null;
+                savePending();
+            }, delay);
+            return;
+        }
+        lastSaved = now();
+        writing = checkpoint(pending).finally(() => {
+            writing = null;
+            savePending();
+        });
+        pending = null;
+    }
+
+    function flush() {
+        publishTimer = null;
+        if (finished || signal?.aborted || translations.length >= total) return;
+        lastPublished = now();
+        const snapshot = publish(translations, failures);
+        if (snapshot && checkpoint) {
+            pending = snapshot;
+            savePending();
+        }
+    }
+
+    function accept(batch) {
+        translations.push(...batch.translations);
+        failures.push(...batch.failures);
+        if (translations.length === failures.length || translations.length >= total || publishTimer !== null) return;
+        const delay = 500 - (now() - lastPublished);
+        if (delay <= 0) flush();
+        else publishTimer = setTimer(flush, delay);
+    }
+
+    async function finish(failed) {
+        if (publishTimer !== null) {
+            clearTimer(publishTimer);
+            if (failed) flush();
+        }
+        finished = true;
+        if (saveTimer !== null) clearTimer(saveTimer);
+        // The final write replaces every queued snapshot, but must follow the
+        // one already in progress under this document's translation lock.
+        await writing;
+    }
+
+    return { accept, finish };
+}
+
 async function requestDocumentTranslationBatches({
     aiGateway,
     settings,
@@ -998,6 +1100,7 @@ async function requestDocumentTranslationBatches({
     sessionId,
     signal,
     onProgress,
+    onValidatedBatch,
     createAbortController,
     initialCompletedBlocks = 0,
     progressTotalBlocks,
@@ -1046,6 +1149,8 @@ async function requestDocumentTranslationBatches({
                     signal: controller.signal,
                     onProgress,
                 });
+                throwIfDocumentAborted(controller.signal);
+                onValidatedBatch?.(result);
                 batchResults[index] = {
                     results: result.results,
                     translations: result.translations,

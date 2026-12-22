@@ -3514,7 +3514,7 @@ function createCompatibleCacheService(cached) {
     return { service, cacheErrors };
 }
 
-function scopeFixture() {
+function scopeFixture(options = {}) {
     const sent = [];
     const records = new Map();
     const settings = { ...SETTINGS, streaming: false };
@@ -3532,8 +3532,12 @@ function scopeFixture() {
                 return { text: translateBatchRequest(payload, text => text.replace('Method', '方法')) };
             },
         },
+        setTimer: setTimeout,
+        clearTimer: clearTimeout,
+        now: Date.now,
+        ...options,
     });
-    return { service, sent, settings };
+    return { service, sent, settings, records };
 }
 
 test('child, parent, repeat and finish send 3, 3, 0 and 18 entries', async () => {
@@ -3764,4 +3768,252 @@ test('an explicit section retry on a synced translation preserves the other sect
     assert.ok(format.encode(result));
     // The local provider record can only claim blocks that provider translated.
     assert.equal((await service.getCachedDocumentTranslation(doc)).completedBlocks, 2);
+});
+
+function batchDocument(count = 10) {
+    return {
+        documentKey: 'e'.repeat(64),
+        markdown: Array.from({ length: count }, (_, i) => 'Paragraph ' + i + '.').join('\n\n'),
+    };
+}
+
+test('shows the verified first batch while the last batch is held', { timeout: 5000 }, async () => {
+    const { service } = scopeFixture();
+    const doc = batchDocument();
+    const gate = deferred();
+    const started = deferred();
+    const snapshots = [];
+    const order = [];
+    service.aiGateway.generateText = async ({ messages }) => {
+        const payload = messages[1].content;
+        const last = payload.includes('Paragraph 9.');
+        order.push(last);
+        if (!last) {
+            started.resolve();
+            await gate.promise;
+        }
+        return { text: translateBatchRequest(payload, text => text.replace('Paragraph', '段落')) };
+    };
+    const task = service.translateDocument({
+        ...doc, priorityOffset: doc.markdown.indexOf('Paragraph 9.'),
+        onSnapshot: result => snapshots.push(result),
+    });
+    try {
+        await started.promise;
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(order[0], true);
+        assert.equal(snapshots[0].completedBlocks, 2);
+        assert.equal(snapshots[0].partial, true);
+        assert.deepEqual(snapshots[0].failedBlocks, []);
+        assert.match(snapshots[0].translatedMarkdown, /段落 9/);
+        assert.equal(snapshots[0].untranslatedBlockIDs.length, 8);
+        assert.equal(snapshots[0].comparisonMarkdown.split('Paragraph 0.').length, 2);
+        assert.equal(snapshots[0].sourceMarkdown, doc.markdown);
+    }
+    finally {
+        gate.resolve();
+        await task;
+    }
+    const final = await task;
+    assert.equal(snapshots.length, 1);
+    assert.equal(final.completedBlocks, 10);
+    assert.ok(final.translatedMarkdown.indexOf('段落 0') < final.translatedMarkdown.indexOf('段落 9'));
+});
+
+test('cancelling after a checkpoint leaves only the tail to request', { timeout: 5000 }, async () => {
+    const { service, records } = scopeFixture();
+    const doc = batchDocument();
+    const saved = deferred();
+    const hold = deferred();
+    const controller = new AbortController();
+    const send = service.aiGateway.generateText;
+    service.cache.putTranslation = async (key, id, value) => {
+        records.set(id, structuredClone(value));
+        if (value.partial) saved.resolve();
+    };
+    service.aiGateway.generateText = async request => {
+        if (request.messages[1].content.includes('Paragraph 9.')) await hold.promise;
+        return send(request);
+    };
+    const task = service.translateDocument({ ...doc, signal: controller.signal, onSnapshot() {} });
+    await saved.promise;
+    controller.abort();
+    hold.resolve();
+    await assert.rejects(task, { name: 'AbortError' });
+    const cached = await service.getCachedDocumentTranslation(doc);
+    assert.equal(cached.completedBlocks, 8);
+    const resumed = [];
+    service.aiGateway.generateText = request => {
+        resumed.push(...parseTranslationRequest(request.messages[1].content));
+        return send(request);
+    };
+    assert.equal((await service.translateDocument(doc)).completedBlocks, 10);
+    assert.equal(resumed.length, 2);
+});
+
+test('coalesces validated batches and saves the latest progress during a slow tail', { timeout: 5000 }, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+    const { service } = scopeFixture();
+    const doc = batchDocument(40);
+    const pending = Array.from({ length: 5 }, () => deferred());
+    const snapshots = [];
+    const writes = [];
+    const send = service.aiGateway.generateText;
+    let index = 0;
+    service.aiGateway.generateText = async request => {
+        await pending[index++].promise;
+        return send(request);
+    };
+    service.cache.putTranslation = async (key, id, value) => { writes.push(value.completedBlocks); };
+    const task = service.translateDocument({ ...doc, onSnapshot: result => snapshots.push(result.completedBlocks) });
+    const tick = async ms => {
+        t.mock.timers.tick(ms);
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    try {
+        pending[2].resolve();
+        await tick(0);
+        assert.deepEqual(snapshots, [8]);
+        assert.deepEqual(writes, [8]);
+        pending[0].resolve();
+        pending[3].resolve();
+        await tick(499);
+        assert.deepEqual(snapshots, [8]);
+        await tick(1);
+        assert.deepEqual(snapshots, [8, 24]);
+        pending[1].resolve();
+        await tick(500);
+        assert.deepEqual(snapshots, [8, 24, 32]);
+        assert.deepEqual(writes, [8]);
+        await tick(1000);
+        assert.deepEqual(writes, [8, 32]);
+    }
+    finally {
+        for (const gate of pending) gate.resolve();
+        await task;
+    }
+    await tick(5000);
+    assert.deepEqual(snapshots, [8, 24, 32]);
+    assert.deepEqual(writes, [8, 32, 40]);
+});
+
+test('the final write waits for a slow checkpoint and a complete retry stays readable', { timeout: 5000 }, async () => {
+    const { service } = scopeFixture();
+    const doc = batchDocument();
+    const writes = [];
+    const writing = deferred();
+    const gate = deferred();
+    const save = service.cache.putTranslation;
+    service.cache.putTranslation = async (key, id, value) => {
+        writes.push(value.completedBlocks);
+        if (value.partial) {
+            writing.resolve();
+            await gate.promise;
+        }
+        await save(key, id, value);
+    };
+    const task = service.translateDocument({ ...doc, onSnapshot() {} });
+    await writing.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(writes, [8]);
+    gate.resolve();
+    const complete = await task;
+    assert.deepEqual(writes, [8, 10]);
+    assert.equal((await service.getCachedDocumentTranslation(doc)).partial, false);
+    const send = service.aiGateway.generateText;
+    service.aiGateway.generateText = async request => {
+        if (request.messages[1].content.includes('Paragraph 9.')) {
+            throw Object.assign(new Error('offline'), { code: 'AI_NETWORK_ERROR' });
+        }
+        return send(request);
+    };
+    await assert.rejects(service.translateDocument({
+        ...doc, existingTranslation: complete, forceRetranslate: true, onSnapshot: assert.fail,
+    }), { code: 'AI_NETWORK_ERROR' });
+    assert.deepEqual(writes, [8, 10]);
+    assert.equal((await service.getCachedDocumentTranslation(doc)).completedBlocks, 10);
+});
+
+test('a failed checkpoint leaves blocks readable and the final save retries', async () => {
+    const errors = [];
+    const { service, records } = scopeFixture({ onCacheError: error => errors.push(error) });
+    const save = service.cache.putTranslation;
+    service.cache.putTranslation = async (key, id, value) => {
+        if (value.partial) throw new Error('disk full');
+        return save(key, id, value);
+    };
+    const snapshots = [];
+    const checkpoints = [];
+    const result = await service.translateDocument({
+        ...batchDocument(),
+        onSnapshot: value => snapshots.push(value),
+        onCheckpoint: state => checkpoints.push(state),
+    });
+    assert.equal(snapshots[0].completedBlocks, 8);
+    assert.equal(errors[0].message, 'disk full');
+    assert.deepEqual(checkpoints, [{ cacheStatus: 'missing', cacheWriteFailed: true }]);
+    assert.equal(records.get(result.translationKey).partial, false);
+    assert.equal(result.cacheWriteFailed, undefined);
+});
+
+test('a provider error exposes validated batches waiting for refresh, never raw deltas', async () => {
+    const { service, settings } = scopeFixture();
+    const doc = batchDocument(18);
+    settings.streaming = true;
+    const snapshots = [];
+    service.aiGateway.streamText = async ({ messages, onStreamEvent }) => {
+        const payload = messages[1].content;
+        onStreamEvent({ type: 'text-delta', text: 'raw-delta' });
+        if (payload.includes('Paragraph 17.')) {
+            await new Promise(resolve => setImmediate(resolve));
+            throw Object.assign(new Error('offline'), { code: 'AI_NETWORK_ERROR' });
+        }
+        return { text: translateBatchRequest(payload, text => text.replace('Paragraph', '段落')) };
+    };
+    await assert.rejects(service.translateDocument({
+        ...doc, onSnapshot: value => snapshots.push(value),
+    }), { code: 'AI_NETWORK_ERROR' });
+    assert.deepEqual(snapshots.map(value => value.completedBlocks), [8, 16]);
+    assert.doesNotMatch(snapshots.at(-1).comparisonMarkdown, /raw-delta|MKTEROPROTECTED/);
+    assert.equal((await service.getCachedDocumentTranslation(doc)).completedBlocks, 8);
+});
+
+test('a caller without snapshots only writes the final translation', async () => {
+    const { service } = scopeFixture();
+    const writes = [];
+    service.cache.putTranslation = async (key, id, value) => { writes.push(value.completedBlocks); };
+    await service.translateDocument(batchDocument(18));
+    assert.deepEqual(writes, [18]);
+});
+
+test('a late batch after cancellation cannot replace a second reader’s completed translation', { timeout: 5000 }, async () => {
+    const { service } = scopeFixture();
+    const doc = batchDocument();
+    const saved = deferred();
+    const gate = deferred();
+    const controller = new AbortController();
+    const shown = [];
+    const sizes = [];
+    service.aiGateway.generateText = async ({ messages }) => {
+        const payload = messages[1].content;
+        const request = sizes.length;
+        sizes.push(parseTranslationRequest(payload).length);
+        if (request === 1) await gate.promise;
+        return { text: translateBatchRequest(payload, text => text.replace('Paragraph', request < 2 ? '旧' : '新')) };
+    };
+    const first = service.translateDocument({
+        ...doc, signal: controller.signal, onSnapshot: value => shown.push(value.completedBlocks),
+        onCheckpoint: () => saved.resolve(),
+    });
+    await saved.promise;
+    controller.abort();
+    const second = service.translateDocument({ ...doc, onSnapshot: assert.fail });
+    gate.resolve();
+    await assert.rejects(first, { name: 'AbortError' });
+    assert.equal((await second).completedBlocks, 10);
+    assert.deepEqual(shown, [8]);
+    assert.deepEqual(sizes, [8, 2, 2]);
+    const cached = await service.getCachedDocumentTranslation(doc);
+    assert.equal(cached.partial, false);
+    assert.match(cached.translatedMarkdown, /新 9/);
 });
