@@ -9,6 +9,8 @@ const READY_RESULT_FIELDS = [
     'assets',
     'assetBasePath',
     'sourceKind',
+    'documentStructure',
+    'chromeRanges',
     'provider',
     'parserProfile',
     'cacheHit',

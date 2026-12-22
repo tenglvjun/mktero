@@ -1097,3 +1097,18 @@ test('keeps the base document structure in every snapshot', async () => {
     });
     assert.equal(corrected.documentStructure, 'mineru-ir-v1');
 });
+
+test('a staged document can be discarded while the original session stays editable', async () => {
+    const registry = createMarkdownRevisionSessionRegistry();
+    const original = await registry.open(42, createBaseDocument(), { store: createMemoryStore() });
+    const baseDocument = { ...createBaseDocument(), cacheKey: 'b'.repeat(64) };
+    const store = { load: async () => null, save: assert.fail, delete: assert.fail };
+    const discarded = await openMarkdownRevisionSession({ baseDocument, store });
+    await discarded.destroy();
+    assert.equal(registry.get(42), original);
+    const session = await openMarkdownRevisionSession({ baseDocument, store });
+    const candidate = { cacheKey: baseDocument.cacheKey, session, baseWarnings: [] };
+    registry.adopt(42, candidate);
+    assert.equal(registry.get(42), candidate);
+    await registry.destroyAll();
+});

@@ -822,3 +822,23 @@ test('rejects an unknown MinerU model before uploading the PDF', async () => {
     );
     assert.equal(requested, false);
 });
+
+test('language at batch level and OCR at file level', async () => {
+    let body;
+    const client = new MinerUClient({ fetch: async (url, init) => {
+        if (init.method === 'PUT') return { ok: true, status: 200 };
+        assert.ok(url.endsWith('/file-urls/batch'));
+        body = JSON.parse(init.body);
+        return jsonResponse({ code: 0, data: {
+            batch_id: 'batch-1', file_urls: ['https://upload.example/paper'],
+        } });
+    } });
+    await client.submit({
+        apiKey: 'fixture', fileData: Uint8Array.of(1), fileName: 'paper.pdf', dataID: 'abc',
+        parseOptions: { endpoint: 'cloud', modelVersion: 'pipeline', isOCR: false, language: 'japan' },
+    });
+    assert.deepEqual(body, {
+        files: [{ name: 'paper.pdf', data_id: 'abc', is_ocr: false }],
+        model_version: 'pipeline', enable_formula: true, enable_table: true, language: 'japan',
+    });
+});

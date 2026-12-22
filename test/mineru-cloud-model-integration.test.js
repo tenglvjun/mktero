@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 import { MinerUDocumentExtractor } from '../src/extractors/mineru-extractor.js';
+import { directMinerUProfile } from '../src/mineru/direct-profile.js';
 import { MinerUClient } from '../src/mineru/mineru-client.js';
 import { ConversionProviderRouter } from '../src/core/conversion-provider.js';
 import { MinerUConversion } from '../src/mineru/mineru-conversion.js';
@@ -28,7 +29,7 @@ async function fixture(t) {
     t.after(() => rm(rootPath, { recursive: true, force: true }));
     const state = {
         model: 'vlm', endpoint: 'cloud', markdown: new Map(), raw: new Map(),
-        batches: new Map(), submissions: [], uploads: 0, failCollection: false,
+        batches: new Map(), languages: [], submissions: [], uploads: 0, failCollection: false,
         beforeRead: null, afterUpload: null, prepareEndpoints: [],
     };
     const keys = {};
@@ -68,6 +69,7 @@ async function fixture(t) {
             if (url.endsWith('/file-urls/batch')) {
                 const body = JSON.parse(options.body);
                 state.submissions.push(body.model_version);
+                state.languages.push(body.language);
                 const batchID = `batch-${state.submissions.length}`;
                 state.batches.set(batchID, { model: body.model_version, dataID: body.files[0].data_id });
                 return Response.json({ code: 0, data: { batch_id: batchID, file_urls: [`https://upload.fixture.invalid/${batchID}`] } });
@@ -111,9 +113,11 @@ async function fixture(t) {
             } } },
             conversion: facade,
             getApiKey: () => 'cloud-fixture-only',
-            getParserProfile: () => mineruCloudProfilesFor(state.model).cacheProfile,
+            getParserProfile: () => state.parseOptions
+                ? directMinerUProfile(state.parseOptions).cacheProfile
+                : mineruCloudProfilesFor(state.model).cacheProfile,
             getPreviousParserProfiles: () => [],
-            getConversionOptions: () => ({ endpoint: state.endpoint, modelVersion: state.model }),
+            getConversionOptions: () => ({ endpoint: state.endpoint, modelVersion: state.model, parseOptions: state.parseOptions }),
             prepareResult: (value, options) => { state.prepareEndpoints.push(options.endpoint); return value; },
             readFile: async () => PDF,
             createSourceHash: () => sha256Hex(PDF),
@@ -264,4 +268,37 @@ test('diagnostics reflect the selected Cloud profile, while a hosted provider ig
     prefs.set('extensions.mktero.conversionProvider', 'mktero');
     await read();
     assert.equal(hashInputs.at(-1), MINERU_PARSER_PROFILE_ID);
+});
+
+test('an interrupted Japanese batch survives a default-language open', async t => {
+    const { state, build } = await fixture(t);
+    const japanese = { endpoint: 'cloud', modelVersion: 'vlm', isOCR: true, language: 'japan' };
+    state.parseOptions = japanese;
+    state.failCollection = true;
+    await assert.rejects(build().extract(42), { name: 'AbortError' });
+    state.failCollection = false;
+    state.parseOptions = undefined;
+    const a = await build().extract(42);
+    state.parseOptions = japanese;
+    const b = await build().extract(42);
+    assert.deepEqual(state.languages, ['japan', undefined]);
+    assert.equal(b.resumedTask, true);
+    assert.notEqual(a.cacheKey, b.cacheKey);
+    assert.equal(state.raw.size, 2);
+    assert.equal(state.uploads, 2);
+});
+
+test('a pending batch for a different language is protected on both open and forced refresh', async t => {
+    const { state, build, createStore, keys } = await fixture(t);
+    const pending = {
+        batchID: 'japanese-batch', dataID: 'example', uploadedAt: Date.now(), modelVersion: 'vlm',
+        parseOptions: { endpoint: 'cloud', modelVersion: 'vlm', isOCR: true, language: 'japan' },
+    };
+    const store = createStore();
+    await store.put(keys.vlm.markdown, pending);
+    for (const forceRefresh of [false, true]) {
+        await assert.rejects(build().extract(42, { forceRefresh }), { code: 'MINERU_PENDING_OPTIONS_MISMATCH' });
+        assert.deepEqual(await store.get(keys.vlm.markdown), pending);
+    }
+    assert.equal(state.uploads, 0);
 });

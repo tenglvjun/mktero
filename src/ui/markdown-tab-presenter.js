@@ -135,6 +135,7 @@ export class MarkdownTabPresenter {
         select = true,
         onClose,
         onReparse,
+        onParsingOptions,
         onOpenCitationGraph,
         onOpenSettings,
         onSaveSnapshot,
@@ -209,6 +210,7 @@ export class MarkdownTabPresenter {
                 });
             }
             if (onClose) existing.onClose = onClose;
+            if (onParsingOptions !== undefined) existing.model.onParsingOptions = onParsingOptions;
             if (onReparse !== undefined) {
                 existing.model.onReparse = onReparse;
             }
@@ -375,6 +377,7 @@ export class MarkdownTabPresenter {
             sourceItemID,
             {
                 onReparse,
+                onParsingOptions,
                 onOpenCitationGraph,
                 onOpenSettings,
                 onSaveSnapshot,

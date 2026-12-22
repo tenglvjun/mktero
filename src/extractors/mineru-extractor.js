@@ -1,3 +1,4 @@
+import { directMinerUProfile } from '../mineru/direct-profile.js';
 import { prepareMinerUResult } from '../mineru/document/prepare.js';
 import { MINERU_PARSER_PROFILE_ID, MINERU_PREVIOUS_PARSER_PROFILE_IDS } from '../mineru/parser-profile.js';
 import { LEGACY_FIGURE_PROFILES } from '../figures/legacy-figure-profiles.js';
@@ -24,6 +25,7 @@ export class MinerUDocumentExtractor {
         createSourceHash = null,
         getParserProfile = () => MINERU_PARSER_PROFILE_ID,
         getConversionOptions = () => ({}),
+        captureDirect = null,
         getPreviousParserProfiles = () => [
             ...MINERU_PREVIOUS_PARSER_PROFILE_IDS,
             LEGACY_FIGURE_PROFILES.mineru,
@@ -50,6 +52,7 @@ export class MinerUDocumentExtractor {
         this.createSourceHash = createSourceHash;
         this.getParserProfile = getParserProfile;
         this.getConversionOptions = getConversionOptions;
+        this.captureDirect = captureDirect;
         this.getPreviousParserProfiles = getPreviousParserProfiles;
         this.readRevision = readRevision;
         this.isCacheEnabled = isCacheEnabled;
@@ -59,12 +62,12 @@ export class MinerUDocumentExtractor {
     }
 
     captureOptions(options = {}) {
-        return { ...options, [SELECTION]: options[SELECTION] || this.#captureSelection() };
+        return { ...options, [SELECTION]: options[SELECTION] || this.#captureSelection(options) };
     }
 
     async extract(itemID, options = {}) {
         const { onProgress, onProgressiveFigures = null, signal, forceRefresh = false } = options;
-        const selection = options[SELECTION] || this.#captureSelection();
+        const selection = options[SELECTION] || this.#captureSelection(options);
         const opened = await this.#openPDF(itemID, signal);
         this.#preparePDFIndex(itemID, opened.fileData, signal);
         const prepared = await this.#prepareCachedRead(opened, {
@@ -77,6 +80,7 @@ export class MinerUDocumentExtractor {
             onProgress?.(100);
             return this.#revisionResult(opened, prepared);
         }
+        if (selection.change) options.assertScope?.();
         const apiKey = prepared.conversionOptions.apiKey;
         let converted;
         try {
@@ -117,12 +121,13 @@ export class MinerUDocumentExtractor {
 
     async readCached(itemID, options = {}) {
         const { signal, onProgress } = options;
-        const selection = options[SELECTION] || this.#captureSelection();
+        const selection = options[SELECTION] || this.#captureSelection(options);
         const opened = await this.#openPDF(itemID, signal);
         const prepared = await this.#prepareCachedRead(opened, {
             itemID,
             signal,
             forceRefresh: false,
+            readOnly: true,
             selection,
         });
         if (prepared.revision) {
@@ -165,18 +170,35 @@ export class MinerUDocumentExtractor {
         }
         const fileData = await this.readFile(filePath);
         throwIfAborted(signal);
-        await this.onPDFRead?.(item, fileData);
-        throwIfAborted(signal);
         const title = item.parentItem?.getDisplayTitle?.()
             || item.getDisplayTitle?.()
             || 'Untitled PDF';
         return { item, fileData, title };
     }
 
-    async #prepareCachedRead({ fileData, title }, { itemID, signal, forceRefresh, selection }) {
-        const cacheEnabled = Boolean(this.isCacheEnabled());
+    async #prepareCachedRead({ item, fileData, title }, {
+        itemID, signal, forceRefresh, selection, readOnly = false,
+    }) {
+        const { cacheEnabled, change, defaults } = selection;
         const warnings = [];
-        const { parserProfile, previousParserProfiles, conversionOptions } = selection;
+        const sourceHash = await readSourceHash(
+            this.createSourceHash,
+            fileData,
+            error => this.#reportCacheError(error)
+        );
+        throwIfAborted(signal);
+        const profile = defaults ? selectDirectProfile(selection, item, sourceHash) : null;
+        const parserProfile = profile?.cacheProfile ?? selection.parserProfile;
+        const previousParserProfiles = profile
+            ? (profile.historical ? this.#previousParserProfiles(parserProfile) : [])
+            : selection.previousParserProfiles;
+        const conversionOptions = profile ? Object.freeze({
+            ...selection.conversionOptions,
+            parseOptions: profile.options,
+            ...(profile.options.endpoint === 'cloud' ? { modelVersion: profile.options.modelVersion } : {}),
+        }) : selection.conversionOptions;
+        await this.onPDFRead?.(item, fileData, null, profile);
+        throwIfAborted(signal);
         let cacheKey = null;
         if (this.createCacheKey) {
             try {
@@ -187,13 +209,12 @@ export class MinerUDocumentExtractor {
                 warnings.push('The local Markdown cache is unavailable.');
             }
         }
-        const sourceHash = await readSourceHash(
-            this.createSourceHash,
-            fileData,
-            error => this.#reportCacheError(error)
-        );
+        if (change && !cacheKey) throw Object.assign(new Error('Cannot verify the target key'), {
+            code: 'MINERU_SELECTION_CHANGED',
+        });
         const revision = await this.#findRevision({
             itemID,
+            staged: readOnly || Boolean(change),
             cacheKey,
             fileData,
             signal,
@@ -215,6 +236,7 @@ export class MinerUDocumentExtractor {
 
     async #findRevision({
         itemID,
+        staged,
         cacheKey,
         fileData,
         signal,
@@ -225,11 +247,8 @@ export class MinerUDocumentExtractor {
         if (forceRefresh || !cacheKey || typeof this.readRevision !== 'function') return null;
         let revisionKey = cacheKey;
         let revisionProfile = parserProfile;
-        let revision = await this.readRevision({
-            itemID,
-            cacheKey,
-            signal,
-        });
+        const read = key => this.readRevision({ itemID, cacheKey: key, signal, ...(staged ? { staged } : {}) });
+        let revision = await read(cacheKey);
         throwIfAborted(signal);
         if (!revision && this.createCacheKey) {
             try {
@@ -241,7 +260,7 @@ export class MinerUDocumentExtractor {
                     throwIfAborted(signal);
                     if (legacyKey && !visited.has(legacyKey)) {
                         visited.add(legacyKey);
-                        revision = await this.readRevision({ itemID, cacheKey: legacyKey, signal });
+                        revision = await read(legacyKey);
                         throwIfAborted(signal);
                         if (revision) {
                             revisionKey = legacyKey;
@@ -253,6 +272,7 @@ export class MinerUDocumentExtractor {
             }
             catch (error) {
                 throwIfAborted(signal);
+                if (staged) throw error;
                 this.#reportCacheError(error);
             }
         }
@@ -291,15 +311,26 @@ export class MinerUDocumentExtractor {
 
     // Capture before the first await: changing preferences while a PDF is
     // loading cannot pair one model's request with another model's cache key.
-    #captureSelection() {
+    #captureSelection(options) {
+        const conversionOptions = Object.freeze({
+            ...this.getConversionOptions(),
+            apiKey: String(this.getApiKey() || '').trim(),
+        });
+        const cacheEnabled = Boolean(this.isCacheEnabled());
+        if (conversionOptions.parseOptions !== undefined) {
+            const defaults = directMinerUProfile(conversionOptions.parseOptions).options;
+            return {
+                conversionOptions,
+                cacheEnabled,
+                defaults,
+                lookup: this.captureDirect?.(defaults.endpoint),
+                change: options.mineruChange,
+            };
+        }
         const parserProfile = this.#parserProfile();
         return {
-            parserProfile,
+            conversionOptions, cacheEnabled, parserProfile,
             previousParserProfiles: this.#previousParserProfiles(parserProfile),
-            conversionOptions: Object.freeze({
-                ...this.getConversionOptions(),
-                apiKey: String(this.getApiKey() || '').trim(),
-            }),
         };
     }
 
@@ -398,4 +429,15 @@ function throwIfAborted(signal) {
     const error = new Error('The operation was aborted');
     error.name = 'AbortError';
     throw error;
+}
+
+function selectDirectProfile(selection, item, sourceHash) {
+    const { defaults, lookup, change } = selection;
+    const id = { libraryID: item.libraryID, attachmentKey: item.key, sourceHash };
+    if (change && (change.id.libraryID !== id.libraryID || change.id.attachmentKey !== id.attachmentKey
+        || change.id.sourceHash !== sourceHash || change.options.endpoint !== defaults.endpoint)) {
+        throw Object.assign(new Error('Source or endpoint changed'), { code: 'MINERU_SELECTION_CHANGED' });
+    }
+    const saved = lookup?.(id);
+    return directMinerUProfile(change?.options ?? saved ?? defaults);
 }

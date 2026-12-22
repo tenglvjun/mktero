@@ -41,8 +41,17 @@ export class ConversionProviderRouter {
     }
 
     async extract(itemID, options) {
-        const extractor = this.#extractor();
+        const provider = this.#provider();
+        if (options?.mineruChange && (provider !== MINERU_PROVIDER || options.forceRefresh || options.localOnly)) {
+            throw Object.assign(new Error('Invalid switch target'), { code: 'MINERU_SELECTION_CHANGED' });
+        }
+        const extractor = this.providers[provider];
         options = extractor.captureOptions?.(options) ?? options;
+        if (options?.mineruChange) {
+            throwIfAborted(options.signal);
+            options.assertScope?.();
+            return extractor.extract(itemID, options);
+        }
         if (options?.forceRefresh) {
             const selection = await this.imported?.lookup?.(itemID, options);
             return this.#readProvider('extract', itemID, options, selection, extractor);
@@ -58,7 +67,8 @@ export class ConversionProviderRouter {
     }
 
     async readCached(itemID, options) {
-        const extractor = this.#extractor();
+        if (options?.mineruChange) throw new TypeError('A cached read cannot change a selection');
+        const extractor = this.providers[this.#provider()];
         options = extractor.captureOptions?.(options) ?? options;
         const { result, selection } = await this.#readImported('readCached', itemID, options);
         if (result) return result;
@@ -94,12 +104,9 @@ export class ConversionProviderRouter {
         return result;
     }
 
-    #extractor() {
+    #provider() {
         const configured = String(this.getProvider() || '').trim();
-        const provider = SUPPORTED_PROVIDERS.has(configured)
-            ? configured
-            : MKTERO_PROVIDER;
-        return this.providers[provider];
+        return SUPPORTED_PROVIDERS.has(configured) ? configured : MKTERO_PROVIDER;
     }
 }
 

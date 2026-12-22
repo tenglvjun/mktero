@@ -1,3 +1,4 @@
+import { mountMinerUOptions } from './mineru-options-form.js';
 import { createZoteroMarkdownCache } from '../cache/markdown-cache.js';
 import { createZoteroMinerUResultStore } from '../cache/mineru-result-store.js';
 import {
@@ -57,6 +58,10 @@ import {
     DEFAULT_MINERU_LOCAL_API_BASE,
     MINERU_API_KEY_PREF,
     MINERU_CLOUD_MODEL_VERSION_PREF,
+    MINERU_CLOUD_IS_OCR_PREF,
+    MINERU_CLOUD_LANGUAGE_PREF,
+    MINERU_LOCAL_OCR_MODE_PREF,
+    getMinerUDefaults,
     MINERU_ENDPOINT_LOCAL,
     MINERU_ENDPOINT_PREF,
     MINERU_LOCAL_API_BASE_PREF,
@@ -303,6 +308,15 @@ export function createPreferencesController({
         'mktero-api-key-manage'
     );
     const conversionApiKeyHelp = document.getElementById('mktero-api-key-help');
+    const advanced = document.getElementById('mktero-mineru-advanced');
+    const advancedFields = document.getElementById('mktero-mineru-fields');
+    const advancedReset = document.getElementById('mktero-mineru-reset');
+    let advancedForm;
+    const advancedPrefs = {
+        language: MINERU_CLOUD_LANGUAGE_PREF,
+        isOCR: MINERU_CLOUD_IS_OCR_PREF,
+        ocrMode: MINERU_LOCAL_OCR_MODE_PREF,
+    };
     const mineruEndpointRow = document.getElementById('mktero-mineru-endpoint-row');
     const mineruEndpointInput = document.getElementById('mktero-mineru-endpoint');
     // The cloud parsing model only applies to a direct MinerU cloud request.
@@ -696,6 +710,36 @@ export function createPreferencesController({
         };
     }
 
+    function resetMinerUDefaults() {
+        const endpoint = selectedMinerUEndpoint();
+        const defaults = getMinerUDefaults(null, endpoint);
+        if (endpoint !== MINERU_ENDPOINT_LOCAL) {
+            mineruCloudModelInput.value = defaults.modelVersion;
+            saveMinerUCloudModel();
+        }
+        for (const [field, pref] of Object.entries(advancedPrefs)) {
+            if (field in defaults) zotero.Prefs.set(pref, defaults[field], true);
+        }
+        advancedForm.set(defaults);
+    }
+
+    function showAdvancedOptions(visible) {
+        if (!advanced || !advancedFields) return;
+        advancedForm?.destroy();
+        advancedForm = null;
+        advanced.hidden = !visible;
+        if (!visible) {
+            advanced.open = false;
+            return;
+        }
+        advancedForm = mountMinerUOptions({
+            document, parent: advancedFields, value: getMinerUDefaults(zotero, selectedMinerUEndpoint()), t,
+            onChange(next, field) {
+                zotero.Prefs.set(advancedPrefs[field], next[field], true);
+            },
+        });
+    }
+
     function updateConversionApiKeyControl() {
         const hosted = selectedConversionChoice() === CONVERSION_PROVIDER_MKTERO;
         const provider = getSelectedConversionProvider();
@@ -712,6 +756,7 @@ export function createPreferencesController({
                 || provider !== CONVERSION_PROVIDER_MINERU
                 || local;
         }
+        showAdvancedOptions(!hosted && provider === CONVERSION_PROVIDER_MINERU);
         if (mineruLocalBaseRow) mineruLocalBaseRow.hidden = hosted || !local;
         if (conversionApiKeyRow) conversionApiKeyRow.hidden = hosted || local;
         if (mineruEndpointInput && !mineruEndpointInput.value) {
@@ -762,6 +807,7 @@ export function createPreferencesController({
             modelVersion,
             true
         );
+        advancedForm?.set(getMinerUDefaults(zotero, selectedMinerUEndpoint()));
     }
 
     function saveMinerULocalApiBase() {
@@ -1462,6 +1508,7 @@ export function createPreferencesController({
             'change',
             saveConversionChoice
         );
+        advancedReset?.addEventListener('click', resetMinerUDefaults);
         mineruEndpointInput?.addEventListener('change', saveMinerUEndpoint);
         mineruCloudModelInput?.addEventListener('change', saveMinerUCloudModel);
         mineruLocalBaseInput?.addEventListener('change', saveMinerULocalApiBase);
@@ -2027,6 +2074,8 @@ export function createPreferencesController({
                 'change',
                 saveConversionChoice
             );
+            advancedForm?.destroy();
+            advancedReset?.removeEventListener('click', resetMinerUDefaults);
             mineruEndpointInput?.removeEventListener('change', saveMinerUEndpoint);
             mineruCloudModelInput?.removeEventListener(
                 'change',

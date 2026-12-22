@@ -1,3 +1,4 @@
+import { directMinerUProfile } from '../src/mineru/direct-profile.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -695,4 +696,15 @@ test('membership enumeration yields even when no PDFs need hashing', async t => 
     const scan = createCacheLibrarySnapshot({ ...f.options, yieldControl: async () => { yields++; } });
     assert.equal((await scan({ hashes: false })).complete, true);
     assert.equal(yields, 2);
+});
+
+test('only the chosen parse variant contributes a new document, revision and ZIP key', async () => {
+    const args = { pdfIndexProfile: 'fixture' };
+    const baseline = await ownedCacheResources(HASH, args);
+    const directProfile = directMinerUProfile({ endpoint: 'local', ocrMode: 'ocr' });
+    const next = await ownedCacheResources(HASH, { ...args, directProfile });
+    const added = next.filter(r => !baseline.some(b => b.store === r.store && b.key === r.key));
+    assert.deepEqual(added.map(r => r.store).sort(), ['markdown', 'raw', 'revisions']);
+    assert.equal(next.length, baseline.length + 3);
+    assert.equal(next.length <= 256, true);
 });

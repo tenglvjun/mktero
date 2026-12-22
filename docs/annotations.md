@@ -201,3 +201,5 @@ Text covered by a matched annotation has the same protection. Delete the annotat
 #### Restore or reparse
 
 `Restore all corrections` and reparsing a corrected PDF use an in-reader Mktero confirmation dialog. `Escape`, clicking the backdrop, or the default-focused `Cancel` action leaves the document unchanged. See [conversion](./conversion.md#tabs-cancellation-and-reparsing) for reparsing behavior.
+
+Switching MinerU settings preserves corrections under the original configuration. `Reparse PDF` with the same settings clears corrections after confirmation before regeneration starts. If the defaults now point to a different configuration, Mktero opens the per-PDF options first.

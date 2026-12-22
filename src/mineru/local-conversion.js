@@ -1,3 +1,4 @@
+import { localProfileForCall } from './direct-profile.js';
 import { MINERU_LOCAL_PARSER_PROFILE_ID } from './parser-profile.js';
 import { prepareMinerUDocument } from './document/prepare.js';
 import { validateMinerULayout } from './document/result-bundle.js';
@@ -53,17 +54,20 @@ export class MinerULocalConversion {
         apiBase,
         fileName,
         fileData,
+        parseOptions,
         cacheEnabled = false,
         forceRefresh = false,
         onProgress = () => {},
         signal,
     }) {
         throwIfAborted(signal);
+        const profile = this.#profile(parseOptions);
         const warnings = [];
-        const resultKey = cacheEnabled ? await this.#resultKey(fileData, signal) : null;
+        const resultKey = cacheEnabled ? await this.#resultKey(fileData, profile, signal) : null;
         if (!forceRefresh) {
             const cached = await this.readCached({
                 key,
+                parseOptions,
                 fileData,
                 resultKey,
                 cacheEnabled,
@@ -85,6 +89,7 @@ export class MinerULocalConversion {
             const parsed = await this.client.parse({
                 apiKey,
                 apiBase,
+                parseOptions: profile.options,
                 fileName,
                 fileData,
                 ...(resultKey ? { includeArchive: true } : {}),
@@ -97,12 +102,12 @@ export class MinerULocalConversion {
         throwIfAborted(signal);
         const prepared = withIdentity(
             await this.prepareResult(raw, { fileData, signal, onProgress }),
-            this.parserProfile
+            profile.cacheProfile
         );
         if (this.cache && cacheEnabled && key && prepared.pdfLinksIncomplete !== true) {
             try {
                 await this.cache.put(key, prepared, { signal });
-                await this.#copyEarlierTranslations(key, fileData, signal);
+                if (profile.historical) await this.#copyEarlierTranslations(key, fileData, signal);
             }
             catch (error) {
                 throwIfAborted(signal);
@@ -115,10 +120,16 @@ export class MinerULocalConversion {
         return { result: prepared, origin: stored ? 'cache' : 'fresh', warnings };
     }
 
-    async #resultKey(fileData, signal) {
+    #profile(parseOptions) {
+        const profile = localProfileForCall(this.client.ocrMode, parseOptions);
+        if (parseOptions !== undefined || !profile.historical) return profile;
+        return { ...profile, cacheProfile: this.parserProfile };
+    }
+
+    async #resultKey(fileData, profile, signal) {
         if (!this.resultStore || !this.createResultKey || !fileData) return null;
         try {
-            const resultKey = await this.createResultKey(fileData);
+            const resultKey = await this.createResultKey(fileData, { requestProfile: profile.requestProfile });
             throwIfAborted(signal);
             return typeof resultKey === 'string' && resultKey ? resultKey : null;
         }
@@ -179,11 +190,13 @@ export class MinerULocalConversion {
         key,
         fileData,
         resultKey = null,
+        parseOptions,
         cacheEnabled = false,
         signal,
         onProgress = () => {},
         warnings,
     } = {}) {
+        const profile = this.#profile(parseOptions);
         const reportedWarnings = Array.isArray(warnings) ? warnings : [];
         if (!cacheEnabled || !key || !this.cache) return null;
         throwIfAborted(signal);
@@ -197,7 +210,7 @@ export class MinerULocalConversion {
                 if (!stored) return null;
                 const prepared = withIdentity(
                     await this.prepareResult(stored, { fileData, signal, onProgress }),
-                    this.parserProfile
+                    profile.cacheProfile
                 );
                 if (this.cache && cacheEnabled && prepared.pdfLinksIncomplete !== true) {
                     await this.cache.put(key, prepared, { signal });
@@ -205,7 +218,7 @@ export class MinerULocalConversion {
                 return { result: prepared, origin: 'cache', warnings: reportedWarnings };
             }
             return {
-                result: withIdentity(cached, this.parserProfile),
+                result: withIdentity(cached, profile.cacheProfile),
                 origin: 'cache',
                 warnings: reportedWarnings,
             };

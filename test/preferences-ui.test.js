@@ -2666,6 +2666,11 @@ function mineruCloudModelFixture(values, writes = []) {
             <div id="mktero-mineru-local-base-row">
                 <input id="mktero-mineru-local-base">
             </div>
+            <details id="mktero-mineru-advanced" hidden>
+                <summary>Advanced</summary>
+                <div id="mktero-mineru-fields"></div>
+                <button id="mktero-mineru-reset" type="button"></button>
+            </details>
             <div id="mktero-api-key-row">
                 <input id="mktero-api-key">
                 <small id="mktero-api-key-help"></small>
@@ -2785,4 +2790,68 @@ test('saves the MinerU cloud parsing model and stops listening on destroy', asyn
     model.value = 'pipeline';
     model.dispatchEvent(new dom.window.Event('change'));
     assert.equal(withoutServiceSourceWrites(writes).length, 2);
+});
+
+test('the advanced panel starts closed and writes real booleans', async () => {
+    const values = new Map([
+        ['extensions.mktero.conversionProvider', 'mineru'],
+        ['extensions.mktero.mineruEndpoint', 'cloud'],
+    ]);
+    const { dom, controller } = mineruCloudModelFixture(values);
+    await controller.init();
+    const doc = dom.window.document;
+    const panel = doc.querySelector('#mktero-mineru-advanced');
+    assert.equal(panel.open, false);
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.querySelector('[data-field="language"]').options.length, 16);
+    const ocr = panel.querySelector('[data-field="isOCR"]');
+    assert.equal(ocr.checked, true);
+    ocr.click();
+    assert.equal(values.get('extensions.mktero.mineruCloudIsOCR'), false);
+    controller.destroy();
+    ocr.click();
+    assert.equal(values.get('extensions.mktero.mineruCloudIsOCR'), false);
+    dom.window.close();
+});
+
+test('advanced parsing defaults reset only the active endpoint and preserve its connection', async () => {
+    const values = new Map([
+        ['extensions.mktero.conversionProvider', 'mineru'],
+        ['extensions.mktero.mineruEndpoint', 'cloud'],
+        ['extensions.mktero.mineruCloudModelVersion', 'pipeline'],
+        ['extensions.mktero.mineruCloudLanguage', 'japan'],
+        ['extensions.mktero.mineruCloudIsOCR', false],
+        ['extensions.mktero.mineruLocalApiBase', 'https://example.test'],
+    ]);
+    const { dom, controller } = mineruCloudModelFixture(values);
+    await controller.init();
+    const doc = dom.window.document;
+    const panel = doc.querySelector('#mktero-mineru-advanced');
+    const change = (select, value) => {
+        select.value = value;
+        select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    };
+    const endpoint = doc.querySelector('#mktero-mineru-endpoint');
+    const reset = panel.querySelector('#mktero-mineru-reset');
+    change(endpoint, 'local');
+    assert.equal(panel.querySelectorAll('[data-field="ocrMode"] option').length, 3);
+    assert.equal(panel.querySelector('[data-field="isOCR"]'), null);
+    change(panel.querySelector('[data-field="ocrMode"]'), 'txt');
+    assert.equal(values.get('extensions.mktero.mineruLocalOCRMode'), 'txt');
+    change(endpoint, 'cloud');
+    assert.equal(panel.querySelector('[data-field="language"]').value, 'japan');
+    assert.equal(panel.querySelector('[data-field="isOCR"]').checked, false);
+    reset.click();
+    assert.equal(values.get('extensions.mktero.mineruCloudLanguage'), 'ch');
+    assert.equal(values.get('extensions.mktero.mineruCloudIsOCR'), true);
+    assert.equal(values.get('extensions.mktero.mineruCloudModelVersion'), 'vlm');
+    assert.equal(values.get('extensions.mktero.mineruLocalOCRMode'), 'txt');
+    change(endpoint, 'local');
+    reset.click();
+    assert.equal(values.get('extensions.mktero.mineruLocalOCRMode'), 'auto');
+    assert.equal(values.get('extensions.mktero.mineruLocalApiBase'), 'https://example.test');
+    change(doc.querySelector('#mktero-conversion-provider'), 'mktero');
+    assert.equal(panel.hidden, true);
+    controller.destroy();
+    dom.window.close();
 });

@@ -33,13 +33,21 @@ Corrections belong to the parser identity that produced the reading. A hosted `P
 
 ## MinerU cloud parsing model
 
-With your own MinerU cloud key, `Settings -> Mktero` also offers `Parsing model`: `VLM` (the default) or `Pipeline`. It applies to direct MinerU cloud operations only. The hosted Mktero service chooses its model on the server, and a self-hosted MinerU service keeps its own fixed request, so neither follows this setting.
+With your own MinerU cloud key, choose `VLM` (default) or `Pipeline` in `Settings → Mktero → Parsing model`. Expand `Advanced parsing options` to choose a recognition language and enable or disable OCR. A self-hosted MinerU 4.0 V1 service offers `Automatic`, `Use PDF text layer` and `Force OCR`. The hosted Mktero service selects its own model.
 
-Each operation fixes the MinerU cloud model when it starts: before the local-import check and before Mktero loads the PDF. Changing `Parsing model` afterwards therefore applies to later operations only. If the same item already has an active run, opening it again joins that run, so a new setting neither moves nor cancels work already in progress. An accepted task keeps the model it was sent with: it is never polled or resumed as the other model, and becomes resumable again when you switch back. Opening the same PDF under the other model starts a separate task for that model. A pending task recorded before this choice existed is a `VLM` task, and a stored preference value this build does not recognize also reads as `VLM`.
+### Adjust one PDF
 
-The two models keep separate local caches and separate pending task records. Switching the setting therefore neither overwrites nor deletes the other model's retained result or unfinished task: switching back can reuse a matching retained result, and can still resume a task that is still valid for that model. If a pending task belongs to the other model, Mktero reports the mismatch instead of resuming it under the wrong model or discarding it.
+1. Choose `⋯ → Adjust parsing for this PDF…` in the reader or use the same action on the conversion error page. Select a language pack for a paper in another script, or try forced OCR on a scan with garbled embedded text using your self-hosted service.
+2. Choose `Apply and parse`. Mktero looks for matching corrections, Markdown and retained raw results first. A new conversion sends the complete PDF to the displayed service and may use cloud quota. Replacing a selected import requires confirmation.
+3. A successful switch remembers all settings for that attachment, its current PDF contents and the selected service type. `Use default settings` removes this choice after a successful switch. Each attachment can have its own choice even when two attachments share the same file. A replacement PDF uses its own settings or the defaults.
 
-The Markdown cache identity is the parser profile, so a direct MinerU cloud conversion reuses the local Markdown entry that the same model already produced through the hosted Mktero service, and the other way round. The retained raw MinerU results stay separate for the two paths; only the readable Markdown and its figures are shared.
+On failure or cancellation the previous document, corrections and translation remain available. Select a previous configuration again to reopen its retained content. Disabling or clearing the cache keeps per-PDF settings. A later open may need to upload the PDF again. Permanent attachment cleanup removes its choices.
+
+Each operation captures the defaults and per-PDF choices before the local import check and file read. Opening the same item during preparation joins that run. Earlier tasks with no model use `VLM`. Earlier tasks without OCR or language options use OCR on and the default language.
+
+Cloud tasks and local caches are keyed by the complete parsing settings. A pending cloud job can only resume under its original settings. After restarting, select those settings again to resume an interrupted switch.
+
+With OCR enabled and the default language pack, direct and hosted MinerU can reuse the Markdown and figures for the same model and parser profile. Raw ZIPs are stored separately for each service.
 
 This choice does not carry a reading across models. A result parsed by one model is not presented as the other model's result, and a `Pipeline` reading does not pick up corrections saved on a `VLM` reading. Switching back to `VLM` still finds those earlier `VLM` corrections, including ones saved under an older `VLM` parser profile. Figures belong to the result they were restored for: a matching cached result keeps them, a result that still needs them is restored from the local PDF for whichever model is open, and they are never carried across models as a correction.
 
@@ -77,7 +85,7 @@ Opening a queued PDF joins its existing preparation instead of uploading it agai
 For one paper, open its PDF and click the Mktero file icon in Zotero's reader toolbar, or choose `Read as Markdown with Mktero` from the PDF or library item's context menu. The temporary tab shows upload, conversion, and download progress; a valid cache skips remote conversion.
 
 - Mktero tabs are session-only and do not return after Zotero restarts. Reopening the same PDF and conversion profile restores the last reading paragraph.
-- Closing a tab leaves its active conversion running in the background preparation window. Shutting down the extension cancels active conversion and translation requests.
+- Closing a tab during a per-PDF switch cancels the switch before it commits. Ordinary conversions continue in the background preparation window. Shutting down the extension cancels active conversion and translation requests.
 - `Reparse PDF` is in the reader's `⋯` menu. It uses the current converter and may upload the PDF; for a selected imported result, only a successful reparse replaces that attachment's import selection.
 
 Identical PDF bytes with the same parser profile share an in-progress hosted conversion within one running Mktero instance and account session, even with local caching off. Each attachment keeps its own reading state, title, annotations, corrections, and figure processing. See [shared conversion and cancellation](#shared-conversion-and-cancellation) for cancellation and forced-reparse rules.
@@ -103,7 +111,7 @@ The library item list has a Markdown column:
 | Ready mark | This computer can open readable cached Markdown for the current conversion settings or that PDF's selected imported result. For hosted conversion it reports a retained result only; the model the server currently assigns is known once the PDF is opened |
 | Spinner | The PDF is queued or converting in this session; the spinner is not stored |
 
-The ready marker stays in the Zotero profile, does not change the Zotero item, and does not sync. Clearing the cache turns it off. Changing provider, MinerU service, or the MinerU cloud parsing model changes which converted cache is ready. For hosted conversion the marker only says a retained result exists; it does not follow the server's current model, which a real open resolves. A selected imported result keeps its own identity, but its selection record alone is not a ready mark.
+The ready marker stays in the Zotero profile, does not change the Zotero item, and does not sync. Clearing the cache turns it off. Changing provider, MinerU service, or the effective MinerU parsing settings changes which converted cache is ready. For hosted conversion the marker only says a retained result exists; it does not follow the server's current model, which a real open resolves. A selected imported result keeps its own identity, but its selection record alone is not a ready mark.
 
 Hide the column with the item-list column picker if you prefer; Zotero remembers the choice.
 

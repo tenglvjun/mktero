@@ -1,3 +1,4 @@
+import { cloudProfileForCall } from './direct-profile.js';
 import { normalizeMineruModelVersion } from './parser-profile.js';
 
 const TASK_SCHEMA_VERSION = 1;
@@ -67,6 +68,7 @@ export class MinerUPendingTaskStore {
             ...(task?.modelVersion === undefined
                 ? {}
                 : { modelVersion: task.modelVersion }),
+            ...(task?.parseOptions === undefined ? {} : { parseOptions: task.parseOptions }),
         };
         validateStoredTask(stored, conversionKey);
         return this.#withOperation(async () => {
@@ -218,7 +220,10 @@ function validateStoredTask(task, conversionKey) {
         throw new Error('Invalid pending MinerU task');
     }
     // An unknown model is an invalid record, not a record to guess about.
-    normalizeMineruModelVersion(task.modelVersion);
+    const model = normalizeMineruModelVersion(task.modelVersion);
+    if (task.parseOptions !== undefined) {
+        task.parseOptions = cloudProfileForCall(model, task.parseOptions).options;
+    }
 }
 
 function validOpaqueID(value) {
@@ -232,5 +237,6 @@ function publicTask(stored) {
         dataID: stored.dataID,
         uploadedAt: stored.uploadedAt,
         modelVersion: normalizeMineruModelVersion(stored.modelVersion),
+        ...(stored.parseOptions ? { parseOptions: stored.parseOptions } : {}),
     };
 }

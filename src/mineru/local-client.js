@@ -1,3 +1,4 @@
+import { localProfileForCall } from './direct-profile.js';
 import { concatenateUint8Arrays, toUint8Array } from './binary.js';
 import { sha256Hex } from '../core/sha256.js';
 import { CONVERSION_PROGRESS } from '../core/conversion-progress.js';
@@ -73,10 +74,12 @@ export class MinerULocalClient {
         apiKey,
         fileName,
         fileData,
+        parseOptions,
         includeArchive = false,
         onProgress = () => {},
         signal,
     }) {
+        const profile = localProfileForCall(this.ocrMode, parseOptions);
         const base = normalizeMinerULocalApiBase(apiBase);
         const token = String(apiKey || '').trim();
         const pdf = toUint8Array(fileData, 'PDF file data');
@@ -106,7 +109,7 @@ export class MinerULocalClient {
             body: {
                 files: [{ source: { type: 'file_id', file_id: fileID } }],
                 tier: this.tier,
-                ocr_mode: this.ocrMode,
+                ocr_mode: profile.options.ocrMode,
                 output_formats: ['zip'],
             },
             signal,

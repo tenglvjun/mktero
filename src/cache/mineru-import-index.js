@@ -1,3 +1,4 @@
+import { directMinerUProfile } from '../mineru/direct-profile.js';
 import {
     createLLMCacheRawKey,
     LLM_CACHE_ADAPTER_VERSION,
@@ -56,6 +57,9 @@ export class MinerUImportIndex {
         this.maxEntries = Math.min(maxEntries, MAX_ENTRIES);
         this.maxBytes = Math.min(maxBytes, MAX_BYTES);
         this.records = null;
+        this.direct = [];
+        this.directError = null;
+        this.invalidDirect = undefined;
         this.serialized = null;
         this.loadError = null;
         this.operationTail = Promise.resolve();
@@ -98,6 +102,66 @@ export class MinerUImportIndex {
         return latest ? { ...latest } : null;
     }
 
+    hasDirect({ libraryID, attachmentKey }, endpoint) {
+        if (this.loadError) throw this.loadError;
+        if (this.directError) throw this.directError;
+        if (this.records === null) throw invalidIndex('Load the MinerU index before querying choices');
+        return this.direct.some(row => row.libraryID === libraryID
+            && row.attachmentKey === attachmentKey && row.options.endpoint === endpoint);
+    }
+
+    captureDirect(endpoint) {
+        if (this.loadError) throw this.loadError;
+        if (this.records === null) throw invalidIndex('Load the MinerU index before capturing choices');
+        const snapshot = this.direct;
+        const directError = this.directError;
+        return id => {
+            if (directError) throw directError;
+            if (!id.sourceHash) {
+                if (snapshot.some(row => row.libraryID === id.libraryID && row.attachmentKey === id.attachmentKey
+                    && row.options.endpoint === endpoint)) {
+                    throw Object.assign(new Error('Cannot verify PDF'), { code: 'MINERU_SELECTION_CHANGED' });
+                }
+                return null;
+            }
+            selectionKey(id);
+            return snapshot.find(row => row.options.endpoint === endpoint
+                && row.libraryID === id.libraryID && row.attachmentKey === id.attachmentKey
+                && row.sourceHash === id.sourceHash)?.options ?? null;
+        };
+    }
+
+    commitDirect(id, { endpoint, next, expected, expectedImport, signal, assertCurrent }) {
+        const key = selectionKey(id);
+        const normalized = next === null ? null : directMinerUProfile(next).options;
+        if (!['cloud', 'local'].includes(endpoint) || (normalized && normalized.endpoint !== endpoint)) {
+            throw Object.assign(new Error('MinerU endpoint mismatch'), { code: 'MINERU_OPTIONS_INVALID' });
+        }
+        return this.#withOperation(async () => {
+            await this.#ensureLoaded(signal);
+            const current = this.captureDirect(endpoint)(id);
+            const imported = this.records.find(row => selectionKey(row) === key) ?? null;
+            const sameImport = imported ? expectedImport && samePublication(imported, expectedImport)
+                : expectedImport === null;
+            const canonical = expected === null ? null : directMinerUProfile(expected).options;
+            if (!sameImport || JSON.stringify(current) !== JSON.stringify(canonical)) {
+                throw Object.assign(new Error('Selection changed'), { code: 'MINERU_SELECTION_CHANGED' });
+            }
+            if (!imported && JSON.stringify(current) === JSON.stringify(normalized)) {
+                throwIfFigureAborted(signal);
+                assertCurrent?.();
+                return;
+            }
+            const direct = this.direct.filter(row => row.options.endpoint !== endpoint || selectionKey(row) !== key);
+            if (normalized) direct.push({
+                libraryID: id.libraryID, attachmentKey: id.attachmentKey,
+                sourceHash: id.sourceHash, options: normalized,
+            });
+            const records = imported ? this.records.filter(row => row !== imported) : this.records;
+            await this.#save(records, signal, direct, assertCurrent);
+        });
+    }
+
     publish(record, { signal } = {}) {
         return this.#withOperation(async () => {
             await this.#ensureLoaded(signal);
@@ -135,8 +199,9 @@ export class MinerUImportIndex {
             await this.#ensureLoaded(signal);
             const records = this.records.filter(record => record.libraryID !== libraryID
                 || record.attachmentKey !== attachmentKey);
-            if (records.length === this.records.length) return false;
-            await this.#save(records, signal);
+            const direct = this.direct.filter(row => row.libraryID !== libraryID || row.attachmentKey !== attachmentKey);
+            if (records.length === this.records.length && direct.length === this.direct.length) return false;
+            await this.#save(records, signal, direct);
             return true;
         });
     }
@@ -155,6 +220,7 @@ export class MinerUImportIndex {
             throwIfFigureAborted(signal);
             if (serialized === null || serialized === undefined) {
                 this.records = [];
+                this.#loadDirect(undefined);
                 this.serialized = null;
                 this.loadError = null;
                 return;
@@ -180,6 +246,7 @@ export class MinerUImportIndex {
                 records.push(record);
             }
             throwIfFigureAborted(signal);
+            this.#loadDirect(parsed.direct);
             this.records = records;
             this.serialized = serialized;
             this.loadError = null;
@@ -192,29 +259,59 @@ export class MinerUImportIndex {
         }
     }
 
-    async #save(records, signal) {
+    #loadDirect(rows = []) {
+        this.directError = null;
+        this.invalidDirect = undefined;
+        try {
+            if (!Array.isArray(rows) || rows.length > this.maxEntries) throw invalidIndex('Invalid choices');
+            const seen = new Set();
+            this.direct = rows.map(row => {
+                const options = directMinerUProfile(row?.options).options;
+                const key = options.endpoint + selectionKey(row);
+                if (seen.has(key)) throw invalidIndex('Duplicate choice');
+                seen.add(key);
+                const { libraryID, attachmentKey, sourceHash } = row;
+                return { libraryID, attachmentKey, sourceHash, options };
+            });
+        }
+        catch (error) {
+            // Keep the original field on import-only writes, even if this version cannot read it.
+            this.direct = [];
+            this.invalidDirect = rows;
+            this.directError = new MinerUImportIndexError('MINERU_OPTIONS_INVALID', 'Invalid per-PDF choices', error);
+        }
+    }
+
+    async #save(records, signal, direct = this.direct, assertCurrent = () => {}) {
         throwIfFigureAborted(signal);
-        if (records.length > this.maxEntries) {
+        if (records.length > this.maxEntries || direct.length > this.maxEntries) {
             throw new MinerUImportIndexError('LLM_CACHE_IMPORT_INDEX_FULL', 'The imported MinerU index has reached its entry limit');
         }
-        const serialized = JSON.stringify({ schemaVersion: SCHEMA_VERSION, records });
+        const serialized = JSON.stringify({
+            schemaVersion: SCHEMA_VERSION,
+            records,
+            direct: this.directError ? this.invalidDirect : (direct.length ? direct : undefined),
+        });
         if (new TextEncoder().encode(serialized).length > this.maxBytes) {
             throw new MinerUImportIndexError('LLM_CACHE_IMPORT_INDEX_FULL', 'The imported MinerU index exceeds its byte limit');
         }
         throwIfFigureAborted(signal);
+        assertCurrent();
         try {
             await this.adapter.write(serialized, { signal });
+            assertCurrent();
             throwIfFigureAborted(signal);
         }
         catch (error) {
             await this.#restore();
             throwIfFigureAborted(signal);
-            if (error?.name === 'AbortError') throw error;
+            if (error?.name === 'AbortError' || error?.code === 'MINERU_SELECTION_CHANGED') throw error;
             throw new MinerUImportIndexError('LLM_CACHE_IMPORT_INDEX_WRITE_FAILED', 'The imported MinerU selection could not be saved', error);
         }
         // This synchronous checkpoint commits both views. Cancellation observed
         // before it restores the previous disk contents while holding the queue.
         this.records = records;
+        this.direct = direct;
         this.serialized = serialized;
     }
 

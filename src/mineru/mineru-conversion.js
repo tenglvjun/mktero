@@ -5,10 +5,8 @@ import {
 } from './pending-task-store.js';
 import { prepareMinerUResult } from './document/prepare.js';
 import { extractMinerUResultFromZip } from './zip-markdown.js';
-import {
-    mineruCloudProfilesFor,
-    normalizeMineruModelVersion,
-} from './parser-profile.js';
+import { normalizeMineruModelVersion } from './parser-profile.js';
+import { cloudProfileForCall } from './direct-profile.js';
 import { throwIfFigureAborted as throwIfAborted } from '../figures/figure-async.js';
 import { notifyDiagnosticJob } from '../diagnostics/diagnostic-log.js';
 
@@ -83,15 +81,15 @@ export class MinerUConversion {
         // change mid-conversion must not move an accepted task to another
         // model, and a resume must be judged against the model it was sent
         // with.
-        modelVersion = 'vlm',
+        modelVersion,
+        parseOptions,
         cacheEnabled = false,
         forceRefresh = false,
         onProgress = () => {},
         onProgressiveFigures = null,
         signal,
     }) {
-        const model = normalizeMineruModelVersion(modelVersion);
-        const profiles = mineruCloudProfilesFor(model);
+        const profile = cloudProfileForCall(modelVersion, parseOptions);
         throwIfAborted(signal);
         const warnings = [];
         if (!key) {
@@ -99,7 +97,7 @@ export class MinerUConversion {
                 apiKey,
                 fileName,
                 fileData,
-                modelVersion: model,
+                profile,
                 onProgress,
                 onProgressiveFigures,
                 signal,
@@ -112,19 +110,19 @@ export class MinerUConversion {
         const reportBounded = (progress, state) => onProgress(Math.min(96, progress), state);
         const resultKey = cacheEnabled
             ? await this.#resultKey(fileData, {
-                modelVersion: model,
-                requestProfile: profiles.requestProfile,
+                modelVersion: profile.options.modelVersion,
+                requestProfile: profile.requestProfile,
                 signal,
             })
             : null;
         const selected = await this.#withKeyOperation(key, async () => {
-            const resumed = await this.#selectResumableTask({ key, forceRefresh, modelVersion: model });
+            const resumed = await this.#selectResumableTask({ key, forceRefresh, profile });
             if (resumed?.origin) return resumed;
             if (!forceRefresh) {
                 const cached = await this.#readCached({
                     key,
                     fileData,
-                    modelVersion: model,
+                    profile,
                     cacheEnabled,
                     signal,
                     onProgress: reportBounded,
@@ -142,7 +140,7 @@ export class MinerUConversion {
                 apiKey,
                 fileName,
                 fileData,
-                modelVersion: model,
+                profile,
                 onProgress: reportBounded,
                 signal,
             });
@@ -192,7 +190,7 @@ export class MinerUConversion {
         catch (error) {
             throwIfAborted(signal);
             if (isTerminalTaskError(error)) {
-                await this.#clearCurrentTask(key, selected.task.batchID, model);
+                await this.#clearCurrentTask(key, selected.task.batchID, profile.options.modelVersion);
             }
             throw error;
         }
@@ -200,7 +198,7 @@ export class MinerUConversion {
             key,
             selected,
             result,
-            modelVersion: model,
+            profile,
             cacheEnabled,
             warnings,
             signal,
@@ -215,7 +213,7 @@ export class MinerUConversion {
         apiKey,
         fileName,
         fileData,
-        modelVersion,
+        profile,
         onProgress,
         onProgressiveFigures,
         signal,
@@ -226,7 +224,8 @@ export class MinerUConversion {
             fileName,
             fileData,
             dataID: this.createDataID(),
-            modelVersion,
+            modelVersion: profile.options.modelVersion,
+            parseOptions: profile.options,
             onProgress: progress => onProgress(Math.min(96, progress)),
             signal,
         });
@@ -249,17 +248,17 @@ export class MinerUConversion {
 
     async readCached(options = {}) {
         if (!options?.key) return null;
-        const modelVersion = normalizeMineruModelVersion(options.modelVersion);
+        const profile = cloudProfileForCall(options.modelVersion, options.parseOptions);
         const resultKey = options.cacheEnabled
             ? await this.#resultKey(options.fileData, {
-                modelVersion,
-                requestProfile: mineruCloudProfilesFor(modelVersion).requestProfile,
+                modelVersion: profile.options.modelVersion,
+                requestProfile: profile.requestProfile,
                 signal: options.signal,
             })
             : null;
         return this.#withKeyOperation(
             options.key,
-            () => this.#readCached({ ...options, modelVersion, resultKey })
+            () => this.#readCached({ ...options, profile, resultKey })
         );
     }
 
@@ -337,7 +336,7 @@ export class MinerUConversion {
     async #readCached({
         key,
         fileData,
-        modelVersion = 'vlm',
+        profile,
         cacheEnabled = false,
         signal,
         onProgress = () => {},
@@ -361,7 +360,7 @@ export class MinerUConversion {
                 if (result.pdfLinksIncomplete !== true) {
                     await this.#putCache(key, result, signal, reportedWarnings, {
                         fileData,
-                        modelVersion,
+                        profile,
                     });
                 }
                 return { result, origin: 'cache', warnings: reportedWarnings };
@@ -376,14 +375,14 @@ export class MinerUConversion {
                 });
                 await this.#putCache(key, result, signal, reportedWarnings, {
                     fileData,
-                    modelVersion,
+                    profile,
                 });
                 return { result, origin: 'cache', warnings: reportedWarnings };
             }
         }
-        if (!cached && cacheEnabled && this.createPreviousCacheKeys) {
+        if (!cached && cacheEnabled && profile.historical && this.createPreviousCacheKeys) {
             try {
-                const previousKeys = await this.createPreviousCacheKeys(fileData, { modelVersion });
+                const previousKeys = await this.createPreviousCacheKeys(fileData, { modelVersion: profile.options.modelVersion });
                 throwIfAborted(signal);
                 for (const previousKey of new Set(previousKeys)) {
                     if (!previousKey || previousKey === key) continue;
@@ -416,7 +415,7 @@ export class MinerUConversion {
                 if (cacheEnabled) {
                     await this.#putCache(key, result, signal, reportedWarnings, {
                         fileData: migrated ? fileData : null,
-                        modelVersion,
+                        profile,
                     });
                 }
                 return { result, origin: 'cache', warnings: reportedWarnings };
@@ -444,7 +443,7 @@ export class MinerUConversion {
         if (cacheEnabled && (migrated || result !== cached || wasPending)) {
             await this.#putCache(key, result, signal, reportedWarnings, {
                 fileData: migrated ? fileData : null,
-                modelVersion,
+                profile,
             });
         }
         return { result, origin: 'cache', warnings: reportedWarnings };
@@ -464,7 +463,7 @@ export class MinerUConversion {
             return;
         }
         if (fileData) {
-            await this.#copyEarlierTranslations(key, fileData, signal, context?.modelVersion);
+            await this.#copyEarlierTranslations(key, fileData, signal, context.profile);
         }
     }
 
@@ -472,10 +471,10 @@ export class MinerUConversion {
     // the new entry. Reading a copied translation reuses only the blocks
     // whose source text is unchanged, so this never shows a stale block.
     // Failure is only reported: the conversion result is already saved.
-    async #copyEarlierTranslations(key, fileData, signal, modelVersion) {
-        if (!this.createTranslationSourceKeys || !this.cache?.copyTranslations || !fileData) return;
+    async #copyEarlierTranslations(key, fileData, signal, profile) {
+        if (!profile.historical || !this.createTranslationSourceKeys || !this.cache?.copyTranslations || !fileData) return;
         try {
-            const previousKeys = await this.createTranslationSourceKeys(fileData, { modelVersion });
+            const previousKeys = await this.createTranslationSourceKeys(fileData, { modelVersion: profile.options.modelVersion });
             for (const previousKey of new Set(previousKeys)) {
                 throwIfAborted(signal);
                 if (!previousKey || previousKey === key) continue;
@@ -489,18 +488,12 @@ export class MinerUConversion {
         }
     }
 
-    async #selectResumableTask({ key, forceRefresh, modelVersion }) {
-        if (forceRefresh) {
-            // A forced refresh supersedes only a task of the model it is
-            // refreshing. A task of the other model on this key is refused:
-            // resubmitting here would overwrite a task that model can still
-            // resume.
-            const supersededTask = await this.#readPendingTask(key, modelVersion);
-            return supersededTask ? { supersededTask } : null;
-        }
-        const active = this.#currentTask(key, modelVersion);
-        if (active) return { task: active, origin: 'resumed' };
-        const pending = await this.#readPendingTask(key, modelVersion);
+    async #selectResumableTask({ key, forceRefresh, profile }) {
+        const active = this.#currentTask(key, profile.options.modelVersion);
+        if (active) assertTaskProfile(active, profile);
+        if (active && !forceRefresh) return { task: active, origin: 'resumed' };
+        const pending = await this.#readPendingTask(key, profile);
+        if (forceRefresh) return pending ? { supersededTask: pending } : null;
         if (pending) {
             this.#rememberTask(key, pending);
             return { task: pending, origin: 'resumed' };
@@ -542,7 +535,7 @@ export class MinerUConversion {
         apiKey,
         fileName,
         fileData,
-        modelVersion,
+        profile,
         onProgress,
         signal,
     }) {
@@ -551,10 +544,12 @@ export class MinerUConversion {
             fileName,
             fileData,
             dataID: this.createDataID(),
-            modelVersion,
+            modelVersion: profile.options.modelVersion,
+            parseOptions: profile.options,
             onProgress,
             signal,
         });
+        const { modelVersion } = profile.options;
         // The task records the model this operation froze. A client that
         // answers with another model is a bug, and mislabelling the pending
         // record would file its result under the wrong identity.
@@ -568,6 +563,7 @@ export class MinerUConversion {
             fileName: submitted.fileName,
             uploadedAt: this.now(),
             modelVersion,
+            ...(!profile.historical ? { parseOptions: profile.options } : {}),
         };
         this.#rememberTask(key, task);
         try {
@@ -583,12 +579,13 @@ export class MinerUConversion {
         key,
         selected,
         result,
-        modelVersion,
+        profile,
         cacheEnabled,
         warnings,
         signal,
         fileData,
     }) {
+        const { modelVersion } = profile.options;
         await this.#withKeyOperation(key, async () => {
             throwIfAborted(signal);
             if (this.#currentTask(key, modelVersion)?.batchID !== selected.task.batchID) {
@@ -597,7 +594,7 @@ export class MinerUConversion {
             if (this.cache && cacheEnabled && result.pdfLinksIncomplete !== true) {
                 try {
                     await this.cache.put(key, result, { signal });
-                    await this.#copyEarlierTranslations(key, fileData, signal, modelVersion);
+                    await this.#copyEarlierTranslations(key, fileData, signal, profile);
                 }
                 catch (error) {
                     throwIfAborted(signal);
@@ -626,7 +623,7 @@ export class MinerUConversion {
     // under another model would file its result under the wrong identity, so
     // the mismatch is reported instead of silently resubmitting or deleting
     // a task the other model can still resume.
-    async #readPendingTask(key, modelVersion) {
+    async #readPendingTask(key, profile) {
         let pending;
         try {
             pending = await this.pendingTasks.get(key);
@@ -636,10 +633,7 @@ export class MinerUConversion {
             throw error;
         }
         if (!pending) return null;
-        const pendingModel = normalizeMineruModelVersion(pending.modelVersion);
-        if (pendingModel !== modelVersion) {
-            throw pendingModelMismatchError(pendingModel, modelVersion);
-        }
+        assertTaskProfile(pending, profile);
         return pending;
     }
 
@@ -769,4 +763,17 @@ function isTerminalTaskError(error) {
         'MINERU_TASK_FAILED',
         'MINERU_TASK_NOT_FOUND',
     ].includes(error?.code);
+}
+
+function assertTaskProfile(task, profile) {
+    const model = normalizeMineruModelVersion(task.modelVersion);
+    if (model !== profile.options.modelVersion) {
+        throw pendingModelMismatchError(model, profile.options.modelVersion);
+    }
+    const pending = cloudProfileForCall(model, task.parseOptions);
+    if (pending.requestProfile !== profile.requestProfile) {
+        throw Object.assign(new Error('Pending MinerU options differ'), {
+            code: 'MINERU_PENDING_OPTIONS_MISMATCH',
+        });
+    }
 }

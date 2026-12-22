@@ -1,9 +1,5 @@
 import { concatenateUint8Arrays, toUint8Array } from './binary.js';
-import {
-    MINERU_FILE_OPTIONS,
-    mineruBatchOptionsFor,
-    normalizeMineruModelVersion,
-} from './parser-profile.js';
+import { cloudProfileForCall } from './direct-profile.js';
 import { extractMinerUResultFromZip } from './zip-markdown.js';
 import { tryCreateMinerUResultArchive } from './result-archive.js';
 import { createRuntimeAbortController } from '../platform/abort-controller.js';
@@ -59,7 +55,8 @@ export class MinerUClient {
         fileName,
         fileData,
         dataID,
-        modelVersion = 'vlm',
+        modelVersion,
+        parseOptions,
         onProgress = () => {},
         signal,
     }) {
@@ -69,6 +66,7 @@ export class MinerUClient {
             fileData,
             dataID,
             modelVersion,
+            parseOptions,
             onProgress,
             signal,
         });
@@ -80,7 +78,8 @@ export class MinerUClient {
         fileName,
         fileData,
         dataID,
-        modelVersion = 'vlm',
+        modelVersion,
+        parseOptions,
         onProgress = () => {},
         signal,
     }) {
@@ -89,7 +88,7 @@ export class MinerUClient {
         if (!fileName) throw new Error('A PDF file name is required');
         // The model is chosen per operation, never read from a preference in
         // the client, so a task cannot change model while it is running.
-        const batchOptions = mineruBatchOptionsFor(modelVersion);
+        const profile = cloudProfileForCall(modelVersion, parseOptions);
         throwIfAborted(signal);
 
         onProgress(CONVERSION_PROGRESS.PREPARING);
@@ -100,9 +99,9 @@ export class MinerUClient {
                 files: [{
                     name: fileName,
                     data_id: dataID,
-                    ...MINERU_FILE_OPTIONS,
+                    ...profile.file,
                 }],
-                ...batchOptions,
+                ...profile.batch,
             }),
             signal,
         });
@@ -132,7 +131,7 @@ export class MinerUClient {
             batchID,
             dataID,
             fileName,
-            modelVersion: normalizeMineruModelVersion(modelVersion),
+            modelVersion: profile.options.modelVersion,
         };
     }
 

@@ -119,6 +119,33 @@
     font: 13px/1.5 var(--ui-font);
 }
 
+[data-mineru-dialog] .mineru-options-content {
+    padding: 18px 20px;
+}
+
+[data-mineru-dialog] label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    margin-block: 12px;
+}
+
+[data-mineru-dialog] select {
+    color: var(--text);
+    background-color: var(--surface);
+    font: inherit;
+    max-width: 100%;
+    padding: 5px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+}
+
+[data-mineru-dialog] input {
+    accent-color: var(--accent);
+}
+
 .mktero-confirmation-header {
     display: grid;
     grid-template-columns: 36px minmax(0, 1fr);

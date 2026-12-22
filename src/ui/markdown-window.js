@@ -1,3 +1,4 @@
+import { createParsingOptionsDialog } from './mineru-options-dialog.js';
 import { createInlineMarkdownEditor } from '../editor/inline-markdown-editor.js';
 import { projectSourceAnnotation } from '../editor/translation-presentation.js';
 import { searchMarkdownDocument } from '../markdown/markdown-document-search.js';
@@ -636,6 +637,11 @@ class MarkdownTabView {
             });
         }
         this.syncZoteroNotesAdapter(model);
+        this.mineruOptionsDialog = createParsingOptionsDialog({
+            document: this.document,
+            parent: this.elements.view,
+            t: (key, variables) => this.t(key, variables),
+        });
         this.confirmationDialog = createConfirmationDialog({
             document: this.document,
             parent: this.elements.view,
@@ -861,6 +867,8 @@ class MarkdownTabView {
                 this.hideSourcePeek();
                 this.closeDocumentSearch({ restoreFocus: false });
             }
+            // Loading disables the editor even when the same document returns after cancellation.
+            this.renderedDocumentLayerInputs = null;
             this.editor.setCorrectionState?.({
                 enabled: false,
                 blocks: model.editableBlocks || [],
@@ -1251,6 +1259,7 @@ class MarkdownTabView {
         this.toolbarResizeObserver?.disconnect?.();
         this.toolbarResizeObserver = null;
         this.zoteroNotesPanel?.destroy();
+        this.mineruOptionsDialog.destroy();
         this.confirmationDialog.destroy();
         this.editor?.destroy();
         this.revokeAssetURLs();
@@ -1993,6 +2002,9 @@ class MarkdownTabView {
             { class: 'message-action-label' },
             this.t('viewer.retryConversion')
         ));
+        const errorParsingOptions = this.createElement('button', {
+            id: 'mktero-error-mineru-options', class: 'message-action', type: 'button',
+        }, this.t('mineruOptions.open'));
         const errorSettings = this.createElement('button', {
             id: 'mktero-error-settings',
             class: 'message-action',
@@ -2020,7 +2032,7 @@ class MarkdownTabView {
             { class: 'message-action-label' },
             this.t('diagnostics.action')
         ));
-        appendChildren(errorActions, errorRetry, errorSettings, errorReport);
+        appendChildren(errorActions, errorRetry, errorParsingOptions, errorSettings, errorReport);
         appendChildren(error, errorMessage, errorActions);
         const spinner = createLucideIcon(
             this.document,
@@ -2364,6 +2376,7 @@ class MarkdownTabView {
             error,
             errorMessage,
             errorRetry,
+            errorParsingOptions,
             errorSettings,
             errorReport,
             content,
@@ -2432,6 +2445,8 @@ class MarkdownTabView {
             exportIdleIcon: documentActions.exportIdleIcon,
             exportBusyIcon: documentActions.exportBusyIcon,
             exportMenu: documentActions.exportMenu,
+            mineruOptions: documentActions.mineruOptions,
+            mineruOptionsLabel: documentActions.mineruOptionsLabel,
             reparse: documentActions.reparse,
             reparseLabel: documentActions.reparseLabel,
             correctionToggle: documentActions.correctionToggle,
@@ -3321,6 +3336,18 @@ class MarkdownTabView {
             translationFailureNavigation
         );
         readerControls.appendChild(translateDocument);
+        const mineruOptions = this.createElement('button', {
+            id: 'mktero-mineru-options',
+            class: 'markdown-reader-action markdown-reader-action--child',
+            type: 'button',
+        });
+        mineruOptions.appendChild(createLucideIcon(this.document, LUCIDE_ICONS.settings, {
+            className: 'markdown-reader-action-icon', size: 18,
+        }));
+        const mineruOptionsLabel = this.createElement('span', {
+            class: 'markdown-reader-action-label',
+        }, this.t('mineruOptions.open'));
+        mineruOptions.appendChild(mineruOptionsLabel);
         const reparse = this.createElement('button', {
             id: 'mktero-reparse',
             class: 'markdown-reader-action markdown-reader-action--child',
@@ -3476,7 +3503,7 @@ class MarkdownTabView {
         const menuGroups = [
             [],
             [correctionToggle, restoreCorrections],
-            [reparse, reportProblem],
+            [mineruOptions, reparse, reportProblem],
         ].map(actions => {
             const group = this.createElement('div', {
                 class: 'markdown-reader-action-group',
@@ -3613,6 +3640,8 @@ class MarkdownTabView {
             exportIdleIcon,
             exportBusyIcon,
             exportMenu,
+            mineruOptions,
+            mineruOptionsLabel,
             reparse,
             reparseLabel,
             correctionToggle,
@@ -3941,6 +3970,12 @@ class MarkdownTabView {
                 button.getAttribute('data-reader-alignment')
             );
         });
+        this.listen(this.elements.mineruOptions, 'click', () => {
+            void this.adjustParsingOptions(this.elements.actionToggle);
+        });
+        this.listen(this.elements.errorParsingOptions, 'click', () => {
+            void this.adjustParsingOptions(this.elements.errorParsingOptions);
+        });
         this.listen(this.elements.reparse, 'click', event => {
             void this.reparseDocument(event.currentTarget);
         });
@@ -4131,6 +4166,7 @@ class MarkdownTabView {
             if (event.target.closest?.('.cm-content')) exitAnnotationTool(event);
         }, true);
         this.listen(this.ownerWindow, 'keydown', event => {
+            if (this.mineruOptionsDialog.visible) return;
             if (event.key === 'Escape' && this.translationLanguagesOpen) {
                 event.preventDefault();
                 this.setTranslationLanguagesOpen(false);
@@ -5011,11 +5047,47 @@ class MarkdownTabView {
         return true;
     }
 
+    async adjustParsingOptions(returnFocus, { reparse = false } = {}) {
+        if (this.documentActionBusy || typeof this.model.onParsingOptions !== 'function') return;
+        let restoreFocus = false;
+        this.documentActionBusy = 'mineru-options';
+        this.setDocumentActionsOpen(false);
+        this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
+        this.syncErrorActions(this.model);
+        try {
+            const session = await this.model.onParsingOptions();
+            if (!session || this.destroyed) return;
+            if (reparse && !session.state.requiresSwitch) return session.confirmReparse;
+            const draft = await this.mineruOptionsDialog.open(session.state);
+            restoreFocus = !draft;
+            if (draft && !this.destroyed) await session.apply(draft);
+        }
+        catch (error) {
+            if (this.destroyed || error?.name === 'AbortError') return;
+            const message = error?.code === 'MINERU_SWITCH_BUSY' ? 'mineruOptions.busy'
+                : error?.code === 'MINERU_SELECTION_CHANGED' ? 'mineruOptions.changed' : 'mineruOptions.invalid';
+            this.setDocumentActionStatus(message, { dismissAfter: true });
+        }
+        finally {
+            this.documentActionBusy = null;
+            if (!this.destroyed) {
+                this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
+                this.syncErrorActions(this.model);
+                if (restoreFocus && returnFocus?.isConnected) returnFocus.focus?.();
+            }
+        }
+    }
+
     async reparseDocument(returnFocus = this.elements.reparse) {
         if (this.elements.reparse.disabled
             || this.documentActionBusy
             || typeof this.model.onReparse !== 'function') {
             return false;
+        }
+        let confirmReparse;
+        if (typeof this.model.onParsingOptions === 'function') {
+            confirmReparse = await this.adjustParsingOptions(this.elements.actionToggle, { reparse: true });
+            if (!confirmReparse || this.destroyed) return false;
         }
         const correctionCount = this.model.hasCorrections
             ? this.model.correctionCount || 0
@@ -5035,7 +5107,7 @@ class MarkdownTabView {
             });
             if (!confirmed || this.destroyed) return false;
         }
-        this.runDocumentAction('reparse', 'onReparse');
+        this.runDocumentAction('reparse', 'onReparse', ...(confirmReparse ? [confirmReparse] : []));
         return true;
     }
 
@@ -6789,6 +6861,8 @@ class MarkdownTabView {
             'aria-label',
             this.t('viewer.githubRepositories')
         );
+        this.elements.mineruOptionsLabel.textContent = this.t('mineruOptions.open');
+        this.elements.errorParsingOptions.textContent = this.t('mineruOptions.open');
         this.elements.reparse.setAttribute('aria-label', this.t('viewer.reparse'));
         this.elements.reparse.setAttribute('title', this.t('viewer.reparse'));
         this.elements.saveSnapshot.setAttribute(
@@ -7040,6 +7114,7 @@ class MarkdownTabView {
 
     syncDocumentActions(model, loadingView) {
         this.syncAnnotationTools(model);
+        const mineruAvailable = typeof model.onParsingOptions === 'function' && model.renderMode !== 'html';
         const reparseAvailable = typeof model.onReparse === 'function';
         const figureRestorationPending = model.figureRestoration?.status === 'pending';
         // Output actions stay visible while figures are being restored, and
@@ -7098,7 +7173,7 @@ class MarkdownTabView {
             && !this.exportActionsCompact;
         const exportMenuAvailable = exportMenuSupported
             && !this.exportActionsCompact;
-        const documentActionsAvailable = reparseAvailable
+        const documentActionsAvailable = reparseAvailable || mineruAvailable
             || (outputSupported && this.exportActionsCompact)
             || correctionAvailable
             || restoreAvailable
@@ -7129,6 +7204,10 @@ class MarkdownTabView {
             }
         }
         this.elements.editorActions.hidden = !toolbarAvailable;
+        this.elements.mineruOptions.hidden = !mineruAvailable;
+        this.elements.mineruOptions.disabled = !mineruAvailable || model.status !== 'ready'
+            || loadingView.visible || figureRestorationPending || model.translationStatus === 'loading'
+            || Boolean(this.documentActionBusy);
         this.elements.reparse.hidden = !reparseAvailable;
         this.elements.saveSnapshot.hidden = !saveSupported;
         this.elements.savePDF.hidden = !savePDFSupported;
@@ -7706,6 +7785,8 @@ class MarkdownTabView {
             && typeof model.onOpenSettings === 'function';
         const reportAvailable = errorVisible
             && typeof model.onReportProblem === 'function';
+        this.elements.errorParsingOptions.hidden = !errorVisible || typeof model.onParsingOptions !== 'function';
+        this.elements.errorParsingOptions.disabled = Boolean(this.documentActionBusy);
         this.elements.errorRetry.hidden = !retryAvailable;
         this.elements.errorSettings.hidden = !settingsAvailable;
         this.elements.errorReport.hidden = !reportAvailable;
@@ -7938,6 +8019,7 @@ class MarkdownTabView {
         // An action is reachable by Tab only while the menu holding it is
         // open; the output actions can sit in either menu.
         for (const action of [
+            this.elements.mineruOptions,
             this.elements.reparse,
             this.elements.saveSnapshot,
             this.elements.print,

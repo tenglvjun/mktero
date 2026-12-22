@@ -1,3 +1,5 @@
+import { MINERU_LANGUAGES, MINERU_OCR_MODES } from '../mineru/direct-profile.js';
+
 export const CONVERSION_PROVIDER_MINERU = 'mineru';
 export const CONVERSION_PROVIDER_MISTRAL = 'mistral';
 export const CONVERSION_PROVIDER_MKTERO = 'mktero';
@@ -20,6 +22,25 @@ export const MINERU_LOCAL_API_BASE_PREF = 'extensions.mktero.mineruLocalApiBase'
 export const MINERU_LOCAL_API_KEY_PREF = 'extensions.mktero.mineruLocalApiKey';
 export const MISTRAL_API_KEY_PREF = 'extensions.mktero.mistralApiKey';
 export const MINERU_CACHE_ENABLED_PREF = 'extensions.mktero.cacheEnabled';
+
+export const MINERU_CLOUD_IS_OCR_PREF = 'extensions.mktero.mineruCloudIsOCR';
+export const MINERU_CLOUD_LANGUAGE_PREF = 'extensions.mktero.mineruCloudLanguage';
+export const MINERU_LOCAL_OCR_MODE_PREF = 'extensions.mktero.mineruLocalOCRMode';
+
+export function getMinerUDefaults(zotero, endpoint = getMinerUEndpoint(zotero)) {
+    const read = key => zotero?.Prefs?.get?.(key, true);
+    if (endpoint === MINERU_ENDPOINT_LOCAL) {
+        const mode = read(MINERU_LOCAL_OCR_MODE_PREF);
+        return Object.freeze({ endpoint, ocrMode: MINERU_OCR_MODES.includes(mode) ? mode : 'auto' });
+    }
+    const language = read(MINERU_CLOUD_LANGUAGE_PREF);
+    return Object.freeze({
+        endpoint: MINERU_ENDPOINT_CLOUD,
+        modelVersion: getMinerUCloudModelVersion(zotero),
+        isOCR: read(MINERU_CLOUD_IS_OCR_PREF) !== false,
+        language: MINERU_LANGUAGES.includes(language) ? language : 'ch',
+    });
+}
 
 const SUPPORTED_MINERU_ENDPOINTS = new Set([
     MINERU_ENDPOINT_CLOUD,
@@ -99,14 +120,21 @@ export function getMinerUCacheEnabled(zotero) {
     return zotero?.Prefs?.get?.(MINERU_CACHE_ENABLED_PREF, true) !== false;
 }
 
+export function observeConversionProvider(zotero, onChange) {
+    return observePreference(zotero, CONVERSION_PROVIDER_PREF, onChange);
+}
+
 export function observeConversionProfile(zotero, onChange) {
     if (typeof onChange !== 'function') return () => {};
     const stops = [
-        observePreference(zotero, CONVERSION_PROVIDER_PREF, onChange),
+        observeConversionProvider(zotero, onChange),
         observePreference(zotero, MINERU_ENDPOINT_PREF, onChange),
         // The cloud model is part of the requested parse, so a change to it
         // invalidates the same readiness a provider or endpoint change does.
         observePreference(zotero, MINERU_CLOUD_MODEL_VERSION_PREF, onChange),
+        observePreference(zotero, MINERU_CLOUD_IS_OCR_PREF, onChange),
+        observePreference(zotero, MINERU_CLOUD_LANGUAGE_PREF, onChange),
+        observePreference(zotero, MINERU_LOCAL_OCR_MODE_PREF, onChange),
     ];
     return () => {
         for (const stop of stops) stop();

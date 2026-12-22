@@ -239,3 +239,20 @@ test('cancels the local job when parsing is aborted', async () => {
         true
     );
 });
+
+test('local OCR mode belongs to one parse only', async () => {
+    const server = createFetch();
+    const api = client(server.fetch);
+    for (const ocrMode of ['ocr', 'txt', 'auto']) {
+        await api.parse({ apiBase: BASE, fileName: 'p.pdf', fileData: PDF,
+            parseOptions: { endpoint: 'local', ocrMode } });
+    }
+    const jobs = server.requests.filter(r => r.method === 'POST' && r.url.endsWith('/v1/parse/jobs'))
+        .map(r => JSON.parse(r.body));
+    assert.deepEqual(jobs.map(job => job.ocr_mode), ['ocr', 'txt', 'auto']);
+    for (const job of jobs) {
+        assert.deepEqual(Object.keys(job).sort(), ['files', 'ocr_mode', 'output_formats', 'tier']);
+        assert.deepEqual(job.output_formats, ['zip']);
+        assert.equal(job.tier, 'standard');
+    }
+});

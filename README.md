@@ -78,6 +78,9 @@ and parser profile.
    `Pipeline` for MinerU cloud operations; each operation fixes it when it starts,
    so a change applies to later operations only. The hosted Mktero service picks
    its model on the server, so that setting does not apply to it.
+   Use `Advanced parsing options` for cloud recognition language and OCR or
+   self-hosted OCR mode. Choose `⋯ → Adjust parsing for this PDF…` to try
+   another setting on one paper. [Parsing settings](./docs/conversion.md#mineru-cloud-parsing-model)
 3. Open a PDF and click the Mktero toolbar icon, or right-click it and choose `Read as Markdown with Mktero`.
 4. Follow the conversion progress, then read with the outline, find, previews, and source links. A valid cache skips remote conversion.
 
@@ -110,8 +113,8 @@ The [workflow index](./docs/workflows.md) links to each task.
   and PDF upload; a retained matching result can be reused.
   Hosted result ZIPs expire after a configurable idle period of 14 days by default.
 - Choosing MinerU cloud, a local MinerU service, or Mistral sends the complete PDF
-  there instead, and not to Mktero. A direct MinerU cloud request also names the
-  parsing model fixed when that operation started.
+  there. Direct MinerU cloud requests include the model, OCR flag and optional
+  language. Self-hosted MinerU receives the OCR mode. Per-PDF choices stay unencrypted in the Zotero profile.
 - Local llm-for-zotero imports leave the source cache unchanged and save a separate,
   unencrypted copy and import selection. Import and local reopening upload neither
   the PDF nor the result. If all local content is missing, a later ordinary open may

@@ -198,3 +198,23 @@ test('replays only the first document and composed figure crops', () => {
     });
     assert.deepEqual(seen, ['# First', 'fig-c', 'fig-d']);
 });
+
+test('an explicit switch owns its run and a closing tab aborts it', async () => {
+    const gate = deferred();
+    let received;
+    const runs = registry((id, options) => { received = options; return gate.promise; });
+    const change = {
+        id: { libraryID: 1, attachmentKey: 'PDF1', sourceHash: 'a'.repeat(64) },
+        options: { endpoint: 'local', ocrMode: 'ocr' },
+        followDefault: false, expected: null, expectedImport: null,
+    };
+    const args = { itemID: 42, owner: 'tab', operation: 'switch-mineru', mineruChange: change };
+    const { run } = runs.begin(args);
+    assert.equal(received.mineruChange, change);
+    assert.equal(received.forceRefresh, false);
+    assert.throws(() => runs.begin(args), { code: 'MINERU_SWITCH_BUSY' });
+    runs.release(42, 'tab', { expectedSignal: run.signal });
+    assert.equal(run.signal.aborted, true);
+    gate.reject(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
+    await assert.rejects(run.promise, { name: 'AbortError' });
+});

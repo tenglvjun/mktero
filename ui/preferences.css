@@ -119,6 +119,7 @@
 #mktero-ai-alibaba-endpoint-row[hidden],
 #mktero-mineru-endpoint-row[hidden],
 #mktero-mineru-cloud-model-row[hidden],
+#mktero-mineru-advanced[hidden],
 #mktero-mineru-local-base-row[hidden],
 #mktero-api-key-row[hidden],
 #mktero-account-form[hidden],
@@ -906,4 +907,27 @@
     .mktero-card-note {
         padding: 10px 16px;
     }
+}
+
+#mktero-mineru-advanced {
+    padding: 12px 16px;
+    border-top: 1px solid var(--mktero-border);
+}
+
+#mktero-mineru-advanced summary {
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#mktero-mineru-fields label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin: 12px 0;
+}
+
+#mktero-mineru-fields select {
+    max-width: 100%;
 }

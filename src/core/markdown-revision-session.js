@@ -190,6 +190,13 @@ export function createMarkdownRevisionSessionRegistry({
             }
         },
 
+        adopt(itemID, entry) {
+            const previous = entries.get(itemID);
+            pending.delete(itemID);
+            entries.set(itemID, entry);
+            if (previous && previous !== entry) void destroyEntry(previous);
+        },
+
         close,
         destroyAll,
     };

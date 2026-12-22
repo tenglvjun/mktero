@@ -26,7 +26,7 @@ The complete data inventory is grouped below by destination: [services](#sent-to
 | Data | Sent to or stored in | Zotero sync |
 | --- | --- | --- |
 | PDF SHA-256, byte size, and content type before reusing a hosted cache, and the complete PDF when a conversion runs | The Mktero service for the signed-in account stores an account-linked PDF identity and parser route. It records when it last reused each hosted result or issued its download link and deletes idle ZIPs after a configurable period of 14 days by default. | Not by Mktero |
-| Complete PDF on a cache miss, after you switch to your own converter | Selected MinerU cloud, the configured local MinerU service, or Mistral; a direct MinerU cloud request also names the parsing model fixed when that operation started | Not by Mktero |
+| Complete PDF on a cache miss, after you switch to your own converter | Selected MinerU cloud (also receives the model, OCR flag and optional recognition language), self-hosted MinerU (also receives the text recognition mode), or Mistral | Not by Mktero |
 | Email and password when signing in or registering, and the registration verification code | The Mktero service you select; the password and code are not saved | Not by Mktero |
 | Your account profile, conversion-activity counts and daily quota balance when supported, requested with the access token while the account pane is open; quota also refreshes after hosted requests settle or when you manually resume | The Mktero service you select | Not by Mktero |
 | Account-linked hosted conversion admissions, successful documents, pages, result reuse and quota-block aggregates | The Mktero service; used for quota enforcement, service operation and capacity planning | Not by Mktero |
@@ -44,16 +44,17 @@ The complete data inventory is grouped below by destination: [services](#sent-to
 
 | Data | Sent to or stored in | Zotero sync |
 | --- | --- | --- |
-| MinerU cloud token, the MinerU cloud parsing model, local MinerU address, Mistral API key, and AI credentials | Active Zotero profile, unencrypted | No |
+| MinerU cloud token, parsing defaults for cloud and self-hosted MinerU, local MinerU address, Mistral API key, and AI credentials | Active Zotero profile, unencrypted | No |
 | Mktero access token and refresh token | Active Zotero profile, unencrypted | No |
 | Cached Markdown, figures, figure metadata including OCR fragments, source maps, PDF indexes, corrections, translations with mappings between original and translated sentences or conservative sentence groups, and reading positions | Active Zotero profile, unencrypted; see [local retention](#local-retention) | No |
 | Stored MinerU results from Mktero, MinerU cloud, or a local MinerU service (the result's Markdown, content list, layout or middle JSON, and images; not the PDF copy), kept so a Mktero update can re-read a paper without converting it again | Active Zotero profile, unencrypted; see [local retention](#local-retention) | No |
 | Explicitly imported llm-for-zotero results: text, structure, original or supported cropped figures, and locally restored figures; no PDF copy | A separate copy in the active Zotero profile, unencrypted | No |
 | Import selection index: library ID, attachment key, PDF and imported-result hashes, cache keys, adapter version, import time, source-format category, and confirmation state; no source paths | Active Zotero profile, unencrypted, in `mktero-imports/v1` | No |
+| Per-PDF choices include library ID, attachment key, PDF hash, endpoint type, and the model, OCR and recognition language or local recognition mode | Active Zotero profile, unencrypted, in `mktero-imports/v1` | No |
 | Markdown availability index: library ID, item key, attachment key, cache key, parser profile, and a non-expiring readiness marker | Active Zotero profile, unencrypted | No |
 | Cache ownership index: library ID, local attachment ID/key, PDF hash and byte length, resource keys, first-confirmed-absence time and whether attachment-private resources were cleaned; no titles, paths, PDF bytes or OCR text | Active Zotero profile, unencrypted, in `mktero-cache-owners/v1`; not sent to any service | No |
 | Local Markdown highlights and underlines awaiting PDF sync, and Zotero annotation keys for grouped selections | Active Zotero profile, unencrypted | No |
-| Pending MinerU cloud task record: a cache key derived from the PDF content hash and the parser profile, the batch ID, the task data ID, the submission time, and the parsing model fixed when that operation started; no PDF bytes or result | Active Zotero profile, unencrypted, in `mktero-conversions/v1`; not sent to any service | No |
+| Pending MinerU cloud task record: a cache key derived from the PDF content hash and the parser profile, the batch ID, the task data ID, the submission time, and the parsing model and any non-default OCR and recognition language options; no PDF bytes or result | Active Zotero profile, unencrypted, in `mktero-conversions/v1`; not sent to any service | No |
 | Reader layout preferences: which columns are open, their widths, and the selected left segment | Active Zotero profile, unencrypted | No |
 | Research-note target preference: a library ID and its pinned note key; no note title or content | Active Zotero profile, unencrypted, in `extensions.mktero.researchNoteTargets`; not sent to any service | No |
 | Obsidian export index: library ID, item key, note folder name, and content hash; the vault path preference | Active Zotero profile, unencrypted | No |
@@ -90,6 +91,8 @@ The hosted service stores the PDF identity and parser route for the signed-in ac
 A converted paper can be read from retained local content while offline, but the current hosted model cannot be confirmed offline. Authentication failures and invalid or inconsistent target metadata are reported instead of silently using an unverified result. Explicit local imports keep their independent offline behavior.
 
 This route belongs to the Mktero service alone. With your own MinerU cloud key, the `Parsing model` choice is a local preference that names a model in your own MinerU requests; each operation fixes it when it starts, so a later change only affects later operations. It is never sent to the Mktero service and does not change which hosted model a PDF follows. A pending MinerU cloud task record stays in your Zotero profile and is not uploaded.
+
+Clearing caches keeps per-PDF choices. A successful switch to `Use default settings` removes that choice. A saved Markdown snapshot may contain its parsing settings and can sync through Zotero. Problem reports include a shortened profile digest.
 
 ## Research-note targets
 

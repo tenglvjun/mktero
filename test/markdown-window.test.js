@@ -3482,7 +3482,7 @@ test('groups document actions by purpose and hides groups with nothing in them',
             [
                 [],
                 ['mktero-correction-toggle', 'mktero-restore-corrections'],
-                ['mktero-reparse', 'mktero-report-problem'],
+                ['mktero-mineru-options', 'mktero-reparse', 'mktero-report-problem'],
             ]
         );
         assert.deepEqual(
@@ -13590,5 +13590,28 @@ test('still refuses a translated-side draft that was not resolved to source', as
         /original text/
     );
     assert.equal(created.length, 0);
+    view.destroy();
+});
+
+test('adjusting one PDF can be cancelled without a reparse', async () => {
+    const defaults = { endpoint: 'local', ocrMode: 'auto' };
+    const { view, shadow } = createView(createModel({
+        status: 'ready', markdown: '# Paper', sourceKind: 'markdown',
+        onReparse: assert.fail,
+        onParsingOptions: async () => ({
+            state: { endpoint: 'local', defaults, selected: null, serviceLabel: 'Local',
+                currentLabel: 'Auto', hasImport: false, requiresSwitch: false },
+            apply: assert.fail,
+        }),
+    }));
+    shadow.querySelector('#mktero-mineru-options').click();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = shadow.querySelector('[data-mineru-dialog]');
+    assert.equal(panel.getAttribute('role'), 'dialog');
+    assert.equal(panel.querySelectorAll('[data-field="ocrMode"] option').length, 3);
+    assert.equal(panel.querySelector('[data-field="language"]'), null);
+    panel.querySelector('[data-action="cancel"]').click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(shadow.querySelector('[data-mineru-dialog]'), null);
     view.destroy();
 });
