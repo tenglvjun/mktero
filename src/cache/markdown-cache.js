@@ -22,6 +22,7 @@ const CACHE_SCHEMA_VERSION = 1;
 const METADATA_FILE = 'entry.json';
 const MARKDOWN_FILE = 'document.md';
 const TRANSLATION_SCHEMA_VERSION = 2;
+const SCOPED_TRANSLATION_SCHEMA_VERSION = 3;
 export const DEFAULT_MAX_SOURCE_MAP_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_SOURCE_LOCATIONS = 100_000;
 export const DEFAULT_MAX_TRANSLATION_BYTES = 16 * 1024 * 1024;
@@ -452,7 +453,8 @@ export class MarkdownCache {
         const translationPath = this.path.join(entryPath, translationFile);
         const temporaryPath = `${translationPath}.tmp`;
         const record = {
-            schemaVersion: TRANSLATION_SCHEMA_VERSION,
+            schemaVersion: translation.untranslatedBlockIDs?.length
+                ? SCOPED_TRANSLATION_SCHEMA_VERSION : TRANSLATION_SCHEMA_VERSION,
             translationKey,
             ...translationValue(translation),
         };
@@ -1368,7 +1370,8 @@ function checkTranslationSignal(signal) {
 }
 
 function validateTranslationRecord(record, translationKey, maxBytes) {
-    if (![1, TRANSLATION_SCHEMA_VERSION].includes(record?.schemaVersion)
+    if (![1, TRANSLATION_SCHEMA_VERSION, SCOPED_TRANSLATION_SCHEMA_VERSION].includes(record?.schemaVersion)
+        || (record.schemaVersion === SCOPED_TRANSLATION_SCHEMA_VERSION) !== Boolean(record.untranslatedBlockIDs?.length)
         || record.translationKey !== translationKey
         || new TextEncoder().encode(JSON.stringify(record)).length > maxBytes) {
         throw new Error('Invalid cached translation metadata');
@@ -1378,6 +1381,7 @@ function validateTranslationRecord(record, translationKey, maxBytes) {
 
 function validateTranslationValue(value) {
     const failedBlocks = value?.failedBlocks ?? [];
+    const { untranslatedBlockIDs = [] } = value ?? {};
     const partial = value?.partial ?? false;
     if (typeof value?.translatedMarkdown !== 'string'
         || typeof value.comparisonMarkdown !== 'string'
@@ -1389,9 +1393,10 @@ function validateTranslationValue(value) {
         || (value.translationProfile !== undefined && (typeof value.translationProfile !== 'string'
             || !value.translationProfile || value.translationProfile.length > 128))
         || (value.partial !== undefined && typeof value.partial !== 'boolean')
-        || partial !== Boolean(failedBlocks.length)
         || !Array.isArray(failedBlocks)
-        || failedBlocks.length > value.blocks.length) {
+        || !Array.isArray(untranslatedBlockIDs)
+        || partial !== Boolean(failedBlocks.length || untranslatedBlockIDs.length)
+        || failedBlocks.length + untranslatedBlockIDs.length > value.blocks.length) {
         throw new Error('Invalid cached document translation');
     }
     for (const block of value.blocks) {
@@ -1434,6 +1439,11 @@ function validateTranslationValue(value) {
         }
         failedIDs.add(failure.id);
     }
+    if (blockIDs.size !== value.blocks.length
+        || new Set(untranslatedBlockIDs).size !== untranslatedBlockIDs.length
+        || untranslatedBlockIDs.some(id => !blockIDs.has(id) || failedIDs.has(id))) {
+        throw new Error('Invalid cached translation coverage');
+    }
 }
 
 function translationValue(value) {
@@ -1464,6 +1474,9 @@ function translationValue(value) {
         promptVersion: value.promptVersion,
         ...(value.translationProfile && { translationProfile: value.translationProfile }),
         partial: Boolean(value.partial),
+        ...(value.untranslatedBlockIDs?.length ? {
+            untranslatedBlockIDs: [...value.untranslatedBlockIDs],
+        } : {}),
         failedBlocks: failedBlocks.map(failure => ({
             id: failure.id,
             message: failure.message,
