@@ -36,7 +36,7 @@ and parser profile.
 
 ### Reading
 
-- In `Typography`, choose a reading theme for the page, outline, and notes list. Choose `Pure White` for black text on white. You can also adjust the body font, weight, size, line height, column width, and alignment, or hide the PDF source thumbnail. [Reading layout](./docs/reading.md#adjust-the-reading-view)
+- In `Typography`, choose a reading theme for the page, toolbar, outline, and notes list. Choose `Pure White` for black text on white. You can also adjust the body font, weight, size, line height, column width, and alignment, or hide the PDF source thumbnail. [Reading layout](./docs/reading.md#adjust-the-reading-view)
 - Use the gear on the right side of the Markdown toolbar to open the Mktero pane in Zotero Settings. [Configuration](./docs/configuration.md)
 - Read multi-column papers as continuous text with formulas, tables, lists, and code, with page chrome hidden. Adjacent inline formulas in an algorithm step keep separate `$…$` boundaries, with a separator preventing adjacent delimiters from joining as `$$`; ordinary text, indentation, code blocks, and genuine display formulas are left as they are. [Reading](./docs/reading.md)
 - Keep formulas and their numbers together in MinerU documents. Mktero uses the PDF text and positions to verify conflicting formula numbers and recover formula tails misplaced in number tags. When conflicting numbers cannot be verified, Mktero can still typeset the formula body. Formulas that cannot be typeset remain visible as source. [Formula handling](./docs/reading.md#copy-a-formula-a-code-block-or-a-table)

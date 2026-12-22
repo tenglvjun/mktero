@@ -36,7 +36,7 @@ Use the lightning icon (`Test connection`) next to the AI provider to validate a
 | --- | --- | --- |
 | Body text font and size | Optional | Choose the reading font and a 14–28 px body size |
 | Body weight | Optional, 400 by default | Choose 400 Regular, 500 Medium, or 600 Semibold. Available weights depend on the font. |
-| Reading theme | Optional, Auto by default | The page, outline, and notes list change together. Auto follows the system between Soft White and Dark Gray. You can also choose a fixed theme. Pure White uses black text on white. Snow and Sepia offer cooler and warmer paper colors. |
+| Reading theme | Optional, Auto by default | The page, toolbar, outline, and notes list change together. Auto follows the system between Soft White and Dark Gray. You can also choose a fixed theme. Pure White uses black text on white. Snow and Sepia offer cooler and warmer paper colors. |
 | Line height, column width, and alignment | Optional | Choose tight/standard/loose spacing, a narrow/standard/wide measure, and left-aligned or justified text. Left aligned is the default. The column follows the window width, up to 45rem (narrow), 80rem (standard), or 120rem (wide). Text, figures, tables, and code share that width |
 | PDF source thumbnail | Optional, on by default | Show a live PDF crop of the current paragraph. The same switch is in the reader's `Typography` panel |
 | Double-click to correct while reading | Optional, off by default | Enable to open a correction by double-clicking text or an editable table cell while reading. Changes apply to open Markdown tabs |

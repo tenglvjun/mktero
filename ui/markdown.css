@@ -1875,7 +1875,7 @@ main {
     min-height: 0;
 }
 
-/* Swatches, the page and both side panels share the resolved palette. */
+/* The workspace and theme swatches share the same palettes. */
 [data-paper='soft'] {
     --paper-bg: #fffdf9;
     --paper-panel: #f3f1ed;
@@ -1917,10 +1917,8 @@ main {
     --paper-link: #a9ceff;
 }
 
-/* Scope the semantic colors to reading surfaces so the toolbar and its
-   popovers continue to follow the window appearance. */
-.markdown-workspace[data-paper] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge),
-.markdown-workspace[data-paper] .markdown-paper {
+/* The toolbar, menus, search box and side panels inherit the reading theme. */
+.markdown-workspace[data-paper] {
     color-scheme: light;
     color: var(--paper-fg);
     --reader-background: var(--paper-bg);
@@ -1932,6 +1930,7 @@ main {
     --accent-strong: var(--paper-link);
     --accent-contrast: var(--paper-bg);
     --background: var(--paper-bg);
+    --surface: var(--paper-panel);
     --surface-raised: var(--paper-bg);
     --border: color-mix(in srgb, var(--paper-fg) 24%, var(--paper-bg));
     --border-subtle: color-mix(in srgb, var(--paper-fg) 13%, var(--paper-bg));
@@ -1945,12 +1944,7 @@ main {
     --surface: color-mix(in srgb, var(--paper-fg) 5%, var(--paper-bg));
 }
 
-.markdown-workspace[data-paper] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge) {
-    --surface: var(--paper-panel);
-}
-
-.markdown-workspace[data-reader-scheme='dark'] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge),
-.markdown-workspace[data-reader-scheme='dark'] .markdown-paper {
+.markdown-workspace[data-reader-scheme='dark'] {
     color-scheme: dark;
     --success: #67c587;
     --warning: #ffd27a;
@@ -2402,6 +2396,7 @@ main {
 
 .markdown-reader-toolbar {
     --toolbar-control-gap: 10px;
+    --surface: color-mix(in srgb, var(--paper-fg) 8%, var(--paper-panel));
 
     position: relative;
     z-index: 5;
@@ -2415,7 +2410,7 @@ main {
     gap: var(--toolbar-control-gap);
     padding: 4px 12px;
     border-bottom: 1px solid var(--border-subtle);
-    background: color-mix(in srgb, var(--surface-raised) 94%, var(--surface));
+    background: var(--paper-panel);
     box-shadow: 0 1px 3px rgb(28 36 46 / 4%);
     font-family: var(--ui-font);
 }

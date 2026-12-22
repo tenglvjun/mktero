@@ -78,8 +78,8 @@ test('keeps text legible over annotations and overlapping search matches', () =>
         const panel = read('panel');
         const colors = [read('fg'), read('muted'), read('link')];
         const scope = id === 'dark'
-            ? ".markdown-workspace[data-reader-scheme='dark'] .markdown-paper"
-            : '.markdown-workspace[data-paper] .markdown-paper';
+            ? ".markdown-workspace[data-reader-scheme='dark']"
+            : '.markdown-workspace[data-paper]';
         const search = rgb(ruleBody(scope).match(/--warning: (#[a-f0-9]{6})/i)[1]);
         assert.ok(contrast(colors[0], paper) >= 7, id);
         if (id === 'white') {
