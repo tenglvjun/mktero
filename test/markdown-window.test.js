@@ -232,6 +232,67 @@ function dispatchWindowKeyboardEvent(window, key) {
     window.dispatchEvent(event);
 }
 
+test('keeps the annotation tool local to the current reading view', t => {
+    const model = createModel({
+        status: 'ready', sourceKind: 'markdown', markdown: 'alpha beta',
+        onCreateMarkdownAnnotation: async draft => draft,
+    });
+    const { shadow, view } = createView(model);
+    t.after(() => view.destroy());
+    const high = shadow.querySelector('[data-annotation-tool-button="highlight"]');
+    const line = shadow.querySelector('[data-annotation-tool-button="underline"]');
+    const host = shadow.querySelector('#mktero-editor');
+    const state = () => [high, line].map(button => button.getAttribute('aria-pressed'));
+    assert.deepEqual(state(), ['false', 'false']);
+    high.click();
+    assert.equal(host.dataset.annotationTool, 'highlight');
+    view.render({ ...model, annotationOverlay: { matched: [], unmatched: [] } });
+    assert.deepEqual(state(), ['true', 'false']);
+    line.click();
+    assert.deepEqual(state(), ['false', 'true']);
+    line.click();
+    assert.equal(host.hasAttribute('data-annotation-tool'), false);
+    high.click();
+    view.render({ ...model, correctionMode: true });
+    assert.deepEqual(state(), ['false', 'false']);
+    view.render(model);
+    line.click();
+    view.render({ ...model, itemID: 84, sourceItemID: 84 });
+    assert.deepEqual(state(), ['false', 'false']);
+});
+
+test('only the foreground reader exits its tool before focus mode on Escape', t => {
+    const model = createModel({ status: 'ready', markdown: 'alpha', onCreateMarkdownAnnotation: async draft => draft });
+    const { document, shadow, view } = createView(model);
+    t.after(() => view.destroy());
+    const button = shadow.querySelector('[data-annotation-tool-button="highlight"]');
+    document.body.appendChild(view.host);
+    view.host.getClientRects = () => [{ width: 900, height: 600 }];
+    button.click();
+    view.handleTabSelection(false);
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    view.setFocusMode(true);
+    dispatchWindowKeyboardEvent(document.defaultView, 'Escape');
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.equal(view.focusMode, true);
+    dispatchWindowKeyboardEvent(document.defaultView, 'Escape');
+    assert.equal(view.focusMode, false);
+});
+
+test('hides continuous tools in loading, snapshot and translation-only views', t => {
+    const model = createModel({ status: 'ready', markdown: 'alpha', onCreateMarkdownAnnotation: async draft => draft });
+    const { shadow, view } = createView(model);
+    t.after(() => view.destroy());
+    const group = shadow.querySelector('.markdown-annotation-tools');
+    for (const changes of [{ status: 'loading' }, { renderMode: 'html' },
+        { translationView: 'translated' }, { onCreateMarkdownAnnotation: null }]) {
+        view.render(model);
+        assert.equal(group.hidden, false);
+        view.render({ ...model, ...changes });
+        assert.equal(group.hidden, true);
+    }
+});
+
 test('scrolls once to a requested Markdown passage', () => {
     const scrolled = [];
     const flashed = [];
@@ -4603,6 +4664,7 @@ test('keeps reading controls in a toolbar above the Markdown body', () => {
                 'mktero-focus-toggle',
                 'markdown-toolbar-divider',
                 'mktero-document-search-toggle',
+                'markdown-annotation-tools',
                 'mktero-translate-document',
             ]
         );

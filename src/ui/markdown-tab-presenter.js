@@ -950,6 +950,14 @@ export class MarkdownTabPresenter {
                 notify: (event, type) => {
                     if (type !== 'tab') return;
                     if (!['select', 'add', 'close'].includes(event)) return;
+                    if (event === 'select') {
+                        for (const entry of this.presentations.values()) {
+                            const selected = entry.tabs.selectedID;
+                            if (!entry.closed && selected != null && entry.tabID !== selected) {
+                                entry.view.cancelAnnotationGesture?.();
+                            }
+                        }
+                    }
                     this.syncContextPanes();
                 },
             }, ['tab'], 'mktero-context-pane');

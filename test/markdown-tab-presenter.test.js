@@ -139,6 +139,33 @@ function createPresenter(mainWindow, harness, zoteroOverrides = {}) {
     });
 }
 
+test('the tab notifier cancels only the background gesture', () => {
+    const win = createMainWindow();
+    const harness = createViewHarness();
+    let observer;
+    const presenter = createPresenter(win, harness, {
+        Notifier: {
+            registerObserver(value, types) {
+                if (types.includes('tab')) observer = value;
+                return 1;
+            },
+            unregisterObserver() {},
+        },
+    });
+    try {
+        presenter.open(42);
+        presenter.open(84);
+        const cancelled = [];
+        harness.views.forEach((view, index) => {
+            view.cancelAnnotationGesture = () => cancelled.push(index);
+        });
+        win.Zotero_Tabs.selectedID = 'tab-2';
+        observer.notify('select', 'tab');
+        assert.deepEqual(cancelled, [0]);
+    }
+    finally { presenter.dispose(); }
+});
+
 test('focuses the reader when its Zotero tab is selected', () => {
     const mainWindow = createMainWindow();
     const harness = createViewHarness();

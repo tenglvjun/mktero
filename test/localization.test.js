@@ -12,6 +12,14 @@ import {
     resolveLanguage,
 } from '../src/i18n/localization.js';
 
+test('names both continuous annotation tools', () => {
+    const en = createLocalization({ zoteroLocale: 'en-US' });
+    const zh = createLocalization({ zoteroLocale: 'zh-CN' });
+    assert.equal(en.t('annotation.toolHighlight'), 'Highlight tool');
+    assert.equal(zh.t('annotation.toolUnderline'), '连续下划线');
+    assert.equal(zh.t('annotation.toolSourceRange'), '请在同一段原文内拖选。');
+});
+
 test('maps supported Zotero locales and falls back to English', () => {
     for (const locale of ['zh', 'zh-CN', 'zh-Hans', 'zh-TW', 'zh_CN']) {
         assert.equal(

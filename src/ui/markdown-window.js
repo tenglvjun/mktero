@@ -524,6 +524,9 @@ class MarkdownTabView {
         this.activeAnnotationID = null;
         this.annotationSelectionGeneration = 0;
         this.annotationCreationGeneration = 0;
+        this.annotationTool = null;
+        this.annotationToolIdentity = null;
+        this.tableCorrectionActive = false;
         this.renderedCacheKey = '';
         this.didRestorePersistedPosition = false;
         this.readingPositionTimer = null;
@@ -666,6 +669,8 @@ class MarkdownTabView {
                 this.resolveRestoredFigureURL(figure)
             ),
             openLink: href => this.openLink(href),
+            getAnnotationTool: () => this.annotationTool && this.isMarkdownTabForeground()
+                ? this.annotationTool : null,
             createMarkdownAnnotation: (annotation, selectionContext) => (
                 this.createMarkdownAnnotation(annotation, selectionContext)
             ),
@@ -773,7 +778,12 @@ class MarkdownTabView {
                 this.restoreCorrection(blockID)
             ),
             onCorrectionError: error => this.reportCorrectionError(error),
+            onTableCorrectionActivityChange: active => {
+                this.tableCorrectionActive = active;
+                this.syncAnnotationTools(this.model);
+            },
             onActiveCorrectionChange: active => {
+                this.syncAnnotationTools(this.model);
                 if (active || !this.deferredRenderModel) return;
                 const model = this.deferredRenderModel;
                 this.deferredRenderModel = null;
@@ -2468,6 +2478,8 @@ class MarkdownTabView {
             reportProblem: documentActions.reportProblem,
             reportProblemLabel: documentActions.reportProblemLabel,
             readerControls: documentActions.readerControls,
+            annotationTools: documentActions.annotationTools,
+            annotationButtons: documentActions.annotationButtons,
             readerFontSize: documentActions.readerFontSize,
             readerFontSizeLabel: documentActions.readerFontSizeLabel,
             readerFontDecrease: documentActions.readerFontDecrease,
@@ -3049,6 +3061,22 @@ class MarkdownTabView {
             citationGraphButton,
             settingsButton
         );
+        const annotationTools = this.createElement('div', {
+            class: 'markdown-annotation-tools', role: 'group',
+        });
+        const annotationButtons = [];
+        for (const [type, key, icon] of [
+            ['highlight', 'annotation.toolHighlight', LUCIDE_ICONS.annotationHighlight],
+            ['underline', 'annotation.toolUnderline', LUCIDE_ICONS.annotationUnderline],
+        ]) {
+            const button = this.createElement('button', {
+                type: 'button', class: 'markdown-annotation-tool',
+                'data-annotation-tool-button': type, 'aria-pressed': 'false',
+            });
+            button.appendChild(createLucideIcon(this.document, icon, { size: 16 }));
+            annotationTools.appendChild(button);
+            annotationButtons.push({ button, key });
+        }
         // A divider between the view settings and the reading tools.
         const readerControlsDivider = this.createElement('span', {
             class: 'markdown-toolbar-divider',
@@ -3059,7 +3087,8 @@ class MarkdownTabView {
             typography,
             focusToggle,
             readerControlsDivider,
-            documentSearchControls.documentSearchToggle
+            documentSearchControls.documentSearchToggle,
+            annotationTools
         );
         const correctionToggle = this.createElement('button', {
             id: 'mktero-correction-toggle',
@@ -3630,6 +3659,8 @@ class MarkdownTabView {
             githubReposButton,
             githubReposMenu,
             readerControls,
+            annotationTools,
+            annotationButtons,
             readerFontSize,
             readerFontSizeLabel,
             readerFontDecrease,
@@ -3759,6 +3790,13 @@ class MarkdownTabView {
     }
 
     bindActions() {
+        for (const { button } of this.elements.annotationButtons) {
+            this.listen(button, 'click', () => {
+                if (button.disabled || this.elements.annotationTools.hidden) return;
+                const next = button.dataset.annotationToolButton;
+                this.setAnnotationTool(this.annotationTool === next ? null : next);
+            });
+        }
         this.listen(this.elements.navigationBack, 'click', () => {
             this.editor.goNavigationBack?.();
         });
@@ -4119,6 +4157,13 @@ class MarkdownTabView {
             if (event.key === 'Escape' && this.documentSearchOpen) {
                 event.preventDefault();
                 this.closeDocumentSearch();
+                return;
+            }
+            if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing
+                && !this.printPreview && this.annotationTool && this.isMarkdownTabForeground()
+                && !this.hasOpenReaderMenu() && !this.shortcutBlockedByForeignFocus(event)) {
+                event.preventDefault();
+                this.setAnnotationTool(null);
                 return;
             }
             if (event.key === 'Escape'
@@ -5740,6 +5785,7 @@ class MarkdownTabView {
         }
         if (!this.elements?.actionStatus) return;
         this.elements.actionStatus.removeAttribute('data-annotation-feedback');
+        this.elements.actionStatus.removeAttribute('data-tool-hint');
         this.elements.actionStatus.textContent = '';
         this.elements.actionStatus.hidden = true;
     }
@@ -5853,6 +5899,7 @@ class MarkdownTabView {
     handleTabSelection(selected) {
         if (this.destroyed) return;
         if (!selected) {
+            this.cancelAnnotationGesture();
             this.printPreview?.close({ restoreFocus: false });
             this.cancelReadingSurfaceFocus();
             return;
@@ -6561,6 +6608,15 @@ class MarkdownTabView {
     }
 
     syncStaticLocalization() {
+        this.elements.annotationTools.setAttribute('aria-label', this.t('annotation.toolGroup'));
+        for (const { button, key } of this.elements.annotationButtons) {
+            button.setAttribute('aria-label', this.t(key));
+            button.setAttribute('title', this.t(key));
+            button.setAttribute('aria-description', this.t('annotation.toolHint'));
+        }
+        if (this.elements.actionStatus.hasAttribute('data-tool-hint')) {
+            this.elements.actionStatus.textContent = this.t('annotation.toolHint');
+        }
         this.host.setAttribute('aria-label', this.t('viewer.label'));
         this.elements.progressHeadingLabel.textContent = this.t('loading.progress');
         this.elements.editorSection.setAttribute(
@@ -6927,7 +6983,50 @@ class MarkdownTabView {
         this.syncSidePanelControlLabels('notes');
     }
 
+    cancelAnnotationGesture() {
+        this.editor?.cancelAnnotationGesture?.();
+    }
+
+    setAnnotationTool(next) {
+        if (next === this.annotationTool) return;
+        this.cancelAnnotationGesture();
+        this.annotationTool = next;
+        const { editorHost, annotationButtons, actionStatus } = this.elements;
+        if (next) editorHost.dataset.annotationTool = next;
+        else editorHost.removeAttribute('data-annotation-tool');
+        for (const { button } of annotationButtons) {
+            button.setAttribute('aria-pressed', String(button.dataset.annotationToolButton === next));
+        }
+        if (next && actionStatus.hidden && !this.translatedAnnotationFeedback) {
+            this.setDocumentActionStatus('annotation.toolHint', { dismissAfter: true });
+            actionStatus.setAttribute('data-annotation-feedback', 'true');
+            actionStatus.setAttribute('data-tool-hint', 'true');
+        }
+        else if (!next && actionStatus.hasAttribute('data-tool-hint')) {
+            this.clearDocumentActionStatus();
+        }
+    }
+
+    syncAnnotationTools(model) {
+        const mode = hasAvailableTranslation(model) ? model.translationView || 'original' : 'original';
+        const identity = [model.documentID, model.itemID, model.sourceItemID, model.cacheKey, mode];
+        const changed = this.annotationToolIdentity
+            && !sameIdentityList(this.annotationToolIdentity, identity);
+        this.annotationToolIdentity = identity;
+        const available = model.status === 'ready' && model.renderMode !== 'html'
+            && model.translationView !== 'translated' && !model.correctionMode
+            && typeof model.onCreateMarkdownAnnotation === 'function';
+        const editing = this.tableCorrectionActive || this.editor?.hasActiveCorrection?.();
+        if (!available || changed || editing) this.setAnnotationTool(null);
+        this.elements.annotationTools.hidden = !available;
+        this.elements.editorActions.classList.toggle('has-annotation-tools', available);
+        for (const { button } of this.elements.annotationButtons) {
+            button.disabled = !available || Boolean(editing);
+        }
+    }
+
     syncDocumentActions(model, loadingView) {
+        this.syncAnnotationTools(model);
         const reparseAvailable = typeof model.onReparse === 'function';
         const figureRestorationPending = model.figureRestoration?.status === 'pending';
         // Output actions stay visible while figures are being restored, and

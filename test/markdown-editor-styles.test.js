@@ -57,6 +57,14 @@ function mixColors(foreground, background, opacity) {
     ));
 }
 
+test('reserves touch drags only on the annotation surface', () => {
+    assert.match(MARKDOWN_STYLES,
+        /\.markdown-editor-host\[data-annotation-tool\][^{]*\.cm-line[^{]*\{[^}]*touch-action:\s*none/);
+    for (const selector of ['.cm-scroller', '.cm-content']) {
+        assert.doesNotMatch(ruleBody('.markdown-editor-host > .cm-editor ' + selector), /touch-action:\s*none/);
+    }
+});
+
 test('keeps text legible over annotations and overlapping search matches', () => {
     const active = ruleBody('.markdown-editor-host > .cm-editor .cm-mktero-search-match.is-active');
     const opacity = Number(active.match(/var\(--warning\) (\d+)%/)[1]) / 100;

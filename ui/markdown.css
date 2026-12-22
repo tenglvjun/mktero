@@ -2431,6 +2431,32 @@ main {
     gap: var(--toolbar-control-gap);
 }
 
+.markdown-annotation-tools:not([hidden]) {
+    display: flex;
+    flex: none;
+    gap: 4px;
+}
+
+.markdown-annotation-tool {
+    display: grid;
+    width: 36px;
+    height: 36px;
+    flex: none;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    place-items: center;
+}
+
+.markdown-annotation-tool[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface-raised));
+    color: var(--accent-strong);
+}
+
 .markdown-translation-controls {
     display: flex;
     min-width: 0;
@@ -3137,12 +3163,14 @@ main {
 }
 
 .markdown-document-search-toggle:hover,
+.markdown-annotation-tool:hover:not(:disabled, [aria-pressed='true']),
 .markdown-citation-graph-toggle:hover:not(:disabled),
 .markdown-toolbar-export-toggle:hover:not(:disabled) {
     background: color-mix(in srgb, var(--surface) 82%, transparent);
 }
 
 .markdown-citation-graph-toggle:disabled,
+.markdown-annotation-tool:disabled,
 .markdown-toolbar-export-toggle:disabled {
     cursor: default;
     opacity: 0.5;
@@ -3189,6 +3217,7 @@ main {
 }
 
 .markdown-document-search-toggle:focus-visible,
+.markdown-annotation-tool:focus-visible,
 .markdown-citation-graph-toggle:focus-visible,
 .markdown-toolbar-export-toggle:focus-visible,
 .markdown-toolbar-print-toggle:focus-visible,
@@ -3992,6 +4021,13 @@ blockquote.mktero-note,
 }
 
 .markdown-editor-host > .cm-editor .cm-content:focus { outline: none; }
+
+/* Reserve original text for a stroke. The scroller margins still accept a swipe. */
+.markdown-editor-host[data-annotation-tool] > .cm-editor
+    .cm-line:not(.cm-mktero-translation-line, .cm-mktero-translation-pair-translated, .cm-mktero-translation-failure-line) {
+    touch-action: none;
+    cursor: text;
+}
 
 .markdown-editor-host > .cm-editor .cm-content::selection,
 .markdown-editor-host > .cm-editor .cm-content ::selection {
@@ -6391,6 +6427,30 @@ blockquote.mktero-note,
         min-width: 0;
         padding-inline: 5px;
     }
+}
+
+.has-annotation-tools .markdown-reader-controls { flex: none; }
+.has-annotation-tools .markdown-translation-view { flex: 0 1 auto; }
+.has-annotation-tools .markdown-translation-view-button { min-width: 0; }
+
+@container markdown-reader (max-width: 730px) {
+    .has-annotation-tools.markdown-reader-toolbar { --toolbar-control-gap: 6px; }
+}
+
+@container markdown-reader (max-width: 620px) {
+    .has-annotation-tools.markdown-reader-toolbar { --toolbar-control-gap: 4px; }
+}
+
+@container markdown-reader (max-width: 580px) {
+    .has-annotation-tools.markdown-reader-toolbar {
+        flex-wrap: wrap;
+        row-gap: 4px;
+    }
+    .has-annotation-tools .markdown-translation-controls {
+        flex: 0 1 230px;
+        max-width: 100%;
+    }
+    .has-annotation-tools .markdown-translation-view-button { padding-inline: 4px; }
 }
 
 @container mktero-view (max-width: 760px) {
