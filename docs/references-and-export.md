@@ -32,6 +32,8 @@ A standalone PDF without a parent library item cannot save a snapshot. If you ed
 
 ## Print or save as PDF
 
+Printing, saving as PDF, and exporting Markdown or EPUB use the current view. If you translated only some sections, the remaining passages appear in their original language. Obsidian export writes a separate translation file only for a completed translation.
+
 1. Open the document and switch to the reading view you want to print: `Original`, `Translation`, or `Bilingual`.
 2. Click the printer button to the left of `Save and export` (or choose `Print` in `⋯` in a narrow pane). Mktero opens a paginated preview. Click a chapter in `Contents` to jump to its page.
 3. Choose `Save PDF…` in the preview to select a location and save that PDF with its sidebar bookmarks. Choose `Print to a Printer…` to open the system printer dialog.

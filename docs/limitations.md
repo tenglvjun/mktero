@@ -52,6 +52,8 @@ Correction mode edits or removes only existing Markdown blocks:
 
 ## Translation
 
+- Document translation, each selected section (including subsections), and Zotero translation attachments support up to 2,000 translatable blocks each. In documents with 2,001–5,000 blocks, choose smaller sections. Their translations are local only. For larger documents or sections without reliable boundaries, use selection translation.
+- The local cache limit is 16 MiB per translation. If the record exceeds that limit or saving fails, the new result is available in the current tab. Opening the article again may require another request.
 - AI translation is an optional cached reading layer. It does not modify source Markdown or get included in snapshots.
 - Selection translation is a separate, on-demand reading aid, available only from source text in Markdown reading views. It is not cached and may incur AI provider usage costs.
 

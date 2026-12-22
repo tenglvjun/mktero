@@ -102,13 +102,16 @@ Click the gear on the right side of the toolbar to open the Mktero pane in Zoter
 
 ## Translate with AI
 
-### Translate the article
+### Translate a section or the article
 
 1. Configure and enable AI translation in [Mktero settings](./configuration.md).
-2. Choose `Translate document`. Translation starts only when requested and never rewrites the source Markdown.
-3. Switch between `Original`, `Translation`, and continuous `Bilingual` reading. Partial work can resume block by block. Inline formulas in translated figure captions render in both `Translation` and `Bilingual`.
+2. In the outline, hover over a heading or focus it with the keyboard. Choose `Translate` beside it. Clicking the heading itself jumps to the section. With the outline closed, use the translation menu in the toolbar to translate the current section.
+3. The selected range includes the heading, its text and its subsections up to the next heading at the same or a higher level. The first translation opens in `Bilingual`. Untranslated passages appear once in the original language, including in `Translation`.
+4. Choose `Continue` on a parent section to translate its remaining blocks, or `Finish document translation` for the rest of the article. With the same source and AI settings, both skip successful blocks. The toolbar counts translated blocks across the whole document. Failure navigation covers only failed requests.
 
-Once a complete translation exists, the `Translation` tab opens the language menu. `Retranslate document` at the end of that menu translates the whole document again in the current language.
+Choose `Translated` beside a heading to read the saved translation or explicitly retranslate the section. The toolbar menu also offers `Retranslate document`. Retranslation sends the chosen range to your provider again and may incur charges. If you cancel or a section retry fails, the previous translation remains available.
+
+The language menu opens existing translations and section progress locally. Choosing `Translate document into` a new language starts a full translation. When a section covers all translatable blocks, the action is labeled `Translate document`. If the outline lacks reliable boundaries, use selection or document translation.
 
 Mktero groups the article into bounded Markdown batches, protects formulas, citations, links, code, images, and structural placeholders, and runs at most five requests concurrently. A reference list is left untranslated from its heading until the next heading of the same or a higher level, so back matter a journal sets after the references, such as Acknowledgements, Author contributions, or Data availability, is still translated. Cache and correction rules are in [translation details](#translate-with-ai-1).
 
@@ -133,7 +136,7 @@ Each request sends only the selected text to your configured AI provider and may
 
 ### See the original behind a translation
 
-Select even one word in a reliably aligned translation to look up the **original sentence** it came from. Full-document translation (v8) assigns IDs to the source sentences before sending them in batches to your configured AI provider. Mktero checks the returned IDs and Markdown structure. This identifies the source the model was asked to translate; it does not certify that the translation is correct or establish a word-by-word match.
+Select even one word in a reliably aligned translation to look up the **original sentence** it came from. Section and document translation (v8) assigns IDs to the source sentences before sending them in batches to your configured AI provider. Mktero checks the returned IDs and Markdown structure. This identifies the source the model was asked to translate; it does not certify that the translation is correct or establish a word-by-word match.
 
 Dotted identifiers such as section numbers, model versions and decimals stay together during segmentation. When a sentence boundary is uncertain, Mktero conservatively groups the nearby sentences rather than discarding the other mappings in the block. Selecting any part of that translation shows the complete corresponding source group, labeled `Original for this selection (includes a sentence group)`. The reader does not infer a sentence match inside the group. Lists and table cells keep their own boundaries; structures that cannot be safely aligned still require whole-block access.
 
