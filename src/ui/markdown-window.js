@@ -1436,7 +1436,9 @@ class MarkdownTabView {
         if (typeof this.model.onCreateMarkdownAnnotation !== 'function') {
             throw new Error('Markdown annotation creation is unavailable');
         }
-        const itemID = this.model.itemID;
+        const { itemID, sourceItemID, documentID } = this.model;
+        const sameSource = () => !this.destroyed && this.model.itemID === itemID
+            && this.model.sourceItemID === sourceItemID && this.model.documentID === documentID;
         const creation = ++this.annotationCreationGeneration;
         const selection = this.annotationSelectionGeneration;
         const createAnnotation = this.model.onCreateMarkdownAnnotation;
@@ -1447,6 +1449,11 @@ class MarkdownTabView {
         let saved;
         try {
             const draft = await this.prepareMarkdownAnnotationDraft(annotation, selectionContext);
+            // A saved note can switch PDFs while the draft is being located.
+            if (!sameSource()) {
+                if (this.translatedAnnotationFeedback === feedback) this.translatedAnnotationFeedback = null;
+                return;
+            }
             saved = await createAnnotation(draft);
             if (feedback) feedback.matched = draft.ranges.length;
         }
@@ -1454,7 +1461,7 @@ class MarkdownTabView {
             if (this.translatedAnnotationFeedback === feedback) this.translatedAnnotationFeedback = null;
             throw error;
         }
-        if (this.destroyed || this.model.itemID !== itemID) return saved;
+        if (!sameSource()) return saved;
         if (feedback) feedback.localID = saved.id;
         const selectSaved = creation === this.annotationCreationGeneration
             && selection === this.annotationSelectionGeneration;
@@ -8781,10 +8788,10 @@ class MarkdownTabView {
         const signature = readingPositionSignature(anchor);
         if (signature === this.lastPersistedReadingSignature) return;
         this.lastPersistedReadingSignature = signature;
-        // The save is debounced, so the model can still hold an older target.
-        // Keep it on the reader's live position: a later re-render that
-        // restores the saved position must not pull the view backwards.
+        // This anchor describes the live viewport. Restoring it on the next
+        // annotation refresh would snap the current line to the top.
         this.model.restoreReadingOffset = anchor.offset;
+        this.didRestorePersistedPosition = true;
         try {
             const result = this.model.onReadingPositionChange(anchor);
             if (result && typeof result.catch === 'function') {

@@ -7078,6 +7078,28 @@ test('restores a persisted Markdown reading offset when the document first becom
     view.destroy();
 });
 
+test('keeps the current viewport on the first annotation refresh', t => {
+    const markdown = '# Introduction\n\nFirst paragraph.\n\nSecond paragraph.';
+    const model = createModel({
+        status: 'ready', markdown, sourceKind: 'markdown', progress: 100,
+        onReadingPositionChange() {},
+    });
+    let viewportChanged;
+    const { view } = createView(model, {}, {
+        readingPositionDelay: 0,
+        editorFactory(options) {
+            viewportChanged = options.onViewportChange;
+            return createTestInlineEditor(options);
+        },
+    });
+    t.after(() => view.destroy());
+    const offset = markdown.indexOf('Second');
+    viewportChanged(offset);
+    assert.equal(model.restoreReadingOffset, offset);
+    view.render({ ...model, annotationOverlay: { matched: [], unmatched: [] } });
+    assert.deepEqual(view.editor.scrolledOffsets, []);
+});
+
 test('keeps the saved reading position as the model restore target', () => {
     const markdown = [
         '# Overview',
@@ -11268,6 +11290,23 @@ test('a delayed save does not replace the annotation the reader clicked meanwhil
             .getAttribute('data-annotation-id'), 'OLD');
     }
     finally { view.destroy(); }
+});
+
+test('a source switch during draft creation cannot write to the new PDF', async t => {
+    const writes = [];
+    const model = createModel({
+        status: 'ready', sourceKind: 'markdown', sourceItemID: 42, markdown: 'alpha beta',
+        onCreateMarkdownAnnotation: async draft => { writes.push(draft); return { ...draft, id: 'a' }; },
+    });
+    const { view } = createView(model);
+    t.after(() => view.destroy());
+    const result = view.createMarkdownAnnotation({
+        text: 'alpha', type: 'highlight', color: '#ffd400', comment: '',
+        ranges: [{ from: 0, to: 5 }], source: 'markdown',
+    }, { side: 'source' });
+    model.sourceItemID = 84;
+    await result;
+    assert.equal(writes.length, 0);
 });
 
 test('the latest annotation creation stays selected when saves finish out of order', async () => {
