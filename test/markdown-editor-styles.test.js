@@ -51,7 +51,15 @@ function contrast(a, b) {
     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-test('keeps paper and single highlights legible', () => {
+function mixColors(foreground, background, opacity) {
+    return foreground.map((value, index) => Math.round(
+        opacity * value + (1 - opacity) * background[index]
+    ));
+}
+
+test('keeps text legible over annotations and overlapping search matches', () => {
+    const active = ruleBody('.markdown-editor-host > .cm-editor .cm-mktero-search-match.is-active');
+    const opacity = Number(active.match(/var\(--warning\) (\d+)%/)[1]) / 100;
     for (const id of ['soft', 'white', 'snow', 'sepia', 'dark']) {
         const body = ruleBody("[data-paper='" + id + "']");
         function read(name) {
@@ -60,6 +68,10 @@ test('keeps paper and single highlights legible', () => {
         }
         const paper = read('bg');
         const colors = [read('fg'), read('muted'), read('link')];
+        const scope = id === 'dark'
+            ? ".markdown-editor[data-reader-scheme='dark'] .markdown-paper"
+            : '.markdown-editor[data-paper] .markdown-paper';
+        const search = rgb(ruleBody(scope).match(/--warning: (#[a-f0-9]{6})/i)[1]);
         assert.ok(contrast(colors[0], paper) >= 7, id);
         if (id === 'white') {
             assert.deepEqual(paper, [255, 255, 255]);
@@ -67,12 +79,18 @@ test('keeps paper and single highlights legible', () => {
         }
         for (const color of colors) assert.ok(contrast(color, paper) >= 4.5, id);
         for (const mark of ZOTERO_ANNOTATION_COLORS) {
-            const fill = rgb(mark.value).map((v, i) => Math.round(0.24 * v + 0.76 * paper[i]));
+            const marker = rgb(mark.value);
+            const fill = mixColors(marker, paper, 0.24);
             for (const color of colors) {
                 assert.ok(contrast(color, fill) >= 4.5, id + ' ' + mark.name);
             }
+            const searchOverMark = mixColors(search, fill, opacity);
+            const markOverSearch = mixColors(marker, mixColors(search, paper, opacity), 0.24);
+            assert.ok(contrast(colors[0], searchOverMark) >= 4.5, id + ' ' + mark.name);
+            assert.ok(contrast(colors[0], markOverSearch) >= 4.5, id + ' ' + mark.name);
         }
     }
+    assert.match(active, /, transparent\)/);
 });
 
 test('uses balanced typography for long-form Markdown', () => {

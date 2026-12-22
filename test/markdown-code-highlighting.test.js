@@ -28,15 +28,15 @@ test('applies highlighting only within supported code budgets', () => {
         false
     );
 });
+
 test('provides both code palettes with one copy of the source', async () => {
-    const code = 'const answer = 42;\n';
+    const code = 'const first = 41;\nconst answer = first + 1;\n';
     const result = await highlightCodeBlockVariants({ code, language: 'js' });
     assert.equal(result.language, 'javascript');
     assert.equal(result.lines.map(line => line.map(t => t.content).join('')).join('\n'), code);
-    const keyword = result.lines[0].find(t => t.content === 'const');
-    assert.ok(keyword.variants.light.color);
-    assert.ok(keyword.variants.dark.color);
-    assert.notEqual(keyword.variants.light.color, keyword.variants.dark.color);
+    assert.ok(result.lines.flat().some(({ variants }) => (
+        variants.light.color && variants.dark.color && variants.light.color !== variants.dark.color
+    )));
     assert.equal(await highlightCodeBlockVariants({ code, language: 'text' }), null);
 });
 

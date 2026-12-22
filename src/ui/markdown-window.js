@@ -3865,9 +3865,9 @@ class MarkdownTabView {
             const button = event.target?.closest?.('[data-reader-theme]');
             if (button) this.changeReaderTheme(button.dataset.readerTheme);
         });
-        this.listen(this.elements.typographyPanel, 'keydown', event => {
-            this.handleTypographySegmentKeydown(event);
-        });
+        for (const group of [this.elements.readerFontWeightGroup, this.elements.readerThemeGroup]) {
+            this.listen(group, 'keydown', event => this.handleTypographySegmentKeydown(event));
+        }
         this.listen(this.elements.readerLineHeightGroup, 'click', event => {
             const button = event.target?.closest?.('[data-reader-line-height]');
             if (!button || !this.elements.readerLineHeightGroup.contains(button)) {
@@ -5318,12 +5318,16 @@ class MarkdownTabView {
         const host = this.host.getBoundingClientRect();
         const anchor = typography.getBoundingClientRect();
         if (!host.width || !host.height) return;
-        const maxHeight = Math.max(0, host.bottom - anchor.bottom - 16);
-        const width = Math.min(300, host.width - 16);
-        const left = Math.min(anchor.left, host.right - width - 8);
+        // Client rects include the host's zoom. Inline sizes use layout pixels.
+        const layoutWidth = this.host.offsetWidth || host.width;
+        const scale = host.width / layoutWidth;
+        const maxHeight = Math.max(0, (host.bottom - anchor.bottom) / scale - 16);
+        const width = Math.min(300, Math.max(0, layoutWidth - 16));
+        const anchorLeft = (anchor.left - host.left) / scale;
+        const left = Math.max(8, Math.min(anchorLeft, layoutWidth - width - 8));
         typographyPanel.style.setProperty('--typography-max-height', maxHeight + 'px');
         typographyPanel.style.width = width + 'px';
-        typographyPanel.style.left = (Math.max(host.left + 8, left) - anchor.left) + 'px';
+        typographyPanel.style.left = (left - anchorLeft) + 'px';
     }
 
     setTypographyOpen(open) {

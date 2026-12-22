@@ -542,6 +542,27 @@ test('persists reader font changes across Markdown tabs and sessions', () => {
     ]);
 });
 
+test('keeps typography available for this session when preference writes fail', () => {
+    const harness = createViewHarness();
+    const errors = [];
+    const presenter = createPresenter(createMainWindow(), harness, {
+        Prefs: { set(key) { throw new Error(key); } },
+        logError: error => errors.push(error.message),
+    });
+    try {
+        presenter.open(42);
+        harness.calls[0].onReaderThemeChange('dark');
+        harness.calls[0].onReaderFontWeightChange('500');
+        presenter.open(43);
+        assert.equal(harness.calls[1].readerTheme, 'dark');
+        assert.equal(harness.calls[1].readerFontWeight, '500');
+        assert.deepEqual(errors, ['extensions.mktero.readerTheme', 'extensions.mktero.readerFontWeight']);
+    }
+    finally {
+        presenter.dispose();
+    }
+});
+
 test('synchronizes reader typography across Zotero windows and cleans up', () => {
     const firstWindow = createMainWindow({ id: 'first-document' });
     const secondWindow = createMainWindow({ id: 'second-document' });

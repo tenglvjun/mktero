@@ -2934,7 +2934,7 @@ main {
 
 .markdown-typography-font-row {
     display: grid;
-    grid-template-columns: auto minmax(8rem, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 8px 10px;
     align-items: end;
 }
@@ -4258,13 +4258,14 @@ blockquote.mktero-note,
 .markdown-editor-host > .cm-editor .cm-mktero-search-match {
     border-radius: 2px;
     color: var(--reader-text);
-    background: color-mix(in srgb, var(--warning) 14%, var(--reader-background));
+    background: color-mix(in srgb, var(--warning) 8%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 45%, transparent);
     box-decoration-break: clone;
     -webkit-box-decoration-break: clone;
 }
 
 .markdown-editor-host > .cm-editor .cm-mktero-search-match.is-active {
-    background: color-mix(in srgb, var(--warning) 24%, var(--reader-background));
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
     box-shadow: 0 0 0 1px var(--warning);
 }
 

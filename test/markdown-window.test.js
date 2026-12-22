@@ -4976,6 +4976,36 @@ test('selects pure white and a heavier body in the open typography dialog', () =
         dispatchKeyboardEvent(weight, 'ArrowLeft');
         assert.deepEqual(writes.at(-1), ['weight', '500']);
         assert.equal(view.readerTheme, 'auto');
+        dispatchKeyboardEvent(panel.querySelector('[data-reader-line-height="standard"]'), 'End');
+        assert.equal(view.readerLineHeight, 'standard');
+    }
+    finally {
+        view.destroy();
+    }
+});
+
+test('keeps swatches and numeric weights when the reader language changes', () => {
+    let locale = createLocalization({ zoteroLocale: 'en-US' });
+    const model = createModel({ status: 'ready', progress: 100, markdown: 'Paper' });
+    const { view, shadow } = createView(model, {}, {
+        readerTheme: 'white',
+        readerFontWeight: '500',
+        localization: {
+            get language() { return locale.language; },
+            t: (key, variables) => locale.t(key, variables),
+        },
+    });
+    try {
+        locale = createLocalization({ zoteroLocale: 'zh-CN' });
+        view.render(model);
+        const white = shadow.querySelector('[data-reader-theme="white"]');
+        assert.equal(white.getAttribute('aria-label'), '纯白，白底黑字');
+        assert.equal(white.querySelector('.markdown-theme-swatch').dataset.paper, 'white');
+        assert.ok(white.querySelector('.markdown-theme-check'));
+        const weight = shadow.querySelector('[data-reader-font-weight="500"]');
+        assert.equal(weight.textContent, '500');
+        assert.equal(weight.getAttribute('aria-label'), '500 中等');
+        assert.equal(weight.getAttribute('aria-checked'), 'true');
     }
     finally {
         view.destroy();

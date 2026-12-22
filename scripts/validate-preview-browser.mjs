@@ -318,7 +318,41 @@ async function checkReadingAppearance(page) {
             assert.equal(await toggle.evaluate(node => getComputedStyle(node).color), chrome);
         }
     }
+    await toggle.click();
+    const rect = await textRect(page, 'Scientific PDFs store text', { center: true });
+    assert.ok(rect, 'Expected the opening paragraph in the viewport');
+    await page.mouse.move(rect.x0, rect.y0);
+    await page.mouse.down();
+    await page.mouse.move(rect.x1, rect.y1, { steps: 8 });
+    await page.mouse.up();
+    const selection = () => page.evaluate(() => {
+        const range = document.getSelection();
+        return [range.toString(), range.anchorOffset, range.focusOffset];
+    });
+    const before = await selection();
+    assert.equal(before[0], 'Scientific PDFs store text');
+    await open();
     await theme('white').click();
+    assert.deepEqual(await selection(), before);
+
+    await page.locator('.markdown-document-search-toggle').click();
+    await page.locator('.markdown-document-search-input').fill('pairwise ranking');
+    const active = editor.locator('.cm-mktero-search-match.is-active');
+    await active.waitFor({ timeout: 3000 });
+    const match = () => active.evaluate(node => {
+        const annotation = node.closest('[data-annotation-id]') || node.querySelector('[data-annotation-id]');
+        return [node.textContent, annotation?.dataset.annotationId, node.closest('.cm-scroller').scrollTop];
+    });
+    await open();
+    const found = await match();
+    assert.deepEqual(found.slice(0, 2), ['pairwise ranking', 'PREVIEW1']);
+    await theme('dark').click();
+    assert.deepEqual(await match(), found);
+    await theme('white').click();
+    assert.deepEqual(await match(), found);
+    await toggle.click();
+    await page.locator('.markdown-document-search-toggle').click();
+    await page.evaluate(() => window.__mkteroPreview.view.editor.scrollToOffset(0));
     for (const mode of ['original', 'translated', 'compare']) {
         await page.evaluate(value => window.__mkteroPreview.model.onSetTranslationView(value), mode);
         await open();
@@ -339,6 +373,7 @@ async function checkReadingAppearance(page) {
     await page.emulateMedia({ colorScheme: 'light' });
     assert.equal(await paper(), 'white');
     await page.setViewportSize({ width: 960, height: 480 });
+    await page.evaluate(() => { document.body.style.zoom = '1.25'; });
     await theme('white').press('End');
     assert.equal(await paper(), 'dark');
     await panel.locator('#mktero-source-peek-toggle').click({ timeout: 3000 });
@@ -348,7 +383,7 @@ async function checkReadingAppearance(page) {
     assert.ok(bounds.y + bounds.height <= 480 && bounds.x >= 0 && bounds.x + bounds.width <= 960);
     await page.keyboard.press('Escape');
     assert.ok(await panel.isHidden());
-    return { colorSchemes: 2, themes: 6, weights: 3, shortWindow: true };
+    return { colorSchemes: 2, themes: 6, weights: 3, shortWindow: true, retainedMatch: found };
 }
 
 // Real pointer, wheel and keyboard input, which the in-page self-test cannot
