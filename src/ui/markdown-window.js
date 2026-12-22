@@ -5458,9 +5458,9 @@ class MarkdownTabView {
     syncReaderPaper() {
         const dark = Boolean(this.readerDarkMedia?.matches);
         const id = resolveMarkdownReaderTheme(this.readerTheme, dark);
-        const section = this.elements.editorSection;
-        section.dataset.paper = id;
-        section.dataset.readerScheme = id === 'dark' ? 'dark' : 'light';
+        const { workspace } = this.elements;
+        workspace.dataset.paper = id;
+        workspace.dataset.readerScheme = id === 'dark' ? 'dark' : 'light';
         const auto = this.elements.readerThemeGroup?.querySelector(
             '[data-reader-theme="auto"] .markdown-theme-swatch'
         );

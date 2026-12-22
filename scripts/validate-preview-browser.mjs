@@ -242,7 +242,7 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
         // The diagnostics report overlays the sidebar. Dismiss it before
         // exercising the same pointer interactions as the public preview.
         await frame.locator('.preview-diagnostics').evaluate(panel => { panel.hidden = true; });
-        assert.equal(await frame.locator('.markdown-editor').getAttribute('data-paper'), 'soft');
+        assert.equal(await frame.locator('.markdown-workspace').getAttribute('data-paper'), 'soft');
         const clickOptions = { timeout: 3000 };
         await frame.getByRole('tab', { name: 'Annotations', exact: true }).click(clickOptions);
         await frame.getByRole('radio', { name: 'Translation: Simplified Chinese', exact: true }).click(clickOptions);
@@ -281,11 +281,11 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
 // overrides, including the actual paragraph colors inside the shadow tree.
 async function checkReadingAppearance(page) {
     const palettes = {
-        soft: ['rgb(255, 253, 249)', 'rgb(44, 50, 56)'],
-        white: ['rgb(255, 255, 255)', 'rgb(0, 0, 0)'],
-        snow: ['rgb(236, 239, 244)', 'rgb(48, 56, 69)'],
-        sepia: ['rgb(244, 236, 216)', 'rgb(64, 52, 39)'],
-        dark: ['rgb(36, 40, 46)', 'rgb(223, 228, 233)'],
+        soft: { page: 'rgb(255, 253, 249)', text: 'rgb(44, 50, 56)', panel: 'rgb(243, 241, 237)' },
+        white: { page: 'rgb(255, 255, 255)', text: 'rgb(0, 0, 0)', panel: 'rgb(243, 243, 243)' },
+        snow: { page: 'rgb(236, 239, 244)', text: 'rgb(48, 56, 69)', panel: 'rgb(225, 230, 237)' },
+        sepia: { page: 'rgb(244, 236, 216)', text: 'rgb(64, 52, 39)', panel: 'rgb(233, 223, 201)' },
+        dark: { page: 'rgb(36, 40, 46)', text: 'rgb(223, 228, 233)', panel: 'rgb(29, 33, 38)' },
     };
     const toggle = page.locator('#mktero-typography-toggle');
     const panel = page.locator('#mktero-typography-panel');
@@ -295,9 +295,18 @@ async function checkReadingAppearance(page) {
         if (await panel.isHidden()) await toggle.click({ timeout: 3000 });
     };
     const editor = page.locator('.markdown-editor');
-    const paper = () => editor.getAttribute('data-paper');
-    const waitForPaper = id => page.locator(`.markdown-editor[data-paper="${id}"]`)
+    const paper = () => page.locator('.markdown-workspace').getAttribute('data-paper');
+    const waitForPaper = id => page.locator(`.markdown-workspace[data-paper="${id}"]`)
         .waitFor({ timeout: 3000 });
+    // Supply an empty Zotero note list just for the three-column checks.
+    await page.evaluate(() => {
+        const { view } = window.__mkteroPreview;
+        view.syncZoteroNotesAdapter({
+            zoteroNotes: { list: async () => ({ status: 'ready', notes: [] }) },
+        });
+        view.setSidePanelVisibility('notes', true, { source: 'restore' });
+    });
+    const sidePanels = page.locator('.markdown-outline:visible, .markdown-notes:visible');
     await open();
     assert.equal(await paper(), 'dark');
     for (const colorScheme of ['light', 'dark']) {
@@ -313,12 +322,21 @@ async function checkReadingAppearance(page) {
                 getComputedStyle(node.querySelector('.cm-editor')).backgroundColor,
                 getComputedStyle(node.querySelector('.cm-content')).color,
             ]);
-            assert.deepEqual(colors, palettes[expected]);
+            const palette = palettes[expected];
+            assert.deepEqual(colors, [palette.page, palette.text]);
+            const sides = await sidePanels.evaluateAll(nodes => nodes.map(node => {
+                const style = getComputedStyle(node);
+                const title = node.querySelector('.markdown-outline-title, .mktero-zotero-notes-title');
+                return [style.backgroundColor, getComputedStyle(title).color, style.colorScheme];
+            }));
+            const side = [palette.panel, palette.text, expected === 'dark' ? 'dark' : 'light'];
+            assert.deepEqual(sides, [side, side]);
             assert.equal(await theme(id).getAttribute('aria-checked'), 'true');
             assert.equal(await toggle.evaluate(node => getComputedStyle(node).color), chrome);
         }
     }
     await toggle.click();
+    await page.evaluate(() => window.__mkteroPreview.view.syncZoteroNotesAdapter());
     const rect = await textRect(page, 'Scientific PDFs store text', { center: true });
     assert.ok(rect, 'Expected the opening paragraph in the viewport');
     await page.mouse.move(rect.x0, rect.y0);
@@ -362,14 +380,14 @@ async function checkReadingAppearance(page) {
             assert.deepEqual(await line.evaluate(node => {
                 const style = getComputedStyle(node);
                 return [style.fontWeight, style.color];
-            }), [value, palettes.white[1]]);
+            }), [value, palettes.white.text]);
         }
     }
     const translated = editor.locator('.cm-mktero-translation-line:not(.cm-mktero-heading)').first();
     assert.deepEqual(await translated.evaluate(node => {
         const style = getComputedStyle(node);
         return [style.color, style.backgroundColor, style.fontWeight];
-    }), [palettes.white[1], 'rgba(0, 0, 0, 0)', '600']);
+    }), [palettes.white.text, 'rgba(0, 0, 0, 0)', '600']);
     await page.emulateMedia({ colorScheme: 'light' });
     assert.equal(await paper(), 'white');
     await page.setViewportSize({ width: 960, height: 480 });

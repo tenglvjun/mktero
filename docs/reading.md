@@ -89,7 +89,9 @@ Open `Typography` (`Aa`) in the toolbar to choose:
 - Left alignment, the default, or justified body text.
 - `PDF source thumbnail`, on by default.
 
-Theme and weight apply immediately across open Markdown tabs and carry over to new ones. They work in the original, translation, bilingual view, and saved snapshots. The reader keeps the original colors of figures and PDF crops.
+The Headings, Figures, and Annotations lists on the left and the research note controls and notes list on the right use a slightly darker shade of the page color. The toolbar, Zotero's native sidebar, and the note editor follow Zotero's appearance. Figures and PDF crops keep their original colors.
+
+Theme and weight apply immediately across open Markdown tabs and carry over to new ones. They work in the original, translation, bilingual view, and saved snapshots.
 
 The column follows the window width up to the chosen maximum; text, figures, tables, and code share that width. The same options are available in [Configuration](./configuration.md), which lists their defaults and width limits.
 

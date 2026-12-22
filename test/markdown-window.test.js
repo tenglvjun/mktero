@@ -4957,7 +4957,7 @@ test('selects pure white and a heavier body in the open typography dialog', () =
         assert.equal(white.getAttribute('aria-checked'), 'true');
         assert.equal(white.getAttribute('tabindex'), '0');
         assert.equal(panel.hidden, false);
-        assert.equal(shadow.querySelector('.markdown-editor').dataset.paper, 'white');
+        assert.equal(shadow.querySelector('.markdown-workspace').dataset.paper, 'white');
         dispatchKeyboardEvent(white, 'ArrowRight');
         const selected = () => panel.querySelector('[data-reader-theme][aria-checked="true"]');
         assert.equal(selected().dataset.readerTheme, 'snow');
@@ -5072,7 +5072,7 @@ test('adjusts line height, width, and alignment from the typography popover', ()
     }
 });
 
-test('keeps the paper choice separate from system appearance', () => {
+test('shares the resolved theme across the reading surface and both side panels', () => {
     let media;
     let measures = 0;
     let originalMatchMedia;
@@ -5093,14 +5093,20 @@ test('keeps the paper choice separate from system appearance', () => {
         },
     });
     try {
-        const section = shadow.querySelector('.markdown-editor');
+        const workspace = shadow.querySelector('.markdown-workspace');
         const initial = measures;
-        assert.equal(section.dataset.paper, 'white');
+        for (const selector of ['.markdown-outline', '.markdown-paper', '.markdown-notes']) {
+            assert.equal(shadow.querySelector(selector).closest('[data-paper]'), workspace);
+        }
+        assert.equal(workspace.dataset.paper, 'white');
+        assert.equal(workspace.dataset.readerScheme, 'light');
         view.setReaderTheme('auto');
-        assert.equal(section.dataset.paper, 'dark');
+        assert.equal(workspace.dataset.paper, 'dark');
+        assert.equal(workspace.dataset.readerScheme, 'dark');
         media.matches = false;
         media.dispatchEvent(new document.defaultView.Event('change'));
-        assert.equal(section.dataset.paper, 'soft');
+        assert.equal(workspace.dataset.paper, 'soft');
+        assert.equal(workspace.dataset.readerScheme, 'light');
         assert.equal(view.readerTheme, 'auto');
         assert.equal(measures, initial);
         view.setReaderFontWeight('600');
@@ -5110,7 +5116,7 @@ test('keeps the paper choice separate from system appearance', () => {
         view.destroy();
         media.matches = true;
         media.dispatchEvent(new document.defaultView.Event('change'));
-        assert.equal(section.dataset.paper, 'soft');
+        assert.equal(workspace.dataset.paper, 'soft');
     }
     finally {
         document.defaultView.matchMedia = originalMatchMedia;

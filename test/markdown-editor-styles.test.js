@@ -67,17 +67,21 @@ test('keeps text legible over annotations and overlapping search matches', () =>
             return rgb(body.match(property)[1]);
         }
         const paper = read('bg');
+        const panel = read('panel');
         const colors = [read('fg'), read('muted'), read('link')];
         const scope = id === 'dark'
-            ? ".markdown-editor[data-reader-scheme='dark'] .markdown-paper"
-            : '.markdown-editor[data-paper] .markdown-paper';
+            ? ".markdown-workspace[data-reader-scheme='dark'] .markdown-paper"
+            : '.markdown-workspace[data-paper] .markdown-paper';
         const search = rgb(ruleBody(scope).match(/--warning: (#[a-f0-9]{6})/i)[1]);
         assert.ok(contrast(colors[0], paper) >= 7, id);
         if (id === 'white') {
             assert.deepEqual(paper, [255, 255, 255]);
             assert.deepEqual(colors[0], [0, 0, 0]);
         }
-        for (const color of colors) assert.ok(contrast(color, paper) >= 4.5, id);
+        for (const color of colors) {
+            assert.ok(contrast(color, paper) >= 4.5, id);
+            assert.ok(contrast(color, panel) >= 4.5, id + ' side panels');
+        }
         for (const mark of ZOTERO_ANNOTATION_COLORS) {
             const marker = rgb(mark.value);
             const fill = mixColors(marker, paper, 0.24);

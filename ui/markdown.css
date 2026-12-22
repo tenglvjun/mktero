@@ -572,6 +572,7 @@ main {
     width: 7px;
     min-width: 7px;
     flex: 0 0 7px;
+    background: var(--paper-bg);
 }
 
 .markdown-side-panel-resizer {
@@ -1758,6 +1759,8 @@ main {
     min-height: 0;
     flex: 1 1 auto;
     flex-direction: column;
+    color-scheme: light dark;
+    color: CanvasText;
 }
 
 .mktero-zotero-note-slot::slotted(*) {
@@ -1872,10 +1875,10 @@ main {
     min-height: 0;
 }
 
-/* Swatches and the page share a palette. Only paper surfaces remap the
-   reader's semantic colors, leaving the adjacent toolbar on the app theme. */
+/* Swatches, the page and both side panels share the resolved palette. */
 [data-paper='soft'] {
     --paper-bg: #fffdf9;
+    --paper-panel: #f3f1ed;
     --paper-fg: #2c3238;
     --paper-muted: #59616b;
     --paper-link: #2854ab;
@@ -1883,6 +1886,7 @@ main {
 
 [data-paper='white'] {
     --paper-bg: #ffffff;
+    --paper-panel: #f3f3f3;
     --paper-fg: #000000;
     --paper-muted: #374151;
     --paper-link: #184787;
@@ -1891,6 +1895,7 @@ main {
 
 [data-paper='snow'] {
     --paper-bg: #eceff4;
+    --paper-panel: #e1e6ed;
     --paper-fg: #303845;
     --paper-muted: #545d6c;
     --paper-link: #214e8a;
@@ -1898,6 +1903,7 @@ main {
 
 [data-paper='sepia'] {
     --paper-bg: #f4ecd8;
+    --paper-panel: #e9dfc9;
     --paper-fg: #403427;
     --paper-muted: #63513f;
     --paper-link: #2a526c;
@@ -1905,13 +1911,18 @@ main {
 
 [data-paper='dark'] {
     --paper-bg: #24282e;
+    --paper-panel: #1d2126;
     --paper-fg: #dfe4e9;
     --paper-muted: #bfc8d4;
     --paper-link: #a9ceff;
 }
 
-.markdown-editor[data-paper] .markdown-paper {
+/* Scope the semantic colors to reading surfaces so the toolbar and its
+   popovers continue to follow the window appearance. */
+.markdown-workspace[data-paper] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge),
+.markdown-workspace[data-paper] .markdown-paper {
     color-scheme: light;
+    color: var(--paper-fg);
     --reader-background: var(--paper-bg);
     --editor-background: var(--paper-bg);
     --reader-text: var(--paper-fg);
@@ -1921,7 +1932,6 @@ main {
     --accent-strong: var(--paper-link);
     --accent-contrast: var(--paper-bg);
     --background: var(--paper-bg);
-    --surface: color-mix(in srgb, var(--paper-fg) 5%, var(--paper-bg));
     --surface-raised: var(--paper-bg);
     --border: color-mix(in srgb, var(--paper-fg) 24%, var(--paper-bg));
     --border-subtle: color-mix(in srgb, var(--paper-fg) 13%, var(--paper-bg));
@@ -1931,7 +1941,16 @@ main {
     --error-contrast: #ffffff;
 }
 
-.markdown-editor[data-reader-scheme='dark'] .markdown-paper {
+.markdown-workspace[data-paper] .markdown-paper {
+    --surface: color-mix(in srgb, var(--paper-fg) 5%, var(--paper-bg));
+}
+
+.markdown-workspace[data-paper] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge) {
+    --surface: var(--paper-panel);
+}
+
+.markdown-workspace[data-reader-scheme='dark'] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge),
+.markdown-workspace[data-reader-scheme='dark'] .markdown-paper {
     color-scheme: dark;
     --success: #67c587;
     --warning: #ffd27a;
@@ -1939,7 +1958,7 @@ main {
     --error-contrast: #321016;
 }
 
-.markdown-editor[data-reader-scheme='dark'] .markdown-paper img {
+.markdown-workspace[data-reader-scheme='dark'] :is(.markdown-paper img, img.markdown-outline-thumb) {
     background-color: #f7f7f7;
 }
 
@@ -4285,7 +4304,7 @@ blockquote.mktero-note,
 }
 
 /* A top edge survives grayscale without competing with sync underlines. */
-.markdown-editor:is([data-paper='white'], [data-paper='sepia'])
+.markdown-workspace:is([data-paper='white'], [data-paper='sepia'])
     .cm-mktero-pdf-annotation--highlight:not(.cm-mktero-search-match) {
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--reader-text) 55%, transparent);
 }
