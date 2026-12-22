@@ -13608,10 +13608,78 @@ test('adjusting one PDF can be cancelled without a reparse', async () => {
     await new Promise(resolve => setImmediate(resolve));
     const panel = shadow.querySelector('[data-mineru-dialog]');
     assert.equal(panel.getAttribute('role'), 'dialog');
-    assert.equal(panel.querySelectorAll('[data-field="ocrMode"] option').length, 3);
+    const mode = panel.querySelector('[data-field="ocrMode"]');
+    const list = panel.querySelector('#' + mode.getAttribute('aria-controls'));
+    assert.equal(list.querySelectorAll('[role="option"]').length, 3);
+    mode.click();
+    assert.equal(list.hidden, false);
+    dispatchKeyboardEvent(list.firstElementChild, 'Escape');
+    assert.equal(list.hidden, true);
     assert.equal(panel.querySelector('[data-field="language"]'), null);
     panel.querySelector('[data-action="cancel"]').click();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(shadow.querySelector('[data-mineru-dialog]'), null);
     view.destroy();
+});
+
+test('per-PDF settings use reader pickers and a switch with reversible draft changes', async t => {
+    const defaults = { endpoint: 'cloud', modelVersion: 'vlm', language: 'ch', isOCR: true };
+    const { view, shadow } = createView(createModel({
+        status: 'ready', markdown: '# Paper', sourceKind: 'markdown',
+        onParsingOptions: async () => ({
+            state: { endpoint: 'cloud', defaults, currentLabel: 'VLM' },
+            apply: assert.fail,
+        }),
+    }));
+    t.after(() => view.destroy());
+    shadow.querySelector('#mktero-mineru-options').click();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = shadow.querySelector('[data-mineru-dialog]');
+    const field = name => panel.querySelector('[data-field="' + name + '"]');
+    const list = input => panel.querySelector('#' + input.getAttribute('aria-controls'));
+    const scope = field('scope');
+    const model = field('modelVersion');
+    const language = field('language');
+    const ocr = field('isOCR');
+    assert.equal(panel.querySelectorAll('select, input[type="checkbox"]').length, 0);
+    for (const input of [scope, model, language]) {
+        assert.equal(input.className, shadow.querySelector('#mktero-reader-font-family').className);
+        assert.equal(input.getAttribute('aria-haspopup'), 'listbox');
+        assert.ok(input.querySelector('[data-lucide="chevron-down"]'));
+        assert.equal(list(input).hidden, true);
+        const selected = list(input).querySelector('[aria-selected="true"]');
+        assert.equal(selected.textContent, input.textContent);
+        assert.ok(selected.querySelector('[data-lucide="check"]'));
+    }
+    assert.equal(ocr.className, shadow.querySelector('#mktero-source-peek-toggle').className);
+    assert.equal(ocr.getAttribute('aria-pressed'), 'true');
+    assert.equal(scope.value, 'follow');
+    scope.click();
+    model.click();
+    assert.equal(list(scope).hidden, true);
+    assert.equal(list(model).hidden, false);
+    list(model).firstElementChild.click();
+    assert.equal(list(model).hidden, true);
+    assert.equal(scope.value, 'follow');
+    model.click();
+    dispatchKeyboardEvent(list(model).firstElementChild, 'End');
+    assert.equal(list(model).lastElementChild.getAttribute('tabindex'), '0');
+    dispatchKeyboardEvent(list(model).lastElementChild, 'Enter');
+    assert.equal(model.value, 'pipeline');
+    assert.equal(scope.value, 'fixed');
+    dispatchKeyboardEvent(language, 'ArrowDown');
+    assert.equal(list(language).hidden, false);
+    assert.equal(list(language).children.length, 16);
+    list(language).children[3].click();
+    assert.equal(language.value, 'japan');
+    ocr.click();
+    assert.equal(ocr.getAttribute('aria-pressed'), 'false');
+    scope.click();
+    list(scope).firstElementChild.click();
+    assert.equal(scope.value, 'follow');
+    assert.equal(language.value, 'ch');
+    assert.equal(ocr.getAttribute('aria-pressed'), 'true');
+    assert.equal(model.value, 'vlm');
+    dispatchKeyboardEvent(scope, 'Escape');
+    assert.equal(shadow.querySelector('[data-mineru-dialog]'), null);
 });

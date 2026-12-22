@@ -115,8 +115,8 @@ export function createConfirmationDialog({ document, parent }) {
             title.textContent = String(titleText || '');
             message.textContent = String(messageText || '');
             symbol.replaceChildren(createLucideIcon(document, icon, { size: 20 }));
-            replaceButtonContent(document, cancel, LUCIDE_ICONS.x, cancelLabel);
-            replaceButtonContent(document, confirm, confirmIcon, confirmLabel);
+            setConfirmationButtonContent(document, cancel, LUCIDE_ICONS.x, cancelLabel);
+            setConfirmationButtonContent(document, confirm, confirmIcon, confirmLabel);
             backdrop.setAttribute('data-tone', tone);
             confirm.setAttribute('data-tone', tone);
             parent.appendChild(backdrop);
@@ -155,7 +155,7 @@ function activeElementWithin(parent, document) {
     return parent.getRootNode?.()?.activeElement || document.activeElement;
 }
 
-function replaceButtonContent(document, button, icon, label) {
+export function setConfirmationButtonContent(document, button, icon, label) {
     const text = document.createElementNS(XHTML_NAMESPACE, 'span');
     text.textContent = String(label || '');
     button.replaceChildren(

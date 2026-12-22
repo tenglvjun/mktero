@@ -119,33 +119,6 @@
     font: 13px/1.5 var(--ui-font);
 }
 
-[data-mineru-dialog] .mineru-options-content {
-    padding: 18px 20px;
-}
-
-[data-mineru-dialog] label {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px 12px;
-    margin-block: 12px;
-}
-
-[data-mineru-dialog] select {
-    color: var(--text);
-    background-color: var(--surface);
-    font: inherit;
-    max-width: 100%;
-    padding: 5px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-}
-
-[data-mineru-dialog] input {
-    accent-color: var(--accent);
-}
-
 .mktero-confirmation-header {
     display: grid;
     grid-template-columns: 36px minmax(0, 1fr);
@@ -3564,6 +3537,89 @@ main {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Let the backdrop scroll on short panes so a picker can extend past the footer. */
+.mktero-confirmation-dialog[data-mineru-dialog] {
+    width: min(480px, 100%);
+    min-width: 0;
+    max-height: none;
+    overflow: visible;
+}
+
+[data-mineru-dialog] .mineru-options-fields {
+    display: grid;
+    gap: 12px;
+    margin: 0 20px;
+    padding: 16px 0;
+    border-block: 1px solid var(--border-subtle);
+}
+
+[data-mineru-dialog] .mineru-options-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+    align-items: center;
+    column-gap: 16px;
+    min-width: 0;
+}
+
+[data-mineru-dialog] .markdown-typography-label {
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+[data-mineru-dialog] .markdown-source-peek-switch {
+    justify-self: end;
+}
+
+[data-mineru-dialog] .markdown-reader-font-options {
+    max-height: 220px;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
+[data-mineru-dialog] .markdown-reader-font-options.opens-above {
+    top: auto;
+    bottom: calc(100% + 6px);
+}
+
+[data-mineru-dialog] .markdown-reader-font-option-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-block: 5px;
+}
+
+[data-mineru-dialog] > .mktero-confirmation-message {
+    padding: 12px 20px 16px;
+    font-size: 12px;
+}
+
+[data-mineru-dialog] .mktero-confirmation-actions {
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+@container mktero-view (max-width: 460px) {
+    [data-mineru-dialog] .mineru-options-row:not(.markdown-typography-switch-row) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    [data-mineru-dialog] .mineru-options-fields {
+        margin-inline: 16px;
+    }
+
+    [data-mineru-dialog] .mktero-confirmation-header,
+    [data-mineru-dialog] > .mktero-confirmation-message {
+        padding-inline: 16px;
+    }
+}
+
+@container mktero-view (max-width: 340px) {
+    [data-mineru-dialog] .mktero-confirmation-actions {
+        align-items: stretch;
+        flex-direction: column-reverse;
+    }
 }
 
 .markdown-reader-actions.is-open > .markdown-reader-action-menu,

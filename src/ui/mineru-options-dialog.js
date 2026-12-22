@@ -1,3 +1,5 @@
+import { createLucideIcon, LUCIDE_ICONS } from '../icons/lucide-icon.js';
+import { setConfirmationButtonContent } from './confirmation-dialog.js';
 import { mountMinerUOptions } from './mineru-options-form.js';
 
 export function createParsingOptionsDialog({ document, parent, t }) {
@@ -14,46 +16,39 @@ export function createParsingOptionsDialog({ document, parent, t }) {
         const backdrop = element('div', 'mktero-confirmation-backdrop');
         const dialog = element('section', 'mktero-confirmation-dialog');
         dialog.setAttribute('data-mineru-dialog', '');
+        dialog.setAttribute('tabindex', '-1');
         dialog.setAttribute('role', 'dialog');
         dialog.setAttribute('aria-modal', 'true');
         dialog.setAttribute('aria-labelledby', 'mktero-mineru-title');
-        const content = element('div', 'mineru-options-content');
+        dialog.setAttribute('aria-describedby', 'mktero-mineru-current mktero-mineru-notice');
+        const header = element('header', 'mktero-confirmation-header');
+        const symbol = element('div', 'mktero-confirmation-symbol');
+        symbol.setAttribute('aria-hidden', 'true');
+        symbol.appendChild(createLucideIcon(document, LUCIDE_ICONS.settings, { size: 20 }));
+        const copy = element('div', 'mktero-confirmation-copy');
         const title = element('h2', 'mktero-confirmation-title', t('mineruOptions.title'));
         title.id = 'mktero-mineru-title';
         const current = element('p', 'mktero-confirmation-message', t('mineruOptions.current', {
             summary: state.currentLabel,
         }));
-        const source = element('label');
-        const scope = element('select');
-        scope.setAttribute('data-field', 'scope');
-        const follow = element('option', '', t('mineruOptions.follow'));
-        follow.value = 'follow';
-        const fixed = element('option', '', t('mineruOptions.onlyThis'));
-        fixed.value = 'fixed';
-        scope.append(follow, fixed);
-        if (state.selected) fixed.selected = true;
-        else follow.selected = true;
-        source.append(element('span', '', t('mineruOptions.source')), scope);
-        const fields = element('div');
-        const form = mountMinerUOptions({
-            document, parent: fields, t, value: state.selected ?? state.defaults,
-            onChange() { fixed.selected = true; },
-        });
-        scope.addEventListener('change', () => {
-            if (follow.selected) form.set(state.defaults);
-        });
+        current.id = 'mktero-mineru-current';
+        copy.append(title, current);
+        header.append(symbol, copy);
+        dialog.appendChild(header);
+        const form = mountMinerUOptions({ document, parent: dialog, backdrop, t, state });
         const notice = element('p', 'mktero-confirmation-message', t(state.endpoint === 'local'
             ? 'mineruOptions.uploadLocal' : 'mineruOptions.uploadCloud', { service: state.serviceLabel }));
-        content.append(title, current, source, fields, notice);
+        notice.id = 'mktero-mineru-notice';
         const actions = element('footer', 'mktero-confirmation-actions');
-        const cancel = element('button', 'mktero-confirmation-button', t('dialog.cancel'));
-        const apply = element('button', 'mktero-confirmation-button mktero-confirmation-button--confirm',
-            t('mineruOptions.apply'));
+        const cancel = element('button', 'mktero-confirmation-button mktero-confirmation-button--cancel');
+        const apply = element('button', 'mktero-confirmation-button mktero-confirmation-button--confirm');
+        setConfirmationButtonContent(document, cancel, LUCIDE_ICONS.x, t('dialog.cancel'));
+        setConfirmationButtonContent(document, apply, LUCIDE_ICONS.check, t('mineruOptions.apply'));
         cancel.type = apply.type = 'button';
         cancel.setAttribute('data-action', 'cancel');
         apply.setAttribute('data-action', 'apply');
         actions.append(cancel, apply);
-        dialog.append(content, actions);
+        dialog.append(notice, actions);
         backdrop.appendChild(dialog);
         parent.appendChild(backdrop);
 
@@ -67,10 +62,7 @@ export function createParsingOptionsDialog({ document, parent, t }) {
             };
             close = settle;
             cancel.addEventListener('click', () => settle());
-            apply.addEventListener('click', () => settle({
-                followDefault: follow.selected,
-                options: follow.selected ? state.defaults : form.read(),
-            }));
+            apply.addEventListener('click', () => settle(form.read()));
             backdrop.addEventListener('click', event => {
                 if (event.target === backdrop) settle();
             });
@@ -78,15 +70,23 @@ export function createParsingOptionsDialog({ document, parent, t }) {
                 event.stopPropagation();
                 if (event.key === 'Escape') {
                     event.preventDefault();
-                    settle();
+                    const trigger = form.closePicker();
+                    if (trigger) trigger.focus();
+                    else settle();
+                    return;
                 }
                 if (event.key !== 'Tab') return;
                 event.preventDefault();
-                const inputs = Array.from(dialog.querySelectorAll('input, select, button'));
-                const index = inputs.indexOf(event.target);
-                inputs[(index + (event.shiftKey ? -1 : 1) + inputs.length) % inputs.length].focus();
+                const current = form.closePicker() ?? event.target;
+                const inputs = Array.from(dialog.querySelectorAll('[data-field], [data-action]'));
+                const index = inputs.indexOf(current);
+                const next = event.shiftKey
+                    ? inputs[index - 1] ?? inputs.at(-1)
+                    : inputs[index + 1] ?? inputs[0];
+                next.focus();
+                next.scrollIntoView?.({ block: 'nearest' });
             });
-            scope.focus();
+            form.focus();
         });
     }
 

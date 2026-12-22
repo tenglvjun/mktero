@@ -583,9 +583,14 @@ async function openOptions(shadow) {
 }
 
 function choose(panel, field, value) {
-    const select = panel.querySelector('[data-field="' + field + '"]');
-    select.value = value;
-    select.dispatchEvent(new select.ownerDocument.defaultView.Event('change', { bubbles: true }));
+    const trigger = panel.querySelector('[data-field="' + field + '"]');
+    trigger.click();
+    const list = panel.querySelector('#' + trigger.getAttribute('aria-controls'));
+    assert.equal(list.hidden, false);
+    const option = [...list.children].find(button => button.value === value);
+    option.click();
+    assert.equal(list.hidden, true);
+    assert.equal(trigger.value, value);
 }
 
 test('per-PDF parsing survives reopening and following defaults reuses the previous document', async t => {

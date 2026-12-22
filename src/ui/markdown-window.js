@@ -1,3 +1,9 @@
+import {
+    createReaderOption,
+    createReaderPicker,
+    createReaderSwitch,
+    navigateReaderOptions,
+} from './reader-controls.js';
 import { createParsingOptionsDialog } from './mineru-options-dialog.js';
 import { localizeConversionError } from './provider-neutral-copy.js';
 import { createInlineMarkdownEditor } from '../editor/inline-markdown-editor.js';
@@ -2506,9 +2512,7 @@ class MarkdownTabView {
             readerFontValue: documentActions.readerFontValue,
             readerFontFamily: documentActions.readerFontFamily,
             readerFontFamilyLabel: documentActions.readerFontFamilyLabel,
-            readerFontTrigger: documentActions.readerFontTrigger,
-            readerFontCurrent: documentActions.readerFontCurrent,
-            readerFontOptions: documentActions.readerFontOptions,
+            readerFontPicker: documentActions.readerFontPicker,
             documentSearchToggle: documentActions.documentSearchToggle,
             sourcePeekToggle: documentActions.sourcePeekToggle,
             sourcePeekLabel: documentActions.sourcePeekLabel,
@@ -2806,45 +2810,11 @@ class MarkdownTabView {
             class: 'markdown-typography-row',
         });
         appendChildren(readerFontSizeRow, readerFontSizeLabel, readerFontSize);
-        const readerFontCurrent = this.createElement('span', {
-            class: 'markdown-reader-font-current',
-        });
-        const readerFontTrigger = this.createElement('button', {
+        const readerFontPicker = createReaderPicker(this.document, {
             id: 'mktero-reader-font-family',
-            class: 'markdown-reader-font-select',
-            type: 'button',
-            'aria-haspopup': 'listbox',
-            'aria-expanded': 'false',
-            'aria-controls': 'mktero-reader-font-options',
-            'aria-label': this.t('viewer.textFont'),
-            title: this.t('viewer.textFont'),
+            optionsID: 'mktero-reader-font-options',
+            label: this.t('viewer.textFont'),
         });
-        appendChildren(
-            readerFontTrigger,
-            readerFontCurrent,
-            createLucideIcon(
-                this.document,
-                LUCIDE_ICONS.chevronDown,
-                {
-                    className: 'markdown-reader-font-chevron',
-                    size: 14,
-                }
-            )
-        );
-        const readerFontOptions = this.createElement('div', {
-            id: 'mktero-reader-font-options',
-            class: 'markdown-reader-font-options',
-            role: 'listbox',
-            'aria-label': this.t('viewer.textFont'),
-        });
-        readerFontOptions.hidden = true;
-        readerFontOptions.replaceChildren(...MARKDOWN_READER_FONT_OPTIONS.map(
-            option => this.createReaderFontOption(option)
-        ));
-        const readerFontPicker = this.createElement('div', {
-            class: 'markdown-reader-font-picker',
-        });
-        appendChildren(readerFontPicker, readerFontTrigger, readerFontOptions);
         const readerFontFamilyLabel = this.createElement('span', {
             id: 'mktero-reader-font-family-label',
             class: 'markdown-typography-label',
@@ -2854,7 +2824,7 @@ class MarkdownTabView {
             role: 'group',
             'aria-labelledby': 'mktero-reader-font-family-label',
         });
-        readerFontFamily.appendChild(readerFontPicker);
+        readerFontFamily.appendChild(readerFontPicker.element);
         const readerFontFamilyRow = this.createElement('div', {
             class: 'markdown-typography-row',
         });
@@ -2935,17 +2905,9 @@ class MarkdownTabView {
             id: 'mktero-source-peek-label',
             class: 'markdown-typography-label',
         }, this.t('viewer.sourcePeekToggle'));
-        const sourcePeekToggle = this.createElement('button', {
-            id: 'mktero-source-peek-toggle',
-            class: 'markdown-source-peek-switch',
-            type: 'button',
-            'aria-pressed': 'true',
-            'aria-labelledby': 'mktero-source-peek-label',
-        });
-        sourcePeekToggle.appendChild(this.createElement('span', {
-            class: 'markdown-source-peek-switch-thumb',
-            'aria-hidden': 'true',
-        }));
+        const sourcePeekToggle = createReaderSwitch(
+            this.document, 'mktero-source-peek-toggle', sourcePeekLabel.id
+        );
         const sourcePeekRow = this.createElement('div', {
             class: 'markdown-typography-row markdown-typography-switch-row',
         });
@@ -3701,9 +3663,7 @@ class MarkdownTabView {
             readerFontValue,
             readerFontFamily,
             readerFontFamilyLabel,
-            readerFontTrigger,
-            readerFontCurrent,
-            readerFontOptions,
+            readerFontPicker,
             typography,
             typographyToggle,
             typographyPanel,
@@ -4123,32 +4083,32 @@ class MarkdownTabView {
         this.listen(this.elements.readerFontIncrease, 'click', () => {
             this.changeReaderFontSize(1);
         });
-        this.listen(this.elements.readerFontTrigger, 'click', () => {
+        this.listen(this.elements.readerFontPicker.trigger, 'click', () => {
             this.setDocumentActionsOpen(false);
             this.setTranslationLanguagesOpen(false);
             this.setGitHubReposOpen(false);
             this.setReaderFontOptionsOpen(!this.readerFontOptionsOpen);
         });
-        this.listen(this.elements.readerFontTrigger, 'keydown', event => {
+        this.listen(this.elements.readerFontPicker.trigger, 'keydown', event => {
             if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
             event.preventDefault();
             this.setDocumentActionsOpen(false);
             this.setTranslationLanguagesOpen(false);
             this.setReaderFontOptionsOpen(true);
-            this.focusReaderFontOption(this.activeReaderFontValue());
+            this.elements.readerFontPicker.focusSelected();
         });
-        this.listen(this.elements.readerFontOptions, 'click', event => {
+        this.listen(this.elements.readerFontPicker.options, 'click', event => {
             const option = event.target?.closest?.(
                 '.markdown-reader-font-option'
             );
-            if (!option || !this.elements.readerFontOptions.contains(option)) {
+            if (!option || !this.elements.readerFontPicker.options.contains(option)) {
                 return;
             }
             this.changeReaderFont(option.getAttribute('data-reader-font'));
             this.setReaderFontOptionsOpen(false);
-            this.elements.readerFontTrigger.focus?.();
+            this.elements.readerFontPicker.trigger.focus?.();
         });
-        this.listen(this.elements.readerFontOptions, 'keydown', event => {
+        this.listen(this.elements.readerFontPicker.options, 'keydown', event => {
             this.handleReaderFontOptionKeydown(event);
         });
         const exitAnnotationTool = event => {
@@ -4177,7 +4137,7 @@ class MarkdownTabView {
             if (event.key === 'Escape' && this.readerFontOptionsOpen) {
                 event.preventDefault();
                 this.setReaderFontOptionsOpen(false);
-                this.elements.readerFontTrigger.focus?.();
+                this.elements.readerFontPicker.trigger.focus?.();
                 return;
             }
             if (event.key === 'Escape' && this.githubReposOpen) {
@@ -5351,10 +5311,10 @@ class MarkdownTabView {
         if (this.readerFontOptionsContext !== context) {
             const focusedOption = this.mount.activeElement;
             const optionHadFocus = Boolean(focusedOption)
-                && this.elements.readerFontOptions.contains(focusedOption);
+                && this.elements.readerFontPicker.options.contains(focusedOption);
             this.setReaderFontOptionsOpen(false);
-            if (optionHadFocus) this.elements.readerFontTrigger.focus?.();
-            this.elements.readerFontOptions.replaceChildren(...options.map(
+            if (optionHadFocus) this.elements.readerFontPicker.trigger.focus?.();
+            this.elements.readerFontPicker.options.replaceChildren(...options.map(
                 option => this.createReaderFontOption(option)
             ));
             this.readerFontOptionsContext = context;
@@ -5365,21 +5325,7 @@ class MarkdownTabView {
         const selectedConfig = options.find(option => (
             option.value === selectedValue
         )) || options[0];
-        const selectedLabel = this.t(selectedConfig.labelKey);
-        const triggerLabel = `${this.t('viewer.textFont')}: ${selectedLabel}`;
-        this.elements.readerFontCurrent.textContent = selectedLabel;
-        this.elements.readerFontTrigger.setAttribute('aria-label', triggerLabel);
-        this.elements.readerFontTrigger.setAttribute('title', triggerLabel);
-        for (const option of this.readerFontOptionButtons()) {
-            const selected = option.getAttribute('data-reader-font')
-                === selectedConfig.value;
-            option.setAttribute('aria-selected', String(selected));
-            option.classList.toggle('is-selected', selected);
-            option.setAttribute(
-                'tabindex',
-                this.readerFontOptionsOpen && selected ? '0' : '-1'
-            );
-        }
+        this.elements.readerFontPicker.select(selectedConfig.value);
     }
 
     translationReaderFontContext() {
@@ -5395,38 +5341,10 @@ class MarkdownTabView {
         return { language, options, selected };
     }
 
-    activeReaderFontValue() {
-        const translation = this.translationReaderFontContext();
-        return translation && this.model?.translationView === 'translated'
-            ? translation.selected.value
-            : this.readerFont;
-    }
-
     createReaderFontOption(option) {
-        const button = this.createElement('button', {
-            id: `mktero-reader-font-option-${option.value}`,
-            class: 'markdown-reader-font-option',
-            type: 'button',
-            role: 'option',
-            'aria-selected': 'false',
-            'data-reader-font': option.value,
-            tabindex: '-1',
-        });
-        appendChildren(
-            button,
-            createLucideIcon(
-                this.document,
-                LUCIDE_ICONS.check,
-                {
-                    className: 'markdown-reader-font-option-check',
-                    size: 14,
-                }
-            ),
-            this.createElement('span', {
-                class: 'markdown-reader-font-option-label',
-                'data-i18n': option.labelKey,
-            }, this.t(option.labelKey))
-        );
+        const button = createReaderOption(this.document, option, this.t);
+        button.id = `mktero-reader-font-option-${option.value}`;
+        button.setAttribute('data-reader-font', option.value);
         return button;
     }
 
@@ -5496,82 +5414,30 @@ class MarkdownTabView {
             && this.typographyOpen
             && !this.elements.readerFontFamily.hidden;
         this.readerFontOptionsOpen = visible;
-        this.elements.readerFontTrigger.setAttribute(
-            'aria-expanded',
-            String(visible)
-        );
-        this.elements.readerFontOptions.hidden = !visible;
+        this.elements.readerFontPicker.setOpen(visible);
         this.elements.readerFontFamily.classList.toggle('is-open', visible);
-        for (const option of this.readerFontOptionButtons()) {
-            const selected = option.getAttribute('aria-selected') === 'true';
-            if (visible && selected) option.scrollIntoView?.({ block: 'nearest' });
-            option.setAttribute('tabindex', visible && selected ? '0' : '-1');
-        }
-    }
-
-    readerFontOptionButtons() {
-        return [...this.elements.readerFontOptions.querySelectorAll(
-            '.markdown-reader-font-option'
-        )];
-    }
-
-    focusReaderFontOption(font) {
-        const options = this.readerFontOptionButtons();
-        const target = options.find(option => (
-            option.getAttribute('data-reader-font') === font
-        )) || options[0];
-        if (!target) return;
-        for (const option of options) {
-            option.setAttribute('tabindex', option === target ? '0' : '-1');
-        }
-        target.focus?.();
+        if (visible) this.elements.readerFontPicker.revealActive();
     }
 
     handleReaderFontOptionKeydown(event) {
         const option = event.target?.closest?.(
             '.markdown-reader-font-option'
         );
-        if (!option || !this.elements.readerFontOptions.contains(option)) {
+        if (!option || !this.elements.readerFontPicker.options.contains(option)) {
             return;
         }
         if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
             this.setReaderFontOptionsOpen(false);
-            this.elements.readerFontTrigger.focus?.();
+            this.elements.readerFontPicker.trigger.focus?.();
             return;
         }
         if (event.key === 'Tab') {
             this.setReaderFontOptionsOpen(false);
             return;
         }
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            option.click();
-            return;
-        }
-        const options = this.readerFontOptionButtons();
-        const index = options.indexOf(option);
-        let nextIndex;
-        if (event.key === 'ArrowDown') {
-            nextIndex = (index + 1) % options.length;
-        }
-        else if (event.key === 'ArrowUp') {
-            nextIndex = (index - 1 + options.length) % options.length;
-        }
-        else if (event.key === 'Home') {
-            nextIndex = 0;
-        }
-        else if (event.key === 'End') {
-            nextIndex = options.length - 1;
-        }
-        else {
-            return;
-        }
-        event.preventDefault();
-        this.focusReaderFontOption(
-            options[nextIndex].getAttribute('data-reader-font')
-        );
+        navigateReaderOptions(event, option);
     }
 
     setReaderFontSize(size) {
@@ -7035,11 +6901,11 @@ class MarkdownTabView {
         this.elements.readerFontFamilyLabel.textContent = this.t(
             'viewer.textFont'
         );
-        this.elements.readerFontOptions.setAttribute(
+        this.elements.readerFontPicker.options.setAttribute(
             'aria-label',
             this.t('viewer.textFont')
         );
-        for (const label of this.elements.readerFontOptions.querySelectorAll(
+        for (const label of this.elements.readerFontPicker.options.querySelectorAll(
             '[data-i18n]'
         )) {
             const key = label.getAttribute('data-i18n');
@@ -7403,7 +7269,7 @@ class MarkdownTabView {
             'tabindex',
             readerTabIndex
         );
-        this.elements.readerFontTrigger.setAttribute(
+        this.elements.readerFontPicker.trigger.setAttribute(
             'tabindex',
             readerTabIndex
         );
