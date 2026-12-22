@@ -734,14 +734,13 @@ export class MarkdownTabPresenter {
         )) || null;
     }
 
-    // sourceItemForTab returns the PDF item shown in a Mktero tab, or null
-    // for a tab this presenter does not own.
-    sourceItemForTab(tabID) {
+    // Tab IDs are local to a Zotero window.
+    getSelected(window) {
+        const tabID = window?.Zotero_Tabs?.selectedID;
         if (!tabID) return null;
-        const presentation = [...this.presentations.values()].find(entry => (
-            !entry.closed && entry.tabID === tabID
-        ));
-        return presentation?.model.sourceItemID ?? null;
+        return this.list().find(entry => (
+            !entry.closed && entry.owner === window && entry.tabID === tabID
+        )) ?? null;
     }
 
     closeForSourceItem(sourceItemID, {
@@ -911,11 +910,8 @@ export class MarkdownTabPresenter {
     syncContextPane(window) {
         const contextPane = this.contextPanes.get(window);
         if (!contextPane) return;
-        const tabs = window.Zotero_Tabs;
-        const presentation = tabs?.selectedType === TAB_TYPE
-            ? [...this.presentations.values()].find(entry => (
-                !entry.closed && entry.owner === window && entry.tabID === tabs.selectedID
-            )) || null
+        const presentation = window.Zotero_Tabs?.selectedType === TAB_TYPE
+            ? this.getSelected(window)
             : null;
         void contextPane.select(presentation);
     }

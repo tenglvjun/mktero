@@ -5779,19 +5779,18 @@ function registerDiagnosticMenu(window) {
     const dispose = registerDiagnosticMenuItem({
         window,
         translate: runtimeTranslate,
-        onCommand: () => openDiagnosticReport(window, {
-            source: DIAGNOSTIC_SOURCES.HELP_MENU,
-            readerView: runtime.presenter?.list().find(tab => (
-                tab.owner === window && tab.tabID === window.Zotero_Tabs?.selectedID
-            ))?.view,
-            itemID: selectedDiagnosticItemID({
-                zotero: Zotero,
-                window,
-                sourceItemForTab: tabID => (
-                    runtime.presenter?.sourceItemForTab(tabID) ?? null
-                ),
-            }),
-        }),
+        onCommand: () => {
+            const tab = runtime.presenter?.getSelected(window);
+            return openDiagnosticReport(window, {
+                source: DIAGNOSTIC_SOURCES.HELP_MENU,
+                readerView: tab?.view,
+                itemID: selectedDiagnosticItemID({
+                    zotero: Zotero,
+                    window,
+                    sourceItemForTab: () => tab?.model.sourceItemID,
+                }),
+            });
+        },
         onError: logMkteroError,
     });
     if (dispose) runtime.diagnosticMenus.set(window, dispose);
