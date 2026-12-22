@@ -109,7 +109,11 @@ Click the gear on the right side of the toolbar to open the Mktero pane in Zoter
 3. The selected range includes the heading, its text and its subsections up to the next heading at the same or a higher level. The first translation opens in `Bilingual`. Untranslated passages appear once in the original language, including in `Translation`.
 4. Choose `Continue` on a parent section to translate its remaining blocks, or `Finish document translation` for the rest of the article. With the same source and AI settings, both skip successful blocks. The toolbar counts translated blocks across the whole document. Failure navigation covers only failed requests.
 
-Choose `Translated` beside a heading to read the saved translation or explicitly retranslate the section. The toolbar menu also offers `Retranslate document`. Retranslation sends the chosen range to your provider again and may incur charges. If you cancel or a section retry fails, the previous translation remains available.
+Mktero requests the batch containing your current passage first when it needs translation. You can read each batch as soon as Mktero checks the returned IDs and Markdown. Batches can finish in any order. The reader keeps the passages in article order and respects your chosen view. While you select text, check the original or edit a comment, the toolbar shows progress and the text waits to refresh.
+
+Use `Cancel` to stop. You can keep reading the latest visible translation in this tab. Reopening the paper loads the last progress saved on this computer. Choose `Continue` or `Finish document translation` to resume. If saving fails, the reader shows a warning and you can keep reading in the open tab.
+
+Choose `Translated` beside a heading to read the saved translation or explicitly retranslate the section. The toolbar menu also offers `Retranslate document`. Retranslation sends the chosen range to your provider again and may incur charges. While a completed translation is being redone, you can read the previous version. Cancelling or a failed retry keeps that version available.
 
 The language menu opens existing translations and section progress locally. Choosing `Translate document into` a new language starts a full translation. When a section covers all translatable blocks, the action is labeled `Translate document`. If the outline lacks reliable boundaries, use selection or document translation.
 
