@@ -133,9 +133,12 @@ async function runPlaywright(name, playwright) {
     const external = [];
     const pageErrors = [];
     try {
-        const open = async ({ lang = 'en', viewport = { width: 1280, height: 800 }, colorScheme = 'light', tab = 'reader' } = {}) => {
+        const open = async ({
+            lang = 'en', viewport = { width: 1280, height: 800 }, colorScheme = 'light', tab = 'reader', hasTouch = false,
+        } = {}) => {
             const context = await browser.newContext({
                 viewport,
+                hasTouch,
                 deviceScaleFactor: 2,
                 colorScheme,
                 ...(engine === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}),
@@ -177,6 +180,15 @@ async function runPlaywright(name, playwright) {
             await screenshot(main.page, `${tab}-en-1280`);
         }
         await main.context.close();
+
+        for (const useTouch of engine === 'chromium' ? [false, true] : [false]) {
+            const sample = await open({ hasTouch: useTouch });
+            try {
+                await checkAnnotationTools(sample.page, useTouch);
+                report.interactions.push({ name: useTouch ? 'continuous-touch' : 'continuous-mouse', passed: true });
+            }
+            finally { await sample.context.close(); }
+        }
 
         const embed = await open({ lang: 'zh', viewport: { width: 1100, height: 664 } });
         report.zhLocale = await embed.page.evaluate(() => ({
@@ -801,6 +813,124 @@ async function expectAnnotationColor(page, dialog, dialogID, id, color) {
                 && node.style.getPropertyValue('--mktero-annotation-color').trim() === color)
         ));
     }, { id, color }, { timeout: 3000 });
+}
+
+async function checkAnnotationTools(page, useTouch) {
+    const cdp = useTouch ? await page.context().newCDPSession(page) : null;
+    const read = () => page.evaluate(() => {
+        const { view } = window.__mkteroPreview;
+        const root = view.host.shadowRoot;
+        return {
+            top: root.querySelector('.cm-scroller').scrollTop,
+            popup: Boolean(root.querySelector('.mktero-markdown-selection-actions')),
+            rows: view.model.annotationOverlay.matched.map(({ id, text, type, ranges }) => (
+                { id, text, type, ranges }
+            )),
+        };
+    });
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' || type === 'touchCancel'
+            ? [] : [{ x, y, id: 1, radiusX: 5, radiusY: 5 }],
+    });
+    const samples = [
+        ['highlight', 'Rule-based methods', false],
+        ['highlight', 'A two-column article', false],
+        ['underline', 'classify blocks well, yet most systems still order those blocks with hand-written rules. Our goal is narrower than full layout analysis', true],
+    ];
+    let currentTool = null;
+    for (const [tool, phrase, reverse] of samples) {
+        const button = page.locator('[data-annotation-tool-button="' + tool + '"]');
+        if (currentTool !== tool) {
+            if (useTouch) await button.tap();
+            else await button.click();
+            currentTool = tool;
+        }
+        const rect = await textRect(page, phrase, { center: true });
+        assert.ok(rect, 'Missing annotation fixture ' + phrase);
+        const a = reverse ? [rect.x1, rect.y1] : [rect.x0, rect.y0];
+        const b = reverse ? [rect.x0, rect.y0] : [rect.x1, rect.y1];
+        const before = await read();
+        if (useTouch) {
+            await touch('touchStart', ...a);
+            for (let i = 1; i <= 10; i++) {
+                await touch('touchMove', a[0] + (b[0] - a[0]) * i / 10, a[1] + (b[1] - a[1]) * i / 10);
+            }
+            await touch('touchEnd');
+        }
+        else {
+            await page.mouse.move(...a);
+            await page.mouse.down();
+            await page.mouse.move(...b, { steps: 10 });
+            await page.mouse.up();
+        }
+        await page.waitForFunction(count => window.__mkteroPreview.view.model.annotationOverlay.matched.length > count,
+            before.rows.length, { timeout: 3000 });
+        await page.evaluate(() => new Promise(resolve => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+        }));
+        const after = await read();
+        const added = after.rows.filter(row => !before.rows.some(old => old.id === row.id));
+        const from = await page.evaluate(text => window.__mkteroPreview.view.model.markdown.indexOf(text), phrase);
+        assert.ok(from >= 0);
+        assert.equal(added.length, 1);
+        assert.equal(added[0].type, tool);
+        assert.equal(added[0].text, phrase);
+        assert.deepEqual(added[0].ranges, [{ from, to: from + phrase.length }]);
+        assert.equal(after.popup, false);
+        assert.equal(await button.getAttribute('aria-pressed'), 'true');
+        assert.ok(Math.abs(after.top - before.top) <= 2, 'Reader moved on ' + phrase);
+    }
+    if (useTouch) {
+        const rect = await textRect(page, 'fast and predictable', { center: true });
+        assert.ok(rect);
+        const before = await read();
+        await page.touchscreen.tap(rect.x0, rect.y0);
+        await touch('touchStart', rect.x0, rect.y0);
+        await touch('touchMove', rect.x1, rect.y1);
+        await touch('touchCancel');
+        const edge = await page.evaluate(() => {
+            const root = window.__mkteroPreview.view.host.shadowRoot;
+            const port = root.querySelector('.cm-scroller').getBoundingClientRect();
+            const column = root.querySelector('.cm-content').getBoundingClientRect();
+            return { x: (port.left + column.left) / 2, y: port.top + port.height * 0.7 };
+        });
+        await touch('touchStart', edge.x, edge.y);
+        for (let i = 1; i <= 10; i++) await touch('touchMove', edge.x, edge.y - i * 13);
+        await touch('touchEnd');
+        await page.waitForFunction(top => window.__mkteroPreview.view.host.shadowRoot
+            .querySelector('.cm-scroller').scrollTop > top + 20, before.top, { timeout: 2000 });
+        assert.deepEqual((await read()).rows, before.rows);
+        await cdp.detach();
+    }
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('[data-annotation-tool-button][aria-pressed="true"]').count(), 0);
+    if (useTouch) return;
+
+    await page.evaluate(() => window.__mkteroPreview.model.onSetTranslationView('compare'));
+    await page.locator('[data-annotation-tool-button="highlight"]').click();
+    const phrase = 'fast and predictable';
+    const rect = await textRect(page, phrase, { center: true });
+    const translated = await page.evaluate(y => {
+        const root = window.__mkteroPreview.view.host.shadowRoot;
+        const line = [...root.querySelectorAll('.cm-mktero-translation-line')]
+            .map(element => element.getBoundingClientRect()).find(bounds => bounds.top > y);
+        return { x: line.left + 40, y: line.top + 15 };
+    }, rect.y0);
+    const before = await read();
+    await page.mouse.move(rect.x0, rect.y0);
+    await page.mouse.down();
+    await page.mouse.move(translated.x, translated.y, { steps: 10 });
+    await page.mouse.up();
+    assert.deepEqual((await read()).rows, before.rows);
+    assert.equal(await page.locator('[data-tool-hint="annotation.toolSourceRange"]').count(), 1);
+    await page.mouse.move(rect.x0, rect.y0);
+    await page.mouse.down();
+    await page.mouse.move(rect.x1, rect.y1, { steps: 8 });
+    await page.mouse.up();
+    const added = (await read()).rows.filter(row => !before.rows.some(old => old.id === row.id));
+    assert.deepEqual(added.map(row => row.text), [phrase]);
+    assert.equal(await page.locator('[data-tool-hint]').count(), 0);
 }
 
 async function textRect(page, text, { center = false, navigate = true } = {}) {

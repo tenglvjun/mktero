@@ -12,6 +12,7 @@ Adjacent inline formulas in algorithm steps render separately, preserving their 
 - The original, translated, and bilingual views share the section hierarchy. PDF bookmarks refine the levels of matching headings. When a heading is missing from the conversion, Mktero can restore an outline entry if the PDF text and source map identify its location. The entry jumps to the first mapped content of that section. If a translated label is unavailable, the outline can display the printed title.
 - Open previews of citations, author affiliations, figures, and tables without leaving the reader.
 - Press `Cmd/Ctrl+F` to find text in the body.
+- Choose `Highlight tool` or `Underline tool` beside Search, then drag over original text. Release to save each mark. Swipe in the margins to scroll. Choose the active tool again or press Esc to resume ordinary selection. [Annotations and notes](./annotations.md)
 - Watch the thin progress bar at the bottom of the reading pane. It appears when the document is long enough to scroll and is hidden in focus mode.
 
 To preview a figure, table, or cited paper, hold the pointer steady over its reference in the body for 450 ms. Quick passes, holding a mouse button, dragging to select text, or an existing body text selection prevent automatic previews. Moving away before a preview opens cancels the wait.
