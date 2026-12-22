@@ -760,7 +760,7 @@ test('translates in a main window opened after the startup window closed', {
 });
 
 test('uses the language menu without changing the default translation language', {
-    timeout: 10_000,
+    timeout: 30_000,
 }, async t => {
     const previousGlobals = captureGlobals([
         'Zotero',
@@ -988,6 +988,10 @@ test('uses the language menu without changing the default translation language',
     const status = shadow.querySelector('.markdown-translation-status');
     const koreanHint = 'Outdated Korean translation. Translate again to read it.';
     await waitFor(() => translatedMode.textContent === 'Simplified Chinese');
+    await assert.rejects(async () => readerPresentation.model.onTranslateRange({
+        scope: { type: 'section', sourceMarkdown: 'stale', documentKey: cacheKey, from: 0, to: 2 },
+    }), { code: 'AI_INVALID_REQUEST' });
+    assert.equal(providerRequests.length, 0);
     assert.equal(status.textContent, koreanHint);
     assert.equal(status.hidden, false);
     assert.doesNotMatch(shadow.textContent, /Outdated fixture text/);
@@ -1368,6 +1372,98 @@ test('uses the language menu without changing the default translation language',
         await waitFor(() => localShadow.querySelector('.cm-content').textContent.includes('论文'));
         assert.doesNotMatch(localShadow.querySelector('.cm-content').textContent, /同步新版/);
         assert.equal(providerRequests.length, 7);
+    });
+
+    await t.test('translates a child section, resumes a parent and finishes after reopening', async () => {
+        mainWindow.Zotero_Tabs.close('tab-5');
+        const { PAPER_MARKDOWN: source } = await import('../preview/fixture/paper.js');
+        await cache.put(cacheKey, { markdown: source, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        const requests = [];
+        const reply = body => {
+            const entries = JSON.parse(body.messages.at(-1).content);
+            requests.push(entries.length);
+            return JSON.stringify(entries.map(entry => entry.units ? {
+                id: entry.id,
+                units: entry.units.map(unit => ({
+                    id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Method', '方法'),
+                })),
+            } : { id: entry.id, translatedMarkdown: entry.sourceMarkdown }));
+        };
+        const open = async id => {
+            toolbarButtons[0].click();
+            const root = (await waitFor(() => mainWindow.tabRoot(id))).shadowRoot;
+            await waitFor(() => root.querySelector('[data-translate-section]'));
+            return root;
+        };
+        const section = (root, title) => root.querySelector('[data-translate-section="' + source.indexOf(title) + '"]');
+        const coverage = (root, count) => waitFor(() => readerPresentation.model.translationStatus !== 'loading'
+            && root.querySelector('.markdown-translation-status').textContent.includes(count + '/24'));
+        const first = await open('tab-6');
+        providerReplies.push(reply, reply);
+        section(first, '### 2.1').click();
+        await coverage(first, 3);
+        assert.equal(readerPresentation.model.translationView, 'compare');
+        assert.equal(readerPresentation.model.translationFailedBlocks.length, 0);
+        assert.equal(readerPresentation.model.translationUntranslatedBlockIDs.length, 21);
+        assert.equal(section(first, '## 2. Method').dataset.state, 'partial');
+        section(first, '## 2. Method').click();
+        await coverage(first, 6);
+        assert.deepEqual(requests, [3, 3]);
+        mainWindow.Zotero_Tabs.close('tab-6');
+        const second = await open('tab-7');
+        await coverage(second, 6);
+        section(second, '## 2. Method').click();
+        second.querySelector('[data-section-action="show"]').click();
+        assert.equal(readerPresentation.model.translationView, 'compare');
+        assert.equal(readerPresentation.model.translationStatus, 'partial');
+        assert.deepEqual(requests, [3, 3]);
+        const finish = second.querySelector('#mktero-translate-document');
+        assert.match(finish.title, /18 blocks left/);
+        providerReplies.push(reply, reply, reply);
+        finish.click();
+        await coverage(second, 24);
+        assert.equal(readerPresentation.model.translationStatus, 'ready');
+        assert.equal(requests.slice(2).reduce((sum, size) => sum + size, 0), 18);
+        assert.equal((await cache.getTranslationByLanguage(cacheKey, 'ko-KR')).partial, false);
+
+        providerReplies.push(reply);
+        const { model } = readerPresentation;
+        await model.onTranslateRange({
+            targetLanguage: 'ja-JP',
+            scope: {
+                type: 'section', sourceMarkdown: source, documentKey: cacheKey,
+                from: source.indexOf('### 2.1'), to: source.indexOf('### 2.2'),
+            },
+        });
+        assert.equal(model.translationTargetLanguage, 'ja-JP');
+        assert.equal(finish.hidden, false);
+        const count = providerRequests.length;
+        await model.onSelectTranslationLanguage('ko-KR');
+        assert.equal(model.translationStatus, 'ready');
+        await model.onSelectTranslationLanguage('ja-JP');
+        assert.equal(model.translationStatus, 'partial');
+        assert.equal(model.translationCompletedBlocks, 3);
+        assert.equal(providerRequests.length, count);
+
+        section(second, '## 2. Method').click();
+        const pending = await waitFor(() => providerRequests[count]);
+        assert.equal(finish.hidden, false);
+        finish.click();
+        await waitFor(() => pending.signal.aborted && model.translationStatus === 'partial');
+        assert.equal(model.translationCompletedBlocks, 3);
+        assert.equal(model.translationScopeTotal, 0);
+        assert.equal(model.translationView, 'translated');
+
+        await model.onSelectTranslationLanguage('ko-KR');
+        const previous = model.translatedMarkdown;
+        preferences.set('extensions.mktero.aiModel', 'new-model');
+        providerReplies.push(...Array(16).fill(() => '[]'));
+        section(second, '### 2.1').click();
+        second.querySelector('[data-section-action="again"]').click();
+        await waitFor(() => model.translationStatus === 'ready' && model.translationError);
+        assert.equal(model.translatedMarkdown, previous);
+        assert.equal(model.translationCompletedBlocks, 24);
+        assert.match(model.translationError, /Previous translations were kept/);
     });
 
     const targetObserverID = preferenceObservers.get(

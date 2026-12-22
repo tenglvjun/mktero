@@ -1766,10 +1766,11 @@ function decorateTranslationFailures(state, decorations, context) {
         )).number;
         for (let lineNumber = fromLine; lineNumber <= toLine; lineNumber++) {
             decorations.push(Decoration.line({
-                class: 'cm-mktero-translation-failure-line',
+                class: failure.silent ? 'cm-mktero-original-line' : 'cm-mktero-translation-failure-line',
                 attributes: { lang: '' },
             }).range(state.doc.line(lineNumber).from));
         }
+        if (failure.silent) continue;
         decorations.push(Decoration.widget({
             block: true,
             side: -1,
@@ -1838,6 +1839,7 @@ function normalizeTranslationFailures(failures, documentLength) {
             id,
             from: failure.from,
             to: failure.to,
+            ...(failure.silent ? { silent: true } : {}),
         }];
     });
 }
@@ -4119,11 +4121,11 @@ function renderedRange(node, state, display, context) {
 }
 
 function translationPresentationForRange(context, from, to) {
-    const translationFailure = context.translationFailures.some(range => (
+    const translationFailure = context.translationFailures.find(range => (
         from >= range.from && to <= range.to
     ));
     if (translationFailure) {
-        return { language: '', sourceFallback: true };
+        return { language: '', sourceFallback: true, silent: translationFailure.silent };
     }
     const translation = context.translationRanges.find(range => (
         from >= range.from && to <= range.to

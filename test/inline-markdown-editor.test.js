@@ -585,6 +585,15 @@ test('marks translated block widgets with their content language', () => {
 
     editor.setDocument({
         markdown,
+        translationRanges: [{ from: translationFrom, to: markdown.length, language: 'ja-JP' }],
+        translationFailures: [{ id: 'unrequested', from: translationFrom, to: markdown.length, silent: true }],
+    });
+    assert.equal(document.querySelector('.cm-mktero-table')?.getAttribute('lang'), '');
+    assert.equal(document.querySelector('.cm-mktero-translation-failure'), null);
+    assert.equal(document.querySelector('.cm-mktero-translation-failure-block'), null);
+
+    editor.setDocument({
+        markdown,
         translationFailures: [{
             id: 'translation-table-failure',
             from: translationFrom,
@@ -909,6 +918,12 @@ test('renders only the first valid failure for a duplicate stable block ID', () 
             ?.textContent,
         'First fallback.'
     );
+    editor.setDocument({
+        markdown,
+        translationFailures: [{ id: 'source', from: 0, to: 15, silent: true }],
+    });
+    assert.equal(document.querySelector('.cm-mktero-translation-failure'), null);
+    assert.equal(document.querySelector('.cm-mktero-original-line')?.getAttribute('lang'), '');
 
     editor.destroy();
     dom.window.close();

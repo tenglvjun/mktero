@@ -11,12 +11,14 @@ export function normalizeTranslationPresentation(value = {}) {
             ? language
             : '',
         sourceFallback,
+        ...(sourceFallback && value.silent ? { silent: true } : {}),
     });
 }
 
 export function sameTranslationPresentation(left, right) {
     return left?.language === right?.language
-        && left?.sourceFallback === right?.sourceFallback;
+        && left?.sourceFallback === right?.sourceFallback
+        && left?.silent === right?.silent;
 }
 
 export function applyTranslationPresentation(element, value) {
@@ -25,7 +27,11 @@ export function applyTranslationPresentation(element, value) {
         element.classList.add('cm-mktero-translation-block');
         element.setAttribute('lang', presentation.language);
     }
-    if (presentation.sourceFallback) {
+    if (presentation.silent) {
+        element.classList.add('cm-mktero-original-block');
+        element.setAttribute('lang', '');
+    }
+    else if (presentation.sourceFallback) {
         element.classList.add('cm-mktero-translation-failure-block');
     }
 }

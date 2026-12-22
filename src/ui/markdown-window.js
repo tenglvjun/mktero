@@ -138,6 +138,7 @@ import {
     renderedPlainText,
 } from '../editor/rendered-markdown-dom.js';
 import {
+    collectMarkdownTranslationBlocks,
     createTranslationReadingPositionAnchor,
     isStandaloneDisplayMath,
     mapComparisonRangeToSource,
@@ -145,6 +146,11 @@ import {
     mapSourceRangeToTranslation,
     resolveTranslationReadingPosition,
 } from '../markdown/markdown-translation-blocks.js';
+import {
+    indexTranslationSections,
+    missingTranslationIDs,
+    MAX_DOCUMENT_TRANSLATION_BLOCKS,
+} from '../markdown/translation-scope.js';
 import {
     createLucideIcon,
     LUCIDE_ICONS,
@@ -837,16 +843,17 @@ class MarkdownTabView {
         elements.errorMessage.textContent = model.error || '';
         this.syncWarningToast([
             ...(model.warnings || []),
-            ...(model.translationError && model.translationStatus !== 'partial'
-                ? [model.translationError]
-                : []),
+            ...(model.translationError ? [model.translationError] : []),
         ], {
-            persistent: Boolean(
-                model.warningAction
-                || model.translationError && model.translationStatus !== 'partial'
-            ),
+            persistent: Boolean(model.warningAction || model.translationError),
         });
         this.syncContentVisibility(showContent);
+        const sections = computeReaderSections(this.analysisCache, model);
+        if (sections !== this.readerSections) {
+            this.closeSectionMenu();
+            this.outlineListRendered = false;
+            this.readerSections = sections;
+        }
         this.syncDocumentActions(model, loadingView);
         this.syncCorrectionBanner(model, loadingView);
         this.syncErrorActions(model);
@@ -1136,17 +1143,8 @@ class MarkdownTabView {
                     this.analysisCache,
                     markdown
                 );
-                const sourceHeadings = computeAlignedMarkdownOutline(
-                    this.analysisCache,
-                    model.markdown || '',
-                    {
-                        chromeRanges: sourceChromeRanges,
-                        pdfOutline: model.pdfOutline,
-                        sourceMap: model.sourceMap,
-                        itemTitle: model.title,
-                        headingLevels: outlineHeadingLevels(model.documentStructure),
-                    }
-                );
+                const sourceHeadings = this.readerSections?.headings
+                    || sourceOutline(this.analysisCache, model, sourceChromeRanges);
                 const headings = translatedView
                     ? projectTranslatedOutline(
                         sourceHeadings,
@@ -1251,6 +1249,8 @@ class MarkdownTabView {
         this.landmarkItems = null;
         this.shortcutsPanelOpen = false;
         this.shortcutsPanelRestoreFocus = null;
+        this.closeSectionMenu();
+        this.readerSections = null;
         this.analysisCache.clear();
         this.renderedDocumentLayerInputs = null;
         this.clearDocumentActionStatus();
@@ -2468,6 +2468,8 @@ class MarkdownTabView {
             retranslateDocumentLabel:
                 documentActions.retranslateDocumentLabel,
             translateDocument: documentActions.translateDocument,
+            sectionToggle: documentActions.sectionToggle,
+            sectionMenu: documentActions.sectionMenu,
             translateDocumentLabel: documentActions.translateDocumentLabel,
             translationIdleIcon: documentActions.translationIdleIcon,
             translationLoadingIcon: documentActions.translationLoadingIcon,
@@ -3304,7 +3306,20 @@ class MarkdownTabView {
             translationContext,
             translationFailureNavigation
         );
-        readerControls.appendChild(translateDocument);
+        const sectionToggle = this.createElement('button', {
+            id: 'mktero-translation-scope',
+            class: 'markdown-translation-action markdown-section-toggle',
+            type: 'button',
+            'aria-haspopup': 'menu',
+            'aria-controls': 'mktero-section-menu',
+            'aria-expanded': 'false',
+        });
+        sectionToggle.appendChild(createLucideIcon(this.document, LUCIDE_ICONS.chevronDown, { size: 14 }));
+        const sectionMenu = this.createElement('div', {
+            id: 'mktero-section-menu', class: 'markdown-translation-language-options markdown-section-menu', role: 'menu',
+        });
+        sectionMenu.hidden = true;
+        appendChildren(readerControls, translateDocument, sectionToggle, sectionMenu);
         const mineruOptions = this.createElement('button', {
             id: 'mktero-mineru-options',
             class: 'markdown-reader-action markdown-reader-action--child',
@@ -3617,6 +3632,8 @@ class MarkdownTabView {
             correctionToggleLabel,
             retranslateDocument,
             retranslateDocumentLabel,
+            sectionToggle,
+            sectionMenu,
             translateDocument,
             translationIdleIcon,
             translationLoadingIcon,
@@ -3952,6 +3969,23 @@ class MarkdownTabView {
         this.listen(this.elements.correctionFinish, 'click', () => {
             this.finishCorrectionMode();
         });
+        this.listen(this.elements.sectionToggle, 'click', () => {
+            const active = this.outlineHeadingItems().findLast(item => item.offset <= this.activeNavigationOffset);
+            this.openSectionMenu(this.elements.sectionToggle, active?.sourceOffset);
+        });
+        this.listen(this.elements.sectionMenu, 'click', event => {
+            const action = event.target.closest?.('[data-section-action]')?.getAttribute('data-section-action');
+            if (!action || !this.sectionMenuAnchor) return;
+            const section = this.menuSection;
+            this.closeSectionMenu(true);
+            if (action === 'document') this.runDocumentTranslationAction();
+            else if (action === 'document-again') this.runDocumentRetranslationAction();
+            else this.runSectionTranslation(section, action);
+        });
+        this.listen(this.elements.sectionMenu, 'keydown', event => {
+            if (event.key === 'Tab') this.closeSectionMenu(true);
+            else if (event.target.hasAttribute('data-section-action')) navigateReaderOptions(event, event.target);
+        });
         this.listen(this.elements.translateDocument, 'click', () => {
             this.runDocumentTranslationAction();
         });
@@ -4134,6 +4168,11 @@ class MarkdownTabView {
         }, true);
         this.listen(this.ownerWindow, 'keydown', event => {
             if (this.mineruOptionsDialog.visible) return;
+            if (event.key === 'Escape' && this.sectionMenuAnchor) {
+                event.preventDefault();
+                this.closeSectionMenu(true);
+                return;
+            }
             if (event.key === 'Escape' && this.translationLanguagesOpen) {
                 event.preventDefault();
                 this.setTranslationLanguagesOpen(false);
@@ -4196,9 +4235,13 @@ class MarkdownTabView {
                 && !this.exportActionsOpen
                 && !this.readerFontOptionsOpen
                 && !this.translationLanguagesOpen
+                && !this.sectionMenuAnchor
                 && !this.githubReposOpen
                 && !this.typographyOpen) return;
             const path = event.composedPath?.() || [];
+            if (!path.includes(this.elements.sectionMenu) && !path.includes(this.sectionMenuAnchor)) {
+                this.closeSectionMenu();
+            }
             if (!path.includes(this.elements.exportActions)) {
                 this.setExportActionsOpen(false);
             }
@@ -4246,6 +4289,15 @@ class MarkdownTabView {
             this.setOutlineSegment(button.getAttribute('data-outline-segment'));
         });
         this.listen(this.elements.outlineList, 'click', event => {
+            const action = event.target?.closest?.('[data-translate-section]');
+            if (action && this.elements.outlineList.contains(action)) {
+                const offset = Number(action.getAttribute('data-translate-section'));
+                const section = this.readerSections?.sections.get(offset);
+                if (!section || action.disabled) return;
+                if (section.completed === section.total) this.openSectionMenu(action, offset);
+                else this.runSectionTranslation(section, 'translate');
+                return;
+            }
             const button = event.target?.closest?.('.markdown-outline-link');
             if (!button || !this.elements.outlineList.contains(button)) return;
             const offset = Number(button.getAttribute('data-offset'));
@@ -4692,7 +4744,103 @@ class MarkdownTabView {
         if (hadFocus) this.editor?.focus?.();
     }
 
-    runDocumentTranslationAction() {
+    closeSectionMenu(restoreFocus = false) {
+        if (!this.sectionMenuAnchor) return;
+        this.elements.sectionMenu.hidden = true;
+        this.sectionMenuAnchor.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) this.sectionMenuAnchor.focus?.();
+        this.sectionMenuAnchor = null;
+        this.menuSection = null;
+    }
+
+    openSectionMenu(anchor, offset) {
+        const { sectionMenu, sectionToggle, translateDocument, retranslateDocument } = this.elements;
+        if (sectionToggle.disabled || this.sectionMenuAnchor === anchor) {
+            this.closeSectionMenu();
+            return;
+        }
+        this.closeSectionMenu();
+        this.setTranslationLanguagesOpen(false);
+        this.setDocumentActionsOpen(false);
+        this.setReaderFontOptionsOpen(false);
+        const section = this.readerSections?.sections.get(offset);
+        const add = (action, label) => {
+            sectionMenu.appendChild(this.createElement('button', {
+                class: 'markdown-translation-language-option', type: 'button',
+                role: 'menuitem', tabindex: '-1', 'data-section-action': action,
+            }, label));
+        };
+        sectionMenu.replaceChildren();
+        if (section && section.completed === section.total) {
+            add('show', this.t('ai.showSection', { section: section.title }));
+            if (!section.fullDocument) {
+                add('again', this.t('ai.retranslateSection', { section: section.title }));
+            }
+        }
+        else if (section && !section.fullDocument) {
+            add('translate', sectionActionLabel(section, this.t, true));
+        }
+        if (anchor === sectionToggle || section?.fullDocument) {
+            if (!translateDocument.hidden) add('document', translateDocument.getAttribute('title'));
+            if (!retranslateDocument.hidden) add('document-again', this.t('ai.retranslateDocument'));
+        }
+        if (!sectionMenu.firstElementChild) return;
+        this.menuSection = section;
+        this.sectionMenuAnchor = anchor;
+        anchor.setAttribute('aria-expanded', 'true');
+        sectionMenu.hidden = false;
+        const box = anchor.getBoundingClientRect?.();
+        if (box) {
+            const toolbar = this.elements.editorActions.getBoundingClientRect();
+            const maxLeft = toolbar.width - sectionMenu.offsetWidth - 8;
+            const top = Math.min(box.bottom + 5, this.ownerWindow.innerHeight - sectionMenu.offsetHeight - 8);
+            sectionMenu.style.left = Math.max(8, Math.min(box.left - toolbar.left, maxLeft)) + 'px';
+            sectionMenu.style.top = Math.max(0, top - toolbar.top) + 'px';
+        }
+        sectionMenu.firstElementChild.setAttribute('tabindex', '0');
+        sectionMenu.firstElementChild.focus?.();
+    }
+
+    async runSectionTranslation(section, action) {
+        const model = this.model;
+        const index = this.readerSections;
+        if (!section || index?.sections.get(section.from) !== section
+            || index.source !== model.markdown || index.documentKey !== model.cacheKey
+            || this.elements.sectionToggle.disabled || model.translationStatus === 'loading'
+            || typeof model.onTranslateRange !== 'function') return;
+        const item = this.outlineHeadingItems().find(item => item.sourceOffset === section.from);
+        if (!item) return;
+        // Navigate before the request so the normal view change restores the
+        // latest reading anchor, including any navigation while waiting.
+        this.recordNavigationPoint();
+        this.syncActiveNavigation(item.offset);
+        this.editor.scrollToOffset?.(item.offset);
+        const translationView = model.translationView === 'translated' ? 'translated' : 'compare';
+        if (action === 'show') {
+            this.setTranslationView(translationView);
+            return;
+        }
+        if (section.fullDocument) {
+            this.runDocumentTranslationAction(translationView);
+            return;
+        }
+        try {
+            await model.onTranslateRange({
+                scope: {
+                    type: 'section', from: section.from, to: section.to,
+                    sourceMarkdown: model.markdown, documentKey: model.cacheKey,
+                },
+                forceRetranslate: action === 'again',
+                targetLanguage: model.translationTargetLanguage || model.translationConfiguredTargetLanguage || undefined,
+                translationView,
+            });
+        }
+        catch (error) {
+            this.reportTranslationError(error);
+        }
+    }
+
+    runDocumentTranslationAction(translationView) {
         if (this.elements.translateDocument.disabled
             || this.documentActionBusy) {
             return;
@@ -4707,7 +4855,7 @@ class MarkdownTabView {
             operation = this.model.translationStatus === 'loading'
                 ? this.model.onCancelDocumentTranslation?.()
                 : this.model.onTranslateDocument?.(
-                    retryOutdated ? { targetLanguage } : undefined
+                    translationView ? { translationView } : retryOutdated ? { targetLanguage } : undefined
                 );
         }
         catch (error) {
@@ -6090,6 +6238,7 @@ class MarkdownTabView {
 
     hasOpenReaderMenu() {
         return this.translationLanguagesOpen
+            || Boolean(this.sectionMenuAnchor)
             || this.readerFontOptionsOpen
             || this.githubReposOpen
             || this.typographyOpen
@@ -6568,7 +6717,9 @@ class MarkdownTabView {
                     `ai.translationStage.${this.model.translationStage || 'preparing'}`
                 ),
             })
-            : this.t(translationLabelKey);
+            : this.t(translationLabelKey, {
+                count: this.model.translationTotalBlocks - this.model.translationCompletedBlocks,
+            });
         const translateButtonLabel = this.model.translationStatus === 'loading'
             ? this.t('ai.cancelDocumentTranslationCompact')
             : translationLabel;
@@ -7215,6 +7366,9 @@ class MarkdownTabView {
             || Boolean(this.documentActionBusy);
         const translationReady = hasAvailableTranslation(model);
         const completeTranslationReady = hasCompleteTranslation(model);
+        const sectionMode = Boolean(this.readerSections?.sections.size);
+        const fullTooLarge = this.readerSections?.total > MAX_DOCUMENT_TRANSLATION_BLOCKS;
+        const hasWaiting = Boolean(model.translationUntranslatedBlockIDs?.length);
         const translating = model.translationStatus === 'loading';
         const partial = model.translationStatus === 'partial'
             || translating && (model.translationFailedBlocks || []).length > 0;
@@ -7223,17 +7377,31 @@ class MarkdownTabView {
         this.syncTranslationLanguageOptions(model, translationReady, outdatedLanguage);
         this.elements.translationViewLabel.hidden = !translationReady;
         this.elements.translationView.hidden = !translationReady;
-        this.elements.translationFailureNavigation.hidden = !partial;
-        this.elements.translateDocument.hidden = completeTranslationReady
-            || translationReady
-            && !partial
-            && !translating;
-        this.elements.retranslateDocument.hidden = !translationReady;
-        this.elements.retranslateDocument.disabled = !translationReady
+        this.elements.translationFailureNavigation.hidden = !model.translationFailedBlocks?.length;
+        this.elements.translateDocument.hidden = fullTooLarge && !translating
+            || completeTranslationReady && !partial && !hasWaiting && !model.translationScopeTotal
+            || translationReady && !partial && !translating;
+        this.elements.retranslateDocument.hidden = !translationReady || fullTooLarge;
+        const sectionToggle = this.elements.sectionToggle;
+        sectionToggle.hidden = !sectionMode || translating;
+        sectionToggle.disabled = !sectionMode || translating || !translationAvailable
+            || loadingView.visible || Boolean(this.documentActionBusy);
+        const label = this.t(fullTooLarge ? 'ai.localSections' : 'ai.translationOptions');
+        sectionToggle.setAttribute('aria-label', label);
+        sectionToggle.title = label;
+        this.elements.sectionMenu.setAttribute('aria-label', label);
+        if (sectionToggle.disabled) this.closeSectionMenu();
+        if (this.sectionsDisabled !== sectionToggle.disabled) {
+            this.sectionsDisabled = sectionToggle.disabled;
+            for (const action of this.elements.outlineList.querySelectorAll('[data-translate-section]')) {
+                action.disabled = sectionToggle.disabled;
+            }
+        }
+        this.elements.retranslateDocument.disabled = !translationReady || fullTooLarge
             || translating
             || loadingView.visible
             || Boolean(this.documentActionBusy);
-        this.elements.translateDocument.disabled = !translationAvailable
+        this.elements.translateDocument.disabled = !translationAvailable || fullTooLarge && !translating
             || loadingView.visible
             || (Boolean(this.documentActionBusy)
                 && model.translationStatus !== 'loading');
@@ -7286,7 +7454,7 @@ class MarkdownTabView {
             || (
                 this.elements.translationView.hidden
                 && this.elements.translationFailureNavigation.hidden
-                && !outdatedLanguage
+                && !outdatedLanguage && this.elements.translationStatus.hidden
             );
         this.elements.restoreCorrections.disabled = !restoreAvailable
             || loadingView.visible
@@ -7390,6 +7558,7 @@ class MarkdownTabView {
         const partialLanguages = new Set(normalizedCachedTranslationLanguages(
             model.translationPartialLanguages
         ));
+        if (model.translationUntranslatedBlockIDs?.length) partialLanguages.add(model.translationTargetLanguage);
         const translating = model.translationStatus === 'loading';
         const options = AI_TARGET_LANGUAGES.map(language => ({
             language,
@@ -7400,7 +7569,8 @@ class MarkdownTabView {
                 : completeLanguages.has(language)
                 ? 'complete'
                 : partialLanguages.has(language) ? 'partial' : 'missing',
-            disabled: translating,
+            disabled: translating || this.readerSections?.total > MAX_DOCUMENT_TRANSLATION_BLOCKS
+                && !partialLanguages.has(language) && !completeLanguages.has(language),
         }));
         const completeOptions = options.filter(option => (
             completeLanguages.has(option.language)
@@ -7415,7 +7585,7 @@ class MarkdownTabView {
             label: this.t('ai.translationLanguages.available'),
             options: availableOptions,
         }].filter(group => group.options.length);
-        const signature = JSON.stringify({ groups, translating });
+        const signature = JSON.stringify({ groups, translating, sections: Boolean(this.readerSections) });
         if (signature !== this.translationLanguageSignature) {
             const focused = this.mount.activeElement;
             const optionHadFocus = Boolean(focused)
@@ -7433,7 +7603,8 @@ class MarkdownTabView {
             if (optionHadFocus) button.focus?.();
         }
         const available = translationReady
-            && (completeOptions.length > 0 || Boolean(outdatedLanguage))
+            && (completeOptions.length > 0 || Boolean(outdatedLanguage)
+                || Boolean(model.translationUntranslatedBlockIDs?.length))
             && typeof model.onSelectTranslationLanguage === 'function';
         if (available) {
             button.setAttribute('aria-haspopup', 'menu');
@@ -7497,6 +7668,11 @@ class MarkdownTabView {
             'data-translation-status': status,
             tabindex: '-1',
         });
+        if (status === 'missing' && this.readerSections) {
+            label = this.t('ai.translateDocumentInto', { language: label });
+            button.title = label;
+            button.classList.add('is-document-request');
+        }
         const icon = status === 'complete'
             ? LUCIDE_ICONS.check
             : status === 'translating'
@@ -7562,7 +7738,14 @@ class MarkdownTabView {
         );
         const failed = (model.translationFailedBlocks || []).length;
         let status = '';
-        if (translating) {
+        const scoped = translating && model.translationScopeTotal > 0;
+        this.elements.translationStatus.classList.toggle('is-scoped', scoped);
+        if (scoped) {
+            status = this.t('ai.sectionProgress', {
+                completed: model.translationScopeCompleted, total: model.translationScopeTotal,
+            });
+        }
+        else if (translating) {
             const requestedLanguageKey = translationLanguageMessageKey(
                 model.translationRequestedTargetLanguage
             );
@@ -7598,8 +7781,18 @@ class MarkdownTabView {
                         || 'preparing'}`
                 );
         }
+        else if (model.translationUntranslatedBlockIDs?.length) {
+            status = this.t('ai.documentCoverage', { completed, total });
+            if (failed) status += ' · ' + this.t('ai.translationPartialCompact', { failed });
+        }
         else if (partial) {
             status = this.t('ai.translationPartialCompact', { failed });
+        }
+        else if (this.readerSections?.total > MAX_DOCUMENT_TRANSLATION_BLOCKS) {
+            status = this.t(this.readerSections.sections.size ? 'ai.localSections' : 'ai.translationTooLarge');
+        }
+        else if (this.readerSections?.sections.size && !outdatedLanguage && translationReady && total > 1) {
+            status = this.t('ai.documentCoverage', { completed, total });
         }
         if (!translating && outdatedLanguage) {
             const hint = this.t('ai.translationOutdated', {
@@ -8283,6 +8476,25 @@ class MarkdownTabView {
                 class: 'markdown-outline-item',
             });
             listItem.appendChild(button);
+            const section = this.readerSections?.sections.get(item.sourceOffset);
+            if (section) {
+                const done = section.completed === section.total;
+                const label = sectionActionLabel(section, this.t);
+                const action = this.createElement('button', {
+                    type: 'button', class: 'markdown-section-translate',
+                    'data-translate-section': String(section.from),
+                    'data-state': done ? 'complete' : section.completed ? 'partial' : 'idle',
+                    'aria-label': label, title: label,
+                    ...(done ? { 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+                        'aria-controls': 'mktero-section-menu' } : {}),
+                });
+                action.textContent = done ? this.t('ai.sectionDone')
+                    : section.completed ? this.t('ai.sectionContinue')
+                    : this.t(section.fullDocument ? 'ai.translateDocument' : 'ai.sectionAction');
+                action.disabled = this.elements.sectionToggle.disabled;
+                listItem.classList.add('has-section-action');
+                listItem.appendChild(action);
+            }
             list.appendChild(listItem);
         }
         this.syncActiveNavigation(this.activeNavigationOffset);
@@ -8297,6 +8509,7 @@ class MarkdownTabView {
     outlineHeadingItems() {
         return this.outlineHeadings.map(heading => ({
             text: heading.text,
+            sourceOffset: heading.sourceOffset ?? heading.offset,
             offset: mapSourceOffsetToComparison(
                 heading.offset,
                 this.outlineSourceRanges
@@ -9427,6 +9640,46 @@ function findActiveNavigationItem(elements, offset) {
     return active;
 }
 
+function sourceOutline(cache, model, chromeRanges) {
+    return computeAlignedMarkdownOutline(cache, model.markdown || '', {
+        chromeRanges, pdfOutline: model.pdfOutline, sourceMap: model.sourceMap,
+        itemTitle: model.title, headingLevels: outlineHeadingLevels(model.documentStructure),
+    });
+}
+
+function computeReaderSections(cache, model) {
+    if (model.status !== 'ready' || model.renderMode === 'html' || !model.cacheKey
+        || !model.markdown || typeof model.onTranslateRange !== 'function') return null;
+    const source = model.markdown;
+    const chrome = computeVisibleChromeRanges(cache, source, {
+        storedRanges: model.chromeRanges, itemTitle: model.title,
+    });
+    const headings = sourceOutline(cache, model, chrome);
+    const outdated = !model.translationTargetLanguage && Boolean(outdatedTranslationLanguage(model));
+    const blocks = cache.compute('sectionBlocks', source, [model.chromeRanges], () =>
+        collectMarkdownTranslationBlocks(source, { chromeRanges: model.chromeRanges })
+            .filter(block => block.translatable));
+    return cache.compute('readerSections', source, [
+        model.cacheKey, blocks, headings, model.translationBlocks, model.translationFailedBlocks,
+        model.translationUntranslatedBlockIDs, outdated,
+    ], () => {
+        const completed = new Set((model.translationBlocks || []).map(block => block.id));
+        const missing = missingTranslationIDs(model.translationUntranslatedBlockIDs, model.translationFailedBlocks);
+        for (const id of missing) completed.delete(id);
+        const sections = outdated ? new Map()
+            : indexTranslationSections(headings, source.length, blocks, completed);
+        return { source, documentKey: model.cacheKey, headings, sections, total: blocks.length };
+    });
+}
+
+function sectionActionLabel(section, t, current = false) {
+    const params = { section: section.title, count: section.total - section.completed };
+    if (section.completed === section.total) return t('ai.showSection', params);
+    if (section.fullDocument) return t(section.completed ? 'ai.finishDocument' : 'ai.translateDocument', params);
+    const action = section.completed ? 'ai.continueSection' : current ? 'ai.currentSection' : 'ai.translateSection';
+    return t(action, params) + (section.hasChildren ? t('ai.sectionTree') : '') + t('ai.sectionRemaining', params);
+}
+
 function projectTranslatedOutline(sourceHeadings, translatedHeadings, blocks, language) {
     if (!Array.isArray(blocks) || !blocks.length) return translatedHeadings;
     return sourceHeadings.flatMap(heading => {
@@ -9440,6 +9693,7 @@ function projectTranslatedOutline(sourceHeadings, translatedHeadings, blocks, la
         const translated = matches.length === 1 ? matches[0] : null;
         return [{
             level: heading.level,
+            sourceOffset: heading.offset,
             offset: translated?.offset ?? range.from,
             text: translated?.text ?? translatedOutlineLabel(heading, language),
         }];
@@ -9491,6 +9745,8 @@ function collectDocumentLayerInputs(
         model.comparisonTranslationRanges,
         model.translationBlocks,
         model.translationFailedBlocks,
+        model.translationUntranslatedBlockIDs,
+        model.onTranslateRange,
         model.translationTargetLanguage,
         model.translationStatus,
         typeof model.onCreateMarkdownAnnotation === 'function',
@@ -9529,23 +9785,21 @@ function createVisibleTranslationFailures(
 ) {
     if (!translatedView && !comparisonView) return [];
     const view = translatedView ? 'translated' : 'compare';
-    return translationFailureRangesForView(model, view);
+    return translationFailureRangesForView(model, view, translatedView);
 }
 
 export function createVisibleTranslationPairs(model, translatedView, comparisonView) {
     const translatableIDs = new Set(
         (model.translationBlocks || []).map(translation => translation.id)
     );
-    const failedIDs = new Set(
-        (model.translationFailedBlocks || []).map(failure => failure.id)
-    );
+    const sourceIDs = missingTranslationIDs(model.translationUntranslatedBlockIDs, model.translationFailedBlocks);
     return (model.translationBlockRanges || []).flatMap(range => {
-        const failed = failedIDs.has(range?.id);
-        if (!translatedView && !comparisonView && !failed) return [];
+        const sourceFallback = sourceIDs.has(range?.id);
+        if (!translatedView && !comparisonView && !sourceFallback) return [];
         // Keep canonical source coordinates in every translated view. The
         // Translation view does not render them, but its bubble and annotation
         // action still need to resolve back into the source Markdown.
-        const caption = !failed ? range?.figureCaption : null;
+        const caption = !sourceFallback ? range?.figureCaption : null;
         const sourceFrom = caption?.sourceRanges[0].from ?? range?.sourceFrom;
         const sourceTo = caption?.sourceRanges[0].to ?? range?.sourceTo;
         const validSource = Number.isSafeInteger(sourceFrom)
@@ -9573,8 +9827,7 @@ export function createVisibleTranslationPairs(model, translatedView, comparisonV
                 translatedTo: comparisonView ? sourceViewTo : range.translatedTo,
             }];
         }
-        // A failure still needs its range for retry navigation, but the
-        // fallback is original text, not a translated selection target.
+        // Source fallbacks need coordinates for source selection and navigation.
         const passage = caption || range;
         const translatedFrom = translatedView
             ? passage?.translatedFrom
@@ -9602,9 +9855,9 @@ export function createVisibleTranslationPairs(model, translatedView, comparisonV
             ...(validSource ? { sourceFrom, sourceTo } : {}),
             ...(validSourceView ? { sourceViewFrom, sourceViewTo } : {}),
             ...(validTranslation ? { translatedFrom, translatedTo } : {}),
-            ...(!failed && Array.isArray(range.alignmentUnits)
+            ...(!sourceFallback && Array.isArray(range.alignmentUnits)
                 ? { alignmentUnits: range.alignmentUnits } : {}),
-            ...(failed ? { sourceFallback: true } : {}),
+            ...(sourceFallback ? { sourceFallback } : {}),
         }];
     });
 }
@@ -9951,6 +10204,7 @@ function hasCompleteTranslation(model) {
 function hasVisibleCompleteTranslation(model) {
     return (model?.translationStatus === 'ready'
             || model?.translationStatus === 'loading'
+                && !model.translationUntranslatedBlockIDs?.length
                 && (model.translationFailedBlocks || []).length === 0)
         && hasAvailableTranslation(model);
 }
@@ -9984,10 +10238,9 @@ function translationActionLabelKey(model) {
     if (model?.translationStatus === 'loading') {
         return 'ai.cancelDocumentTranslation';
     }
+    if (model?.translationUntranslatedBlockIDs?.length) return 'ai.finishDocument';
+    if (model?.translationStatus === 'partial') return 'ai.retryDocumentTranslation';
     if (hasTranslationLanguageMismatch(model)) return 'ai.translateDocument';
-    if (model?.translationStatus === 'partial') {
-        return 'ai.retryDocumentTranslation';
-    }
     return isAvailableTranslationStatus(model?.translationStatus)
         ? 'ai.translatedDocument'
         : 'ai.translateDocument';
@@ -10029,11 +10282,15 @@ function visibleTranslationFailureRanges(model) {
         .sort((left, right) => left.from - right.from);
 }
 
-function translationFailureRangesForView(model, view) {
+function translationFailureRangesForView(model, view, includeUntranslated = false) {
     const rangesByID = new Map(
         (model.translationBlockRanges || []).map(range => [range.id, range])
     );
-    return (model.translationFailedBlocks || []).flatMap(failure => {
+    const failures = [...(model.translationFailedBlocks || [])];
+    if (includeUntranslated) {
+        for (const id of model.translationUntranslatedBlockIDs || []) failures.push({ id, silent: true });
+    }
+    return failures.flatMap(failure => {
         const block = rangesByID.get(failure.id);
         const from = view === 'translated'
             ? block?.translatedFrom
@@ -10048,7 +10305,7 @@ function translationFailureRangesForView(model, view) {
         return Number.isSafeInteger(from)
             && Number.isSafeInteger(to)
             && to > from
-            ? [{ id: failure.id, from, to }]
+            ? [{ id: failure.id, from, to, ...(failure.silent ? { silent: true } : {}) }]
             : [];
     });
 }
