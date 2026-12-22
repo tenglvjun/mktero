@@ -1767,6 +1767,25 @@ export function createInlineMarkdownEditor({
             view.dispatch({ effects: setTranslationSelection.of(null) });
         }
     };
+    const readSourceSelection = () => {
+        const visible = selectedMarkdownAnnotation(view, currentChromeRanges, { analysisCache });
+        if (!visible) return null;
+        const hiddenRanges = selectionHiddenRanges(
+            currentChromeRanges, currentSourceActionRanges, view.state.doc.length
+        );
+        const selection = currentSourceActionRanges === null
+            ? visible
+            : selectedMarkdownAnnotation(view, hiddenRanges, { analysisCache });
+        if (!selection || !selectionSupportsSourceActions(selection, currentSourceActionRanges)) {
+            return { selection: null };
+        }
+        return { selection, hiddenRanges };
+    };
+    const sourceSelectionContext = hiddenRanges => {
+        const context = { side: 'source' };
+        selectionSources.set(context, { doc: view.state.doc, hiddenRanges });
+        return context;
+    };
     const openSelectedMarkdownActions = event => {
         if (event.button !== 0) return;
         // Clamp before the annotation reads the selection. A drag that never
@@ -1779,24 +1798,10 @@ export function createInlineMarkdownEditor({
         activateDOMGlobals(ownerWindow);
         const domSelection = rootSelectionFor(parent);
         clampSelectionFocusToPointerLine(view, domSelection, event);
-        const readerSelection = selectedMarkdownAnnotation(
-            view,
-            currentChromeRanges,
-            { analysisCache }
-        );
-        if (!readerSelection) return;
-        const hiddenRanges = selectionHiddenRanges(
-            currentChromeRanges,
-            currentSourceActionRanges,
-            view.state.doc.length
-        );
-        const selection = currentSourceActionRanges === null
-            ? readerSelection
-            : selectedMarkdownAnnotation(view, hiddenRanges, { analysisCache });
-        if (!selection || !selectionSupportsSourceActions(
-            selection,
-            currentSourceActionRanges
-        )) {
+        const result = readSourceSelection();
+        if (!result) return;
+        const { selection, hiddenRanges } = result;
+        if (!selection) {
             openSelectionKey = null;
             // A translated-side selection has its own answer: the reading mark
             // in Bilingual and the bubble in Translation. Explaining that
@@ -1835,12 +1840,8 @@ export function createInlineMarkdownEditor({
         for (const popup of interactionPopups) {
             if (popup !== annotationPopup) popup.close();
         }
-        const selectionContext = { side: 'source' };
+        const selectionContext = sourceSelectionContext(hiddenRanges);
         const selectedDocument = view.state.doc;
-        selectionSources.set(selectionContext, {
-            doc: selectedDocument,
-            hiddenRanges,
-        });
         annotationPopup.openSelection({
             anchor: selectionAnchor(
                 domSelection,
