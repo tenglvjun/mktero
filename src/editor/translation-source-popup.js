@@ -8,12 +8,13 @@ import { LUCIDE_ICONS } from '../icons/lucide-icon.js';
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
 export function createTranslationSourcePopup(parent, {
-    localization = createLocalization(), renderSelectionActions, copySource,
+    localization = createLocalization(), renderSelectionActions, copySource, onPopupClose,
 }) {
     const t = localization.t.bind(localization);
     const popup = createAnchoredPopup(parent, {
         className: 'mktero-annotation-popup mktero-annotation-popup--actions mktero-translation-source-popup',
         idPrefix: 'mktero-translation-source-popup',
+        onPopupClose,
         constrainToParent: true,
         stableContentPosition: true,
         stableContentHeight: 200,

@@ -892,7 +892,7 @@ test('uses the language menu without changing the default translation language',
                     index: 0,
                     message: {
                         role: 'assistant',
-                        content: reply(request.body),
+                        content: await reply(request.body),
                     },
                     finish_reason: 'stop',
                 }],
@@ -1410,16 +1410,40 @@ test('uses the language menu without changing the default translation language',
         await coverage(first, 6);
         assert.deepEqual(requests, [3, 3]);
         mainWindow.Zotero_Tabs.close('tab-6');
-        const second = await open('tab-7');
+        let second = await open('tab-7');
         await coverage(second, 6);
         section(second, '## 2. Method').click();
         second.querySelector('[data-section-action="show"]').click();
         assert.equal(readerPresentation.model.translationView, 'compare');
         assert.equal(readerPresentation.model.translationStatus, 'partial');
         assert.deepEqual(requests, [3, 3]);
-        const finish = second.querySelector('#mktero-translate-document');
+        let finish = second.querySelector('#mktero-translate-document');
         assert.match(finish.title, /18 blocks left/);
-        providerReplies.push(reply, reply, reply);
+        providerReplies.push(reply);
+        finish.click();
+        const running = readerPresentation.model;
+        await waitFor(() => running.translationStatus === 'loading'
+            && running.translationUntranslatedBlockIDs.length === 10);
+        assert.equal(running.translationView, 'compare');
+        assert.equal(running.translationCompletedBlocks, 14);
+        assert.equal(finish.hidden, false);
+        assert.equal(second.querySelector('.markdown-translation-failure-navigation').hidden, true);
+        second.querySelector('[data-translation-view="translated"]').click();
+        assert.equal(running.translationView, 'translated');
+        second.querySelector('[data-translation-view="original"]').click();
+        await waitFor(async () => (await cache.getTranslationByLanguage(cacheKey, 'ko-KR'))
+            ?.untranslatedBlockIDs.length === 10);
+        finish.click();
+        await coverage(second, 14);
+        assert.equal(running.translationView, 'original');
+        assert.equal(running.translationStatus, 'partial');
+        assert.equal(running.translationError, '');
+        mainWindow.Zotero_Tabs.close('tab-7');
+        second = await open('tab-8');
+        await coverage(second, 14);
+        finish = second.querySelector('#mktero-translate-document');
+        assert.match(finish.title, /10 blocks left/);
+        providerReplies.push(reply, reply);
         finish.click();
         await coverage(second, 24);
         assert.equal(readerPresentation.model.translationStatus, 'ready');
@@ -1464,6 +1488,45 @@ test('uses the language menu without changing the default translation language',
         assert.equal(model.translatedMarkdown, previous);
         assert.equal(model.translationCompletedBlocks, 24);
         assert.match(model.translationError, /Previous translations were kept/);
+    });
+
+    await t.test('a first translation opens at the current passage and respects a manual view change', async () => {
+        mainWindow.Zotero_Tabs.close('tab-8');
+        const markdown = Array.from({ length: 10 }, (_, i) => 'Passage ' + i + '.').join('\n\n');
+        await cache.put(cacheKey, { markdown, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        toolbarButtons[0].click();
+        const root = (await waitFor(() => mainWindow.tabRoot('tab-9'))).shadowRoot;
+        await waitFor(() => readerPresentation.model.markdown === markdown);
+        const { model, view } = readerPresentation;
+        view.syncActiveNavigation(markdown.indexOf('Passage 9.'));
+        const gate = Promise.withResolvers();
+        const reply = body => JSON.stringify(JSON.parse(body.messages.at(-1).content).map(entry => ({
+            id: entry.id,
+            units: entry.units.map(unit => ({
+                id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Passage', '段落'),
+            })),
+        })));
+        providerReplies.length = 0;
+        providerReplies.push(reply, async body => {
+            await gate.promise;
+            return reply(body);
+        });
+        const task = model.onTranslateDocument();
+        try {
+            await waitFor(() => model.translationView === 'compare');
+            assert.equal(model.translationStatus, 'loading');
+            assert.equal(model.translationCompletedBlocks, 2);
+            assert.match(root.querySelector('.cm-content').textContent, /段落 9/);
+            root.querySelector('[data-translation-view="original"]').click();
+        }
+        finally {
+            gate.resolve();
+            await task;
+        }
+        assert.equal(model.translationStatus, 'ready');
+        assert.equal(model.translationView, 'original');
+        assert.equal(model.translationCompletedBlocks, 10);
+        assert.doesNotMatch(root.querySelector('.cm-content').textContent, /段落/);
     });
 
     const targetObserverID = preferenceObservers.get(
@@ -1790,7 +1853,7 @@ function startTranslation(shadow) {
 
 async function waitFor(read, { attempts = 100 } = {}) {
     for (let attempt = 0; attempt < attempts; attempt++) {
-        const value = read();
+        const value = await read();
         if (value) return value;
         await new Promise(resolve => setTimeout(resolve, 10));
     }

@@ -2036,6 +2036,7 @@ test('keeps a note draft open when only the annotations refresh', async () => {
     });
     const input = openSelectionNoteDraft(dom, document);
     input.value = 'Half-typed note';
+    assert.equal(editor.hasReadingSelection(), true);
 
     // A background sync republishes the same document with a new overlay.
     editor.setDocument({
@@ -14010,6 +14011,8 @@ test('opens the source bubble from a selectionchange without a pointer gesture',
         'Original second sentence.'
     );
 
+    document.getSelection().removeAllRanges();
+    assert.equal(editor.hasReadingSelection(), true);
     editor.destroy();
     dom.window.close();
 });
@@ -14828,4 +14831,40 @@ test('opens preview and saves a new selection after scrolling the comparison ori
     assert.equal(created.length, 1);
     assert.deepEqual(created[0].annotation.ranges, [{ from: 0, to: source.length }]);
     assert.deepEqual(created[0].context, { side: 'source', rangesAreSource: true });
+});
+
+test('reading selection protects a drag, native range and open actions until dismissal', t => {
+    const dom = new JSDOM('<div id="editor"></div>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    let changes = 0;
+    const editor = createInlineMarkdownEditor({
+        parent: document.querySelector('#editor'), initialMarkdown: 'Selection text.',
+        createMarkdownAnnotation: assert.fail,
+        onReadingSelectionChange: () => { changes++; },
+    });
+    t.after(() => {
+        editor.destroy();
+        dom.window.close();
+    });
+    const text = textNodeContaining(document.querySelector('.cm-content'), 'Selection text.');
+    assert.equal(editor.hasReadingSelection(), false);
+    const pointer = { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
+    text.parentElement.dispatchEvent(new dom.window.PointerEvent('pointerdown', pointer));
+    assert.equal(editor.hasReadingSelection(), true);
+    dom.window.dispatchEvent(new dom.window.PointerEvent('pointerup', pointer));
+    assert.equal(editor.hasReadingSelection(), false);
+    assert.ok(changes > 0);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    document.getSelection().addRange(range);
+    assert.equal(editor.hasReadingSelection(), true);
+    text.parentElement.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true }));
+    const actions = document.querySelector('.mktero-markdown-selection-actions');
+    assert.ok(actions);
+    document.getSelection().removeAllRanges();
+    assert.equal(editor.hasReadingSelection(), true);
+    const previous = changes;
+    actions.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(editor.hasReadingSelection(), false);
+    assert.ok(changes > previous);
 });

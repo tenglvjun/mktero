@@ -565,6 +565,7 @@ class MarkdownTabView {
         this.outlineChromeRanges = [];
         this.renderedChromeRanges = [];
         this.deferredRenderModel = null;
+        this.deferredTranslationView = null;
         this.documentSearchOpen = false;
         this.documentSearchQuery = '';
         this.documentSearchComposing = false;
@@ -806,6 +807,15 @@ class MarkdownTabView {
                 this.tableCorrectionActive = active;
                 this.syncAnnotationTools(this.model);
             },
+            onReadingSelectionChange: () => {
+                if (!this.deferredTranslationView) return;
+                // A pointer release may immediately open the selection popup.
+                Promise.resolve().then(() => {
+                    if (!this.destroyed && this.deferredTranslationView && !this.editor.hasReadingSelection()) {
+                        this.render();
+                    }
+                });
+            },
             onActiveCorrectionChange: active => {
                 this.syncAnnotationTools(this.model);
                 if (active || !this.deferredRenderModel) return;
@@ -820,6 +830,19 @@ class MarkdownTabView {
         this.bindActions();
     }
 
+    // A snapshot can change every offset in the editor. Keep selection actions
+    // on the displayed text until the reader releases it or changes views.
+    translationViewToDefer(model) {
+        const previous = this.renderedTranslation;
+        if (!previous || previous.source !== model.markdown || this.renderedCacheKey !== (model.cacheKey || '')
+            || previous.blocks === model.translationBlocks || Number.isFinite(model.revealMarkdownOffset)) return null;
+        if (previous.status !== 'loading' && model.translationStatus !== 'loading'
+            && !this.deferredTranslationView) return null;
+        const view = model.translationView || 'original';
+        if (this.deferredTranslationView && this.deferredTranslationView !== view) return null;
+        return this.editor.hasReadingSelection?.() ? view : null;
+    }
+
     render(model = this.model) {
         this.model = model;
         const elements = this.elements;
@@ -827,6 +850,8 @@ class MarkdownTabView {
         this.syncTranslatedAnnotationFeedback();
         this.syncZoteroNotesAdapter(model);
         if (model.status !== 'ready' || model.renderMode === 'html') {
+            this.deferredTranslationView = null;
+            this.renderedTranslation = null;
             this.clearCorrectionUndo();
         }
         const loadingView = createLoadingPresentation(model, this.t);
@@ -854,6 +879,7 @@ class MarkdownTabView {
             this.outlineListRendered = false;
             this.readerSections = sections;
         }
+        this.deferredTranslationView = this.translationViewToDefer(model);
         this.syncDocumentActions(model, loadingView);
         this.syncCorrectionBanner(model, loadingView);
         this.syncErrorActions(model);
@@ -921,6 +947,10 @@ class MarkdownTabView {
                 && model.translationView === 'translated';
             const comparisonView = hasAvailableTranslation(model)
                 && model.translationView === 'compare';
+            const nextView = translationViewName(translatedView, comparisonView);
+            if (this.deferredTranslationView) return;
+            const sameSource = this.renderedTranslation?.source === model.markdown
+                && this.renderedCacheKey === (model.cacheKey || '');
             elements.primaryPane.setAttribute(
                 'aria-label',
                 this.t(comparisonView
@@ -967,8 +997,15 @@ class MarkdownTabView {
                 documentLayerInputs
             );
             this.renderedDocumentLayerInputs = documentLayerInputs;
+            this.renderedTranslation = {
+                source: model.markdown,
+                blocks: model.translationBlocks,
+                status: model.translationStatus,
+                view: model.translationView,
+            };
             let documentChanged = false;
             let translationAnchor = null;
+            let viewportOffset;
             let restoreAnchor = null;
             if (!documentLayerUnchanged) {
                 const figureViews = computeDocumentFigures(this.analysisCache, markdown, {
@@ -980,11 +1017,15 @@ class MarkdownTabView {
                 documentChanged = this.renderedRenderMode !== 'markdown'
                     || this.renderedMarkdown !== markdown;
                 const previousTranslationView = this.renderedTranslationView;
-                const previousTranslationBlockRanges =
-                    this.renderedTranslationBlockRanges;
+                const previousTranslationBlockRanges = sameSource && previousTranslationView === 'original'
+                    && !this.renderedTranslationBlockRanges?.length
+                    ? model.translationBlockRanges : this.renderedTranslationBlockRanges;
+                if (documentChanged && sameSource) {
+                    viewportOffset = this.editor.viewportOffsetForPosition?.(this.activeNavigationOffset);
+                }
                 translationAnchor = documentChanged
                     && this.renderedMarkdown !== undefined
-                    && this.activeNavigationOffset > 0
+                    && (this.activeNavigationOffset > 0 || viewportOffset < 0)
                     ? createTranslationReadingPositionAnchor(
                         this.activeNavigationOffset,
                         previousTranslationView,
@@ -1132,10 +1173,7 @@ class MarkdownTabView {
                     )
                     : sourceMap;
                 this.renderedRenderMode = 'markdown';
-                this.renderedTranslationView = translationViewName(
-                    translatedView,
-                    comparisonView
-                );
+                this.renderedTranslationView = nextView;
                 this.renderedTranslationBlockRanges = Array.isArray(
                     model.translationBlockRanges
                 ) ? model.translationBlockRanges.map(range => ({ ...range })) : [];
@@ -1204,7 +1242,7 @@ class MarkdownTabView {
                     this.renderedTranslationView,
                     model.translationBlockRanges
                 );
-                if (position !== null) this.restoreReadingPosition(position);
+                if (position !== null) this.restoreReadingPosition(position, viewportOffset);
             }
             else if (restoreAnchor) {
                 this.restoreReadingPosition(
@@ -1242,6 +1280,7 @@ class MarkdownTabView {
             this.zotero?.logError?.(error);
         }
         this.destroyed = true;
+        this.deferredTranslationView = null;
         this.dialogThemeListeners.clear();
         this.printPreview?.close({ restoreFocus: false });
         this.onNativeSidebarChange = null;
@@ -1298,10 +1337,10 @@ class MarkdownTabView {
         if (typeof this.model.onCopySourcedMarkdown !== 'function') {
             throw new Error('Sourced Markdown copy is unavailable');
         }
-        const sourceTarget = !selectionContext?.rangesAreSource && this.model.translationView === 'compare'
+        const sourceTarget = !selectionContext?.rangesAreSource && this.renderedTranslation?.view === 'compare'
             ? mapComparisonTargetToSource(
                 target,
-                this.model.translationBlockRanges
+                this.renderedTranslationBlockRanges
             )
             : target;
         if (!sourceTarget) {
@@ -1604,11 +1643,11 @@ class MarkdownTabView {
     async prepareMarkdownAnnotationDraft(annotation, selectionContext) {
         // Translated selections already carry verified source coordinates.
         const alreadySource = selectionContext?.rangesAreSource === true;
-        if (!alreadySource && this.model.translationView === 'translated') {
+        if (!alreadySource && this.renderedTranslation?.view === 'translated') {
             throw new Error('Markdown annotations require original text');
         }
         if (!alreadySource
-            && this.model.translationView === 'compare'
+            && this.renderedTranslation?.view === 'compare'
             && selectionContext?.side !== 'source') {
             throw new Error('Markdown annotations require original text');
         }
@@ -1616,10 +1655,10 @@ class MarkdownTabView {
         // comparison mapping would shift it or return null, which shows up as
         // a control that lights up and then fails to save.
         const mappedAnnotation = !alreadySource
-            && this.model.translationView === 'compare'
+            && this.renderedTranslation?.view === 'compare'
             ? mapComparisonAnnotationToSource(
                 annotation,
-                this.model.translationBlockRanges
+                this.renderedTranslationBlockRanges
             )
             : annotation;
         const sourceAnnotation = mappedAnnotation
@@ -3977,10 +4016,11 @@ class MarkdownTabView {
             const action = event.target.closest?.('[data-section-action]')?.getAttribute('data-section-action');
             if (!action || !this.sectionMenuAnchor) return;
             const section = this.menuSection;
+            const currentSection = this.sectionMenuAnchor === this.elements.sectionToggle;
             this.closeSectionMenu(true);
             if (action === 'document') this.runDocumentTranslationAction();
             else if (action === 'document-again') this.runDocumentRetranslationAction();
-            else this.runSectionTranslation(section, action);
+            else this.runSectionTranslation(section, action, currentSection);
         });
         this.listen(this.elements.sectionMenu, 'keydown', event => {
             if (event.key === 'Tab') this.closeSectionMenu(true);
@@ -4801,7 +4841,15 @@ class MarkdownTabView {
         sectionMenu.firstElementChild.focus?.();
     }
 
-    async runSectionTranslation(section, action) {
+    translationSourceOffset() {
+        return sourceOffsetForDisplayedReadingPosition(
+            this.activeNavigationOffset,
+            this.renderedTranslationView,
+            this.renderedTranslationBlockRanges
+        );
+    }
+
+    async runSectionTranslation(section, action, currentSection = false) {
         const model = this.model;
         const index = this.readerSections;
         if (!section || index?.sections.get(section.from) !== section
@@ -4810,11 +4858,12 @@ class MarkdownTabView {
             || typeof model.onTranslateRange !== 'function') return;
         const item = this.outlineHeadingItems().find(item => item.sourceOffset === section.from);
         if (!item) return;
-        // Navigate before the request so the normal view change restores the
-        // latest reading anchor, including any navigation while waiting.
-        this.recordNavigationPoint();
-        this.syncActiveNavigation(item.offset);
-        this.editor.scrollToOffset?.(item.offset);
+        // Only outline actions navigate. The toolbar uses the passage in view.
+        if (!currentSection) {
+            this.recordNavigationPoint();
+            this.syncActiveNavigation(item.offset);
+            this.editor.scrollToOffset?.(item.offset);
+        }
         const translationView = model.translationView === 'translated' ? 'translated' : 'compare';
         if (action === 'show') {
             this.setTranslationView(translationView);
@@ -7144,6 +7193,7 @@ class MarkdownTabView {
     }
 
     syncAnnotationTools(model) {
+        if (this.deferredTranslationView) return;
         const mode = hasAvailableTranslation(model) ? model.translationView || 'original' : 'original';
         const identity = [model.documentID, model.itemID, model.sourceItemID, model.cacheKey, mode];
         const changed = this.annotationToolIdentity
@@ -7603,6 +7653,7 @@ class MarkdownTabView {
             if (optionHadFocus) button.focus?.();
         }
         const available = translationReady
+            && !(model.translationStatus === 'loading' && model.translationUntranslatedBlockIDs?.length)
             && (completeOptions.length > 0 || Boolean(outdatedLanguage)
                 || Boolean(model.translationUntranslatedBlockIDs?.length))
             && typeof model.onSelectTranslationLanguage === 'function';
@@ -9042,12 +9093,13 @@ class MarkdownTabView {
         }
     }
 
-    restoreReadingPosition(offset) {
+    restoreReadingPosition(offset, viewportOffset) {
         const requestedOffset = Number(offset);
         if (!Number.isFinite(requestedOffset)) return;
         const normalizedOffset = Math.max(0, Math.trunc(requestedOffset));
         this.syncActiveNavigation(normalizedOffset);
-        this.editor.scrollToOffset?.(normalizedOffset);
+        if (Number.isFinite(viewportOffset)) this.editor.scrollToOffset?.(normalizedOffset, { viewportOffset });
+        else this.editor.scrollToOffset?.(normalizedOffset);
     }
 
     schedulePersistedReadingPosition() {
@@ -9080,11 +9132,7 @@ class MarkdownTabView {
             || typeof this.model.onReadingPositionChange !== 'function') {
             return;
         }
-        const sourceOffset = sourceOffsetForDisplayedReadingPosition(
-            this.activeNavigationOffset,
-            this.renderedTranslationView,
-            this.renderedTranslationBlockRanges
-        );
+        const sourceOffset = this.translationSourceOffset();
         const anchor = createMarkdownReadingPositionAnchor(
             this.model.markdown || '',
             sourceOffset

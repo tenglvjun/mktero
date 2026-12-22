@@ -71,6 +71,7 @@ export function createAnnotationPopup(parent, {
     addAnnotationToNote,
     addSelectionToNote,
     onNoteEditorClose,
+    onPopupClose,
     copyQuote,
     onSourceNavigationError,
     onDetachedActionError,
@@ -80,6 +81,7 @@ export function createAnnotationPopup(parent, {
     const anchoredPopup = createAnchoredPopup(parent, {
         className: 'mktero-annotation-popup',
         idPrefix: 'mktero-annotation-popup',
+        onPopupClose,
     });
     let selectionLocked = false;
     let popupGeneration = 0;

@@ -601,6 +601,7 @@ globalThis.startup = async function startup({ id, rootURI }) {
     initializeCitationGraph(localization);
     initializeReferenceImport();
     runtime.translationService = new MarkdownTranslationService({
+        ...createWindowTimers(() => liveZoteroWindow()),
         aiGateway: new AISDKGateway({
             createAbortController: createZoteroAbortController,
             runtimeWindow: () => liveZoteroWindow(),
@@ -3484,7 +3485,9 @@ async function translateDocument(documentID, {
             throw Object.assign(new Error('Invalid translation scope'), { code: 'AI_INVALID_REQUEST' });
         }
     }
+    const priorityOffset = presentation.view?.translationSourceOffset?.();
     const translationRequest = { view: completedTranslationView };
+    let lastSnapshot = null;
     presentation.translationLanguageSelection = translationRequest;
     const ownsDocument = () => runtime.presenter?.get(documentID) === presentation
         && !presentation.closed && presentation.translationLanguageSelection === translationRequest
@@ -3530,8 +3533,38 @@ async function translateDocument(documentID, {
                 retryBlockIDs,
                 existingTranslation: previousTranslation,
                 forceRetranslate,
+                priorityOffset,
+                onSnapshot: snapshot => {
+                    if (signal.aborted || !ownsRequest() || !hasCurrentTranslationProfile(snapshot)
+                        || snapshot.documentKey !== String(cacheKey) || snapshot.sourceMarkdown !== markdown
+                        || snapshot.targetLanguage !== targetLanguage) return;
+                    const model = presentation.model;
+                    const view = translationRequest.view
+                        || (lastSnapshot || previousTranslation ? model.translationView : 'compare');
+                    lastSnapshot = snapshot;
+                    runtime.presenter.update(presentation, {
+                        ...documentTranslationChanges(snapshot, {
+                            translationView: view,
+                            configuredTargetLanguage: model.translationConfiguredTargetLanguage,
+                        }),
+                        translationStatus: 'loading',
+                        translationStage: 'translating',
+                        translationRequestedTargetLanguage: targetLanguage,
+                        translationScopeCompleted: model.translationScopeCompleted,
+                        translationScopeTotal: model.translationScopeTotal,
+                        translationProgress: model.translationProgress,
+                    });
+                },
+                onCheckpoint: state => {
+                    if (signal.aborted || !ownsRequest() || !lastSnapshot) return;
+                    lastSnapshot = { ...lastSnapshot, ...state };
+                    const warning = translationResultWarning(lastSnapshot);
+                    if (warning !== presentation.model.translationError) {
+                        runtime.presenter.update(presentation, { translationError: warning });
+                    }
+                },
                 onProgress: ({ completed, total, stage, scopeCompleted, scopeTotal }) => {
-                    if (!ownsRequest()) return;
+                    if (signal.aborted || !ownsRequest()) return;
                     runtime.presenter.update(presentation, {
                         ...(stage ? { translationStage: stage } : {}),
                         ...(total !== undefined ? {
@@ -3551,21 +3584,9 @@ async function translateDocument(documentID, {
             throw new Error('The document translation profile is unavailable');
         }
         if (!ownsRequest()) return result;
-        const publication = publishDocumentTranslation(
-            presentation.model.sourceItemID ?? presentation.model.itemID ?? documentID,
-            presentation.model, [result], { replace: !result.cacheHit, isCurrent: ownsDocument }
-        );
-        const publications = presentation.translationAttachmentPublications ||= new Map();
-        publications.set(targetLanguage, publication);
-        void publication.catch(() => {
-            logMkteroError(new Error('Zotero translation attachment could not be updated'));
-            if (!ownsDocument() || !runtime.translationAttachments?.syncEnabled()) return;
-            runtime.presenter.update(presentation, {
-                translationError: runtimeTranslate('ai.translationAttachmentUpdateFailed'),
-            });
-        }).finally(() => {
-            if (publications.get(targetLanguage) === publication) publications.delete(targetLanguage);
-        });
+        if (!result.partial && !result.attemptFailures?.length) {
+            publishCompletedTranslation(presentation, documentID, result, ownsDocument);
+        }
         const preservePrevious = result.partial && (
             !scope && previousTranslation?.status === 'ready'
             || scope && !result.completedBlocks && previousTranslation?.completedBlocks > 0
@@ -3600,7 +3621,17 @@ async function translateDocument(documentID, {
         return result;
     }
     catch (error) {
-        if (ownsRequest()) {
+        if (ownsRequest() && lastSnapshot) {
+            const model = presentation.model;
+            const changes = documentTranslationChanges(lastSnapshot, {
+                translationView: model.translationView,
+                configuredTargetLanguage: model.translationConfiguredTargetLanguage,
+                ...cachedLanguageStateAfterTranslation(model, lastSnapshot),
+            });
+            if (error?.name !== 'AbortError') changes.translationError = localizeTranslationError(error);
+            runtime.presenter.update(presentation, changes);
+        }
+        else if (ownsRequest()) {
             const {
                 translationConfiguredTargetLanguage,
                 translationCachedLanguages,
@@ -3631,6 +3662,25 @@ async function translateDocument(documentID, {
         if (error?.name !== 'AbortError') logMkteroError(error);
         throw error;
     }
+}
+
+function publishCompletedTranslation(presentation, documentID, result, ownsDocument) {
+    const { targetLanguage } = result;
+    const publication = publishDocumentTranslation(
+        presentation.model.sourceItemID ?? presentation.model.itemID ?? documentID,
+        presentation.model, [result], { replace: !result.cacheHit, isCurrent: ownsDocument }
+    );
+    const publications = presentation.translationAttachmentPublications ||= new Map();
+    publications.set(targetLanguage, publication);
+    void publication.catch(() => {
+        logMkteroError(new Error('Zotero translation attachment could not be updated'));
+        if (!ownsDocument() || !runtime.translationAttachments?.syncEnabled()) return;
+        runtime.presenter.update(presentation, {
+            translationError: runtimeTranslate('ai.translationAttachmentUpdateFailed'),
+        });
+    }).finally(() => {
+        if (publications.get(targetLanguage) === publication) publications.delete(targetLanguage);
+    });
 }
 
 async function translateSelection(documentID, {

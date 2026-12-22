@@ -10,6 +10,7 @@ export function createAnchoredPopup(parent, {
     stableContentWidth = 0,
     stableContentHeight = 160,
     closeDelay = 120,
+    onPopupClose,
 }) {
     const document = parent.ownerDocument;
     const ownerWindow = document.defaultView;
@@ -50,6 +51,7 @@ export function createAnchoredPopup(parent, {
         boundaryObserver = null;
         if (stableContentPosition) ownerWindow.removeEventListener('resize', reposition);
         contentPosition = null;
+        const wasOpen = Boolean(popup);
         const onClose = closeHandler;
         closeHandler = null;
         if (anchor && popup
@@ -60,6 +62,7 @@ export function createAnchoredPopup(parent, {
         popup = null;
         anchor = null;
         onClose?.(reason);
+        if (wasOpen) onPopupClose?.();
     };
 
     const scheduleClose = () => {

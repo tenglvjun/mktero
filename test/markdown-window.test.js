@@ -13764,3 +13764,67 @@ test('toolbar scope and completed section menu use original offsets in a transla
     assert.match(view.elements.translationStatus.textContent, /Section 1\/2/);
     assert.equal(shadow.querySelector('[data-translate-section="0"]').disabled, true);
 });
+
+test('verified batches anchor the first bilingual view and wait for selection through completion', async t => {
+    const markdown = 'One.\n\nTwo.\n\nThree.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const model = createModel({
+        status: 'ready', sourceKind: 'markdown', cacheKey: 'b'.repeat(64), markdown,
+        translationStatus: 'loading', translationView: 'original',
+        translationRequestedTargetLanguage: 'zh-CN', translationTotalBlocks: 3,
+        onTranslateDocument: assert.fail, onCancelDocumentTranslation() {},
+    });
+    const snapshots = count => {
+        const translations = blocks.map((block, i) => ({
+            id: block.id, markdown: i < count ? ['一。', '二。', '三。'][i] : block.requestMarkdown,
+        }));
+        const views = createDocumentTranslationViews(markdown, blocks, translations);
+        return {
+            ...model, ...views, translationStatus: count === 3 ? 'ready' : 'loading',
+            translationView: 'compare', translationTargetLanguage: 'zh-CN',
+            translationBlocks: translations, translationBlockRanges: views.blockRanges,
+            translationCompletedBlocks: count, translationFailedBlocks: [],
+            translationUntranslatedBlockIDs: blocks.slice(count).map(block => block.id),
+        };
+    };
+    let reading = false;
+    let events;
+    const scrolls = [];
+    const documents = [];
+    const { shadow, view } = createView(model, {}, {
+        editorFactory(options) {
+            events = options;
+            const editor = createTestInlineEditor(options);
+            editor.hasReadingSelection = () => reading;
+            editor.viewportOffsetForPosition = () => -17;
+            editor.scrollToOffset = (...args) => scrolls.push(args);
+            editor.setDocument = value => documents.push(value.markdown);
+            return editor;
+        },
+    });
+    t.after(() => view.destroy());
+    const offset = markdown.indexOf('Three.') + 2;
+    events.onViewportChange(offset);
+    const first = snapshots(1);
+    view.render(first);
+    assert.equal(shadow.querySelector('[data-translation-view="compare"]').disabled, false);
+    assert.equal(view.elements.translationFailureNavigation.hidden, true);
+    assert.equal(view.elements.translateDocument.hidden, false);
+    assert.deepEqual(scrolls, [[first.blockRanges[2].comparisonSourceFrom + 2, { viewportOffset: -17 }]]);
+    assert.equal(view.translationSourceOffset(), offset);
+    view.render({ ...first, translationProgress: 60 });
+    assert.deepEqual(documents, [markdown, first.comparisonMarkdown]);
+    reading = true;
+    view.render(snapshots(2));
+    const final = snapshots(3);
+    view.render(final);
+    events.onReadingSelectionChange();
+    await Promise.resolve();
+    assert.deepEqual(documents, [markdown, first.comparisonMarkdown]);
+    reading = false;
+    events.onReadingSelectionChange();
+    await Promise.resolve();
+    assert.deepEqual(documents, [markdown, first.comparisonMarkdown, final.comparisonMarkdown]);
+    assert.deepEqual(scrolls.at(-1), [final.blockRanges[2].comparisonSourceFrom + 2, { viewportOffset: -17 }]);
+    assert.equal(view.translationSourceOffset(), offset);
+});
