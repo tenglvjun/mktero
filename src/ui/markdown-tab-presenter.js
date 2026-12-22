@@ -150,6 +150,7 @@ export class MarkdownTabPresenter {
         onRestoreCorrection,
         onRestoreAllCorrections,
         onTranslateDocument,
+        onTranslateRange,
         onCancelDocumentTranslation,
         onTranslateSelection,
         onCancelSelectionTranslation,
@@ -256,6 +257,9 @@ export class MarkdownTabPresenter {
             }
             if (onTranslateDocument !== undefined) {
                 existing.model.onTranslateDocument = onTranslateDocument;
+            }
+            if (onTranslateRange !== undefined) {
+                existing.model.onTranslateRange = onTranslateRange;
             }
             if (onCancelDocumentTranslation !== undefined) {
                 existing.model.onCancelDocumentTranslation
@@ -392,6 +396,7 @@ export class MarkdownTabPresenter {
                 onRestoreCorrection,
                 onRestoreAllCorrections,
                 onTranslateDocument,
+                onTranslateRange,
                 onCancelDocumentTranslation,
                 onTranslateSelection,
                 onCancelSelectionTranslation,

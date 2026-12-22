@@ -1615,3 +1615,12 @@ test('shows the context pane only after a Mktero source has been bound and clear
         false
     );
 });
+
+test('only the current tab callback handles a scoped request', t => {
+    const presenter = createPresenter(createMainWindow(), createViewHarness());
+    t.after(() => presenter.dispose());
+    const first = presenter.open(42, { onTranslateRange: assert.fail });
+    const second = presenter.open(42, { onTranslateRange: () => 'current' });
+    assert.equal(first.model, second.model);
+    assert.equal(second.model.onTranslateRange(), 'current');
+});
