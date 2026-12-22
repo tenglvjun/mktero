@@ -82,6 +82,7 @@ function toolEditor(t, options = {}) {
     document.elementFromPoint = () => line;
     document.caretPositionFromPoint = x => ({ offsetNode: node, offset: Math.round(x / 10) });
     view.posAndSideAtCoords = ({ x }) => ({ pos: Math.round(x / 10), assoc: 0 });
+    view.coordsForChar = pos => ({ ...rect, left: pos * 10, right: pos * 10 + 10, width: 10 });
 
     function send(type, x) {
         line.dispatchEvent(new dom.window.PointerEvent(type, {
@@ -139,6 +140,19 @@ test('a delayed tool save cannot clear a newer keyboard selection', async t => {
     pending.resolve({ id: 'first' });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to), 'gamma');
+});
+
+test('a delayed tool failure preserves a new native selection before CodeMirror observes it', async t => {
+    const pending = Promise.withResolvers();
+    const { parent, drag } = toolEditor(t, { createMarkdownAnnotation: () => pending.promise });
+    drag();
+    const node = textNodeContaining(parent, 'alpha beta');
+    const selection = parent.ownerDocument.getSelection();
+    selection.setBaseAndExtent(node, 11, node, 16);
+    pending.reject(new Error('delayed failure'));
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(selection.toString(), 'gamma');
 });
 
 test('changing the original ranges cancels a drag, refreshing the overlay keeps it', t => {

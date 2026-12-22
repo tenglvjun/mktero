@@ -457,7 +457,7 @@ export function createInlineMarkdownEditor({
             );
             clearFinishedAnnotationSelection(epoch, () => {
                 if (view.state.doc !== doc) return false;
-                if (toolRange) return view.state.selection.main.eq(toolRange) && matchesToolSelection(toolRange);
+                if (toolRange) return matchesToolSelection(toolRange);
                 // Keyboard or native selection changes may arrive before the next frame.
                 const selection = translated && rootSelectionFor(parent);
                 return !selection || selection.isCollapsed || (
@@ -1796,14 +1796,15 @@ export function createInlineMarkdownEditor({
         selectionSources.set(context, { doc: view.state.doc, hiddenRanges });
         return context;
     };
-    function matchesToolSelection({ from, to }) {
+    function matchesToolSelection(expected) {
+        if (!view.state.selection.main.eq(expected)) return false;
         const selection = rootSelectionFor(parent);
         if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return false;
         const range = selection.getRangeAt(0);
         return selectionNodeInEditor(view, range.startContainer)
             && selectionNodeInEditor(view, range.endContainer)
-            && selectionMarkdownPosition(view, range.startContainer, range.startOffset, 'start') === from
-            && selectionMarkdownPosition(view, range.endContainer, range.endOffset, 'end') === to;
+            && selectionMarkdownPosition(view, range.startContainer, range.startOffset, 'start') === expected.from
+            && selectionMarkdownPosition(view, range.endContainer, range.endOffset, 'end') === expected.to;
     }
 
     async function commitToolSelection({ tool, doc, from, to }) {
@@ -1811,9 +1812,9 @@ export function createInlineMarkdownEditor({
         const range = view.state.selection.main;
         if (range.empty || range.from !== from || range.to !== to) return;
         const epoch = annotationSelectionClearEpoch;
-        const stillSelected = () => view.state.doc === doc && view.state.selection.main.eq(range);
+        const stillSelected = () => view.state.doc === doc && matchesToolSelection(range);
         try {
-            const result = matchesToolSelection(range) && readSourceSelection();
+            const result = stillSelected() && readSourceSelection();
             if (!result?.selection) {
                 if (doc.sliceString(from, to).trim()) onAnnotationActionError?.('annotation.toolRetry');
                 clearFinishedAnnotationSelection(epoch, stillSelected);

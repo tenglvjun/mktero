@@ -19,6 +19,7 @@ function setup(t, ranges = null) {
         state: EditorState.create({ doc: line.textContent }),
         posAtDOM: (node, offset) => offset,
         posAtCoords: ({ x }) => Math.round(x / 10),
+        coordsForChar: pos => ({ ...bounds, left: pos * 10, right: pos * 10 + 10, width: 10 }),
         focus() {},
         dispatch(spec) { this.state = this.state.update(spec).state; },
     };
@@ -115,6 +116,45 @@ test('suppresses the mouse events of a drag but preserves taps and keyboard clic
     send('pointerdown', 80);
     send('pointerup', 80);
     assert.equal(mouse('click'), true);
+});
+
+test('rejects presses and releases in the empty space after a short line', t => {
+    const { view, send, controller, commits } = setup(t);
+    view.coordsForChar = () => ({ left: 0, right: 40, top: 0, bottom: 24, width: 40, height: 24 });
+    assert.ok(send('pointerdown', 80).defaultPrevented);
+    assert.equal(controller.isActive(), false);
+    send('pointerdown', 10);
+    send('pointerup', 80);
+    assert.deepEqual(commits, []);
+});
+
+test('a translated line crossed between frames cancels the entire gesture', t => {
+    const { line, send, commits, rejected } = setup(t, [{ from: 0, to: 5 }]);
+    send('pointerdown', 10);
+    line.classList.add('cm-mktero-translation-line');
+    send('pointermove', 90);
+    line.classList.remove('cm-mktero-translation-line');
+    send('pointermove', 40);
+    send('pointerup', 40);
+    assert.equal(commits.length, 0);
+    assert.equal(rejected.length, 1);
+});
+
+test('destroys an unloading reader without dispatching or leaving listeners', t => {
+    const { view, send, controller } = setup(t);
+    const win = view.contentDOM.ownerDocument.defaultView;
+    let paint;
+    win.requestAnimationFrame = fn => { paint = fn; return 1; };
+    send('pointerdown', 10);
+    send('pointermove', 50);
+    paint();
+    send('pointermove', 70);
+    win.cancelAnimationFrame = () => { throw new Error('window unloaded'); };
+    view.dispatch = () => assert.fail('dispatched to a destroyed editor');
+    controller.destroy();
+    paint();
+    send('pointerdown', 10);
+    assert.equal(controller.isActive(), false);
 });
 
 test('rejects a range crossing the translation between two originals', t => {

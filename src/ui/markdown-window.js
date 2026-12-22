@@ -4115,6 +4115,21 @@ class MarkdownTabView {
         this.listen(this.elements.readerFontOptions, 'keydown', event => {
             this.handleReaderFontOptionKeydown(event);
         });
+        const exitAnnotationTool = event => {
+            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing
+                || !this.annotationTool || this.printPreview || this.hasOpenReaderMenu()
+                || this.documentSearchOpen || !this.isMarkdownTabForeground()
+                || this.shortcutBlockedByForeignFocus(event)
+                || this.elements.editorHost.querySelector('[aria-modal="true"]')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.setAnnotationTool(null);
+        };
+        // The selection popup handles Escape at the document first. Capture
+        // inside the editor before CodeMirror consumes it to collapse a range.
+        this.listen(this.elements.editorHost, 'keydown', event => {
+            if (event.target.closest?.('.cm-content')) exitAnnotationTool(event);
+        }, true);
         this.listen(this.ownerWindow, 'keydown', event => {
             if (event.key === 'Escape' && this.translationLanguagesOpen) {
                 event.preventDefault();
@@ -4162,11 +4177,8 @@ class MarkdownTabView {
                 this.closeDocumentSearch();
                 return;
             }
-            if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing
-                && !this.printPreview && this.annotationTool && this.isMarkdownTabForeground()
-                && !this.hasOpenReaderMenu() && !this.shortcutBlockedByForeignFocus(event)) {
-                event.preventDefault();
-                this.setAnnotationTool(null);
+            if (event.key === 'Escape' && this.annotationTool) {
+                exitAnnotationTool(event);
                 return;
             }
             if (event.key === 'Escape'

@@ -2302,6 +2302,9 @@ test('opens annotation actions only after an intentional hover', () => {
 
     document.elementFromPoint = () => line;
     document.caretPositionFromPoint = () => ({ offsetNode: annotation.firstChild, offset: 0 });
+    EditorView.findFromDOM(line).coordsForChar = () => ({
+        left: 0, top: 0, right: 10, bottom: 20, width: 10, height: 20,
+    });
     const press = new dom.window.PointerEvent('pointerdown', {
         pointerType: 'mouse', isPrimary: true, pointerId: 1, button: 0, bubbles: true, cancelable: true,
     });

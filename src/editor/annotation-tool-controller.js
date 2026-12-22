@@ -1,4 +1,5 @@
 import { isPDFTextAnnotationType } from '../core/pdf-annotation.js';
+import { pointerTouchesRect } from './inline-rendering.js';
 import {
     elementAtPointer,
     resolvePointerSelectionPoint,
@@ -41,8 +42,15 @@ export function createAnnotationToolController({
         // Captured events target the capturing element even outside the reader.
         const hit = elementAtPointer(view, event);
         if (!hit || hit.closest(INTERACTIVE)) return null;
-        const line = hit.closest('.cm-line');
-        return line?.textContent.trim() ? line : null;
+        return hit.closest('.cm-line');
+    }
+
+    // A caret lookup snaps the empty part of a short line to its last character.
+    // Check both neighbors of the caret so either edge of a wrapped line works.
+    function touchesText(event, pos) {
+        const tolerance = event.pointerType === 'touch' ? 6 : 3;
+        return [pos, pos - 1].some(index => index >= 0 && index < view.state.doc.length
+            && pointerTouchesRect(event, view.coordsForChar(index), tolerance));
     }
 
     function begin(event) {
@@ -54,6 +62,11 @@ export function createAnnotationToolController({
         const start = resolvePointerSelectionPoint(view, event);
         if (!start || !withinSource(getSourceRanges(), start.pos, start.pos)) return;
         event.preventDefault();
+        if (!touchesText(event, start.pos)) {
+            // Don't let a compatibility mouse drag open the ordinary popup.
+            cancelledPointer = event.pointerId;
+            return;
+        }
         drag = {
             pointerId: event.pointerId, pointerType: event.pointerType,
             x: event.clientX, y: event.clientY, threshold: event.pointerType === 'touch' ? 6 : 3,
@@ -63,10 +76,17 @@ export function createAnnotationToolController({
     }
 
     function stop() {
-        if (frame !== null) win.cancelAnimationFrame(frame);
-        frame = null;
         const current = drag;
         drag = null;
+        if (frame !== null) {
+            try {
+                win.cancelAnimationFrame(frame);
+            }
+            catch {
+                // An unloading window can already deny frame access.
+            }
+            frame = null;
+        }
         try {
             if (content.hasPointerCapture?.(current.pointerId)) {
                 content.releasePointerCapture(current.pointerId);
@@ -115,6 +135,7 @@ export function createAnnotationToolController({
             onInvalidRange();
             return false;
         }
+        if (event.type === 'pointerup' && !touchesText(event, point.pos)) return false;
         const selection = selectionFromPointer({
             startPos: drag.anchor, head: point.pos, assoc: point.assoc,
         });
@@ -127,6 +148,12 @@ export function createAnnotationToolController({
 
     function move(event) {
         if (drag?.pointerId !== event.pointerId) return;
+        // A pointer can enter and leave a translation within one paint frame.
+        if (getSourceRanges() && elementAtPointer(view, event)?.closest(TRANSLATED_LINE)) {
+            cancel();
+            onInvalidRange();
+            return;
+        }
         drag.latest = event;
         if (frame !== null) return;
         frame = win.requestAnimationFrame(() => {
@@ -170,7 +197,9 @@ export function createAnnotationToolController({
     }
 
     function consumes(event) {
-        if (event.type === 'pointerdown') return drag?.pointerId === event.pointerId;
+        if (event.type === 'pointerdown') {
+            return drag?.pointerId === event.pointerId || cancelledPointer === event.pointerId;
+        }
         if (drag) return event.button === 0;
         return Boolean(release) && event.button === 0
             && event.timeStamp - release.time < COMPATIBILITY_EVENT_MS
@@ -211,7 +240,7 @@ export function createAnnotationToolController({
         consumes,
         cancel,
         destroy() {
-            cancel();
+            if (drag) stop();
             release = null;
             for (const [target, type, handler, capture = true] of listeners) {
                 target.removeEventListener(type, handler, capture);

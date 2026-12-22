@@ -903,9 +903,41 @@ async function checkAnnotationTools(page, useTouch) {
         assert.deepEqual((await read()).rows, before.rows);
         await cdp.detach();
     }
+    if (useTouch) {
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('[data-annotation-tool-button][aria-pressed="true"]').count(), 0);
+        return;
+    }
+
+    // Escape must reach the tool before CodeMirror collapses its selection.
+    const initial = await read();
+    const heading = await textRect(page, 'Pairwise precedence', { center: true });
+    const ends = await page.evaluate(() => {
+        const root = window.__mkteroPreview.view.host.shadowRoot;
+        const lines = [...root.querySelectorAll('.cm-line')];
+        return ['2. Method', 'Pairwise precedence'].map(text => {
+            const line = lines.find(element => element.textContent.includes(text));
+            const bounds = line.getBoundingClientRect();
+            return [bounds.right - 8, bounds.top + bounds.height * 0.65];
+        });
+    });
+    await page.mouse.move(...ends[0]);
+    await page.mouse.down();
+    await page.mouse.move(...ends[1], { steps: 6 });
+    await page.mouse.up();
+    assert.deepEqual((await read()).rows, initial.rows);
+    assert.equal((await read()).popup, false);
+    await page.mouse.move(heading.x0, heading.y0);
+    await page.mouse.down();
+    await page.mouse.move(heading.x1, heading.y1, { steps: 6 });
+    await page.waitForFunction(() => {
+        const root = window.__mkteroPreview.view.host.shadowRoot;
+        return String(root.getSelection?.() || document.getSelection()).includes('Pairwise precedence');
+    }, null, { timeout: 2000 });
     await page.keyboard.press('Escape');
+    await page.mouse.up();
     assert.equal(await page.locator('[data-annotation-tool-button][aria-pressed="true"]').count(), 0);
-    if (useTouch) return;
+    assert.deepEqual((await read()).rows, initial.rows);
 
     await page.evaluate(() => window.__mkteroPreview.model.onSetTranslationView('compare'));
     await page.locator('[data-annotation-tool-button="highlight"]').click();
