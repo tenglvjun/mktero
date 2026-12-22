@@ -3513,3 +3513,255 @@ function createCompatibleCacheService(cached) {
     });
     return { service, cacheErrors };
 }
+
+function scopeFixture() {
+    const sent = [];
+    const records = new Map();
+    const settings = { ...SETTINGS, streaming: false };
+    const service = new MarkdownTranslationService({
+        getSettings: () => settings,
+        createCacheKey: async input => createHash('sha256').update(input).digest('hex'),
+        cache: {
+            getTranslation: async (key, id) => structuredClone(records.get(id) ?? null),
+            putTranslation: async (key, id, value) => records.set(id, structuredClone(value)),
+        },
+        aiGateway: {
+            async generateText({ messages }) {
+                const payload = messages[1].content;
+                sent.push(...requestSources(parseTranslationRequest(payload)));
+                return { text: translateBatchRequest(payload, text => text.replace('Method', '方法')) };
+            },
+        },
+    });
+    return { service, sent, settings };
+}
+
+test('child, parent, repeat and finish send 3, 3, 0 and 18 entries', async () => {
+    const { PAPER_MARKDOWN: markdown } = await import('../preview/fixture/paper.js');
+    const { service, sent, settings } = scopeFixture();
+    const doc = { documentKey: 'a'.repeat(64), markdown };
+    const section = (start, end) => ({
+        type: 'section', documentKey: doc.documentKey, sourceMarkdown: markdown,
+        from: markdown.indexOf(start), to: markdown.indexOf(end),
+    });
+    const child = section('### 2.1', '### 2.2');
+    const parent = section('## 2. Method', '## 3. Experiments');
+    const first = await service.translateDocument({ ...doc, scope: child });
+    assert.equal(sent.length, 3);
+    assert.equal(first.completedBlocks, 3);
+    assert.equal(first.untranslatedBlockIDs.length, 21);
+    assert.deepEqual(first.failedBlocks, []);
+    assert.equal(first.partial, true);
+    assert.doesNotMatch(JSON.stringify(sent), /Abstract|Experiments|Constrained decoding/);
+    const reopened = await service.getCachedDocumentTranslation(doc);
+    assert.equal(reopened.completedBlocks, 3);
+    const second = await service.translateDocument({ ...doc, scope: parent });
+    assert.equal(sent.length, 6);
+    assert.equal(second.completedBlocks, 6);
+    assert.deepEqual(second.pendingBlockIDs ?? [], []);
+    await service.translateDocument({ ...doc, scope: parent });
+    assert.equal(sent.length, 6);
+    const full = await service.translateDocument(doc);
+    assert.equal(sent.length, 24);
+    assert.equal(full.partial, false);
+    assert.equal(full.completedBlocks, 24);
+    settings.model = 'other-model';
+    await service.translateDocument({ ...doc, scope: child, existingTranslation: full });
+    assert.equal(sent.length, 27);
+    for (const scope of [null, {}, { ...child, from: -1 }, { ...child, sourceMarkdown: 'old' }]) {
+        await assert.rejects(service.translateDocument({ ...doc, scope }), { code: 'AI_INVALID_REQUEST' });
+    }
+    assert.equal(sent.length, 27);
+});
+
+test('a scoped failure and its retries never reach the next section', async () => {
+    const { service, sent } = scopeFixture();
+    const markdown = '## Alpha\n\nOne.\n\n## Secret\n\nOutside.';
+    const documentKey = 'a'.repeat(64);
+    const scope = {
+        type: 'section', documentKey, sourceMarkdown: markdown,
+        from: 0, to: markdown.indexOf('## Secret'),
+    };
+    service.aiGateway.generateText = async ({ messages }) => {
+        sent.push(messages[1].content);
+        return { text: '[]' };
+    };
+    const result = await service.translateDocument({ markdown, documentKey, scope });
+    assert.ok(sent.length > 1);
+    assert.doesNotMatch(sent.join(''), /Secret|Outside/);
+    assert.equal(result.failedBlocks.length, 2);
+    assert.equal(result.untranslatedBlockIDs.length, 2);
+});
+
+test('a correction moves the ids of unrequested content without expanding retry', async () => {
+    const { service } = scopeFixture();
+    const markdown = '## Alpha\n\nOne.\n\n## Beta\n\nTwo.';
+    const documentKey = 'a'.repeat(64);
+    const scope = {
+        type: 'section', documentKey, sourceMarkdown: markdown,
+        from: 0, to: markdown.indexOf('## Beta'),
+    };
+    const existingTranslation = await service.translateDocument({ markdown, documentKey, scope });
+    const edited = markdown.replace('One.', 'One changed.');
+    const result = await service.reconcileDocumentTranslation({ documentKey, markdown: edited, existingTranslation });
+    const ids = collectMarkdownTranslationBlocks(edited).map(item => item.id);
+    assert.deepEqual(result.untranslatedBlockIDs, ids.slice(2));
+    assert.deepEqual(result.pendingBlockIDs, [ids[1]]);
+});
+
+test('two readers of the same PDF pay for a shared range once', async () => {
+    const { service, sent } = scopeFixture();
+    const markdown = '## First\n\nOne.\n\n## Second\n\nTwo.';
+    const documentKey = 'c'.repeat(64);
+    const scope = {
+        type: 'section', sourceMarkdown: markdown, documentKey,
+        from: 0, to: markdown.indexOf('## Second'),
+    };
+    const run = () => service.translateDocument({ documentKey, markdown, scope });
+    await Promise.all([run(), run()]);
+    assert.equal(sent.length, 2);
+});
+
+test('a small section can be bounded independently of a long paper', async () => {
+    const { service, sent } = scopeFixture();
+    const tail = Array.from({ length: 2000 }, (_, i) => 'Body paragraph ' + i + '.');
+    const markdown = ['## Abstract', 'Summary.', '## Body', ...tail].join('\n\n');
+    const documentKey = 'e'.repeat(64);
+    const scope = {
+        type: 'section', documentKey, sourceMarkdown: markdown,
+        from: 0, to: markdown.indexOf('## Body'),
+    };
+    await assert.rejects(service.translateDocument({ markdown, documentKey }), { code: 'AI_INPUT_TOO_LARGE' });
+    const result = await service.translateDocument({ markdown, documentKey, scope });
+    assert.equal(sent.length, 2);
+    assert.equal(result.totalBlocks, 2003);
+    assert.equal(result.completedBlocks, 2);
+});
+
+test('scoped retries retain good translations and report only transient failures', async () => {
+    const { service, sent } = scopeFixture();
+    const markdown = '## Method\n\nProcedure.\n\n## End\n\nOutside.';
+    const documentKey = 'f'.repeat(64);
+    const scope = {
+        type: 'section', documentKey, sourceMarkdown: markdown,
+        from: 0, to: markdown.indexOf('## End'),
+    };
+    const doc = { documentKey, markdown };
+    const complete = await service.translateDocument(doc);
+    const format = await service.prepareTranslationAttachment(doc);
+    assert.ok(format.encode(complete));
+    service.aiGateway.generateText = async () => ({ text: '[]' });
+    const result = await service.translateDocument({ ...doc, scope, forceRetranslate: true });
+    assert.equal(result.translatedMarkdown, complete.translatedMarkdown);
+    assert.equal(result.attemptFailures.length, 2);
+    assert.deepEqual(result.failedBlocks, []);
+    assert.equal(result.partial, false);
+    assert.equal(sent.length, 4);
+    assert.equal((await service.getCachedDocumentTranslation(doc)).attemptFailures, undefined);
+});
+
+test('unsaved section progress is reusable in the same tab', async () => {
+    const { service, sent } = scopeFixture();
+    const markdown = '## Method\n\nProcedure.\n\n## End\n\nOutside.';
+    const doc = { documentKey: '9'.repeat(64), markdown };
+    const scope = {
+        type: 'section', documentKey: doc.documentKey, sourceMarkdown: markdown,
+        from: 0, to: markdown.indexOf('## End'),
+    };
+    service.cache.putTranslation = async () => { throw new Error('disk full'); };
+    const partial = await service.translateDocument({ ...doc, scope });
+    assert.equal(partial.cacheWriteFailed, true);
+    assert.equal((await service.prepareTranslationAttachment(doc)).encode(partial), null);
+    const full = await service.translateDocument({ ...doc, existingTranslation: partial });
+    assert.equal(full.completedBlocks, 4);
+    assert.equal(sent.length, 4);
+});
+
+test('the local scope limit is 5,000 blocks and one section can request up to 2,000', async () => {
+    const { service, sent } = scopeFixture();
+    const documentKey = 'a'.repeat(64);
+    const tail = Array.from({ length: 4997 }, (_, i) => 'Paragraph ' + i + '.');
+    const markdown = ['## First', 'Summary.', '## Rest', ...tail].join('\n\n');
+    const scope = {
+        type: 'section', documentKey, sourceMarkdown: markdown,
+        from: 0, to: markdown.indexOf('## Rest'),
+    };
+    const doc = { markdown, documentKey };
+    const result = await service.translateDocument({ ...doc, scope });
+    assert.equal(result.totalBlocks, 5000);
+    assert.equal((await service.getCachedDocumentTranslation(doc)).completedBlocks, 2);
+    assert.equal(await service.prepareTranslationAttachment(doc), null);
+    await assert.rejects(service.translateDocument({ ...doc,
+        scope: { ...scope, from: scope.to, to: markdown.length },
+    }), { code: 'AI_INPUT_TOO_LARGE' });
+    const larger = markdown + '\n\nMore.';
+    await assert.rejects(service.translateDocument({ documentKey, markdown: larger,
+        scope: { ...scope, sourceMarkdown: larger },
+    }), { code: 'AI_INPUT_TOO_LARGE' });
+    assert.equal(sent.length, 2);
+});
+
+test('unrequested captions and tables stay original once, including after an edit', async () => {
+    const { service, sent } = scopeFixture();
+    const markdown = '## Method\n\nProcedure.\n\n## Results\n\n![Figure 1. Blue dial.](images/dial.png)'
+        + '\n\n| Metric | Score |\n| --- | --- |\n| Height | 4 |';
+    const documentKey = 'a'.repeat(64);
+    const scope = {
+        type: 'section', documentKey, sourceMarkdown: markdown,
+        from: 0, to: markdown.indexOf('## Results'),
+    };
+    const existingTranslation = await service.translateDocument({ documentKey, markdown, scope });
+    assert.equal(sent.length, 2);
+    assert.doesNotMatch(JSON.stringify(sent), /Results|dial|Score/);
+    assert.ok(existingTranslation.comparisonMarkdown.endsWith(markdown.slice(scope.to)));
+    assert.equal(existingTranslation.comparisonMarkdown.split('dial.png').length, 2);
+    const result = await service.reconcileDocumentTranslation({
+        documentKey, markdown: markdown.replace('Blue', 'Red'), existingTranslation,
+    });
+    assert.deepEqual(result.failedBlocks, []);
+    assert.deepEqual(result.pendingBlockIDs, []);
+    assert.equal(result.completedBlocks, 2);
+});
+
+test('editing a duplicate in an untouched section never offers a paid retry', async () => {
+    const { service } = scopeFixture();
+    const markdown = '## Alpha\n\nOne.\n\n## Beta\n\nRepeat.\n\nRepeat.';
+    const documentKey = 'b'.repeat(64);
+    const existingTranslation = await service.translateDocument({
+        markdown, documentKey,
+        scope: {
+            type: 'section', documentKey, sourceMarkdown: markdown,
+            from: 0, to: markdown.indexOf('## Beta'),
+        },
+    });
+    const result = await service.reconcileDocumentTranslation({
+        documentKey, markdown: markdown.replace('Repeat.', 'Changed.'), existingTranslation,
+    });
+    assert.deepEqual(result.failedBlocks, []);
+    assert.deepEqual(result.pendingBlockIDs, []);
+    assert.equal(result.untranslatedBlockIDs.length, 3);
+});
+
+test('an explicit section retry on a synced translation preserves the other sections', async () => {
+    const { service, sent, settings } = scopeFixture();
+    const markdown = '## Method\n\nProcedure.\n\n## End\n\nDifferent Method.';
+    const documentKey = 'b'.repeat(64);
+    const doc = { markdown, documentKey };
+    const format = await service.prepareTranslationAttachment(doc);
+    const full = await service.translateDocument(doc);
+    const synced = format.decode(format.encode(full), settings.targetLanguage);
+    settings.model = 'another-model';
+    const result = await service.translateDocument({
+        ...doc, forceRetranslate: true, existingTranslation: synced,
+        scope: {
+            type: 'section', documentKey, sourceMarkdown: markdown,
+            from: 0, to: markdown.indexOf('## End'),
+        },
+    });
+    assert.equal(sent.length, 6);
+    assert.equal(result.completedBlocks, 4);
+    assert.match(result.translatedMarkdown, /Different 方法/);
+    assert.ok(format.encode(result));
+    // The local provider record can only claim blocks that provider translated.
+    assert.equal((await service.getCachedDocumentTranslation(doc)).completedBlocks, 2);
+});
