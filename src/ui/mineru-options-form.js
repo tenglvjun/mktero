@@ -1,39 +1,46 @@
 import { directMinerUProfile, MINERU_LANGUAGES, MINERU_OCR_MODES } from '../mineru/direct-profile.js';
 import { MINERU_CLOUD_MODEL_VERSIONS } from '../mineru/parser-profile.js';
 
-export function mountMinerUOptions({ document, parent, value, includeModel = false, t, onChange }) {
+const selectOptions = {
+    modelVersion: { values: MINERU_CLOUD_MODEL_VERSIONS, prefix: 'preferences.conversion.mineruCloudModel.' },
+    language: { values: MINERU_LANGUAGES, prefix: 'mineruOptions.language.' },
+    ocrMode: { values: MINERU_OCR_MODES, prefix: 'mineruOptions.mode.' },
+};
+
+export function populateMinerUSelect(select, name, t) {
+    const { values, prefix } = selectOptions[name];
+    select.replaceChildren();
+    for (const code of values) {
+        const option = select.ownerDocument.createElementNS('http://www.w3.org/1999/xhtml', 'option');
+        option.value = code;
+        option.textContent = t(prefix + code);
+        select.appendChild(option);
+    }
+}
+
+export function mountMinerUOptions({ document, parent, value, t, onChange }) {
     const controls = {};
     const element = tag => document.createElementNS('http://www.w3.org/1999/xhtml', tag);
 
-    function field(name, labelKey, options, prefix) {
+    function field(name, labelKey) {
         const label = element('label');
         const caption = element('span');
         caption.textContent = t(labelKey);
-        const input = element(options ? 'select' : 'input');
+        const input = element(name === 'isOCR' ? 'input' : 'select');
         input.setAttribute('data-field', name);
-        if (options) {
-            for (const code of options) {
-                const option = element('option');
-                option.value = code;
-                option.textContent = t(prefix + code);
-                input.appendChild(option);
-            }
-        }
-        else input.type = 'checkbox';
+        if (name === 'isOCR') input.type = 'checkbox';
+        else populateMinerUSelect(input, name, t);
         label.append(caption, input);
         parent.appendChild(label);
         controls[name] = input;
     }
 
     if (value.endpoint === 'local') {
-        field('ocrMode', 'mineruOptions.mode', MINERU_OCR_MODES, 'mineruOptions.mode.');
+        field('ocrMode', 'mineruOptions.mode');
     }
     else {
-        if (includeModel) {
-            field('modelVersion', 'preferences.conversion.mineruCloudModelLabel',
-                MINERU_CLOUD_MODEL_VERSIONS, 'preferences.conversion.mineruCloudModel.');
-        }
-        field('language', 'mineruOptions.language', MINERU_LANGUAGES, 'mineruOptions.language.');
+        field('modelVersion', 'preferences.conversion.mineruCloudModelLabel');
+        field('language', 'mineruOptions.language');
         field('isOCR', 'mineruOptions.isOCR');
     }
 
@@ -43,7 +50,7 @@ export function mountMinerUOptions({ document, parent, value, includeModel = fal
         }
         return directMinerUProfile({
             endpoint: 'cloud',
-            modelVersion: includeModel ? controls.modelVersion.value : value.modelVersion,
+            modelVersion: controls.modelVersion.value,
             language: controls.language.value,
             isOCR: controls.isOCR.checked,
         }).options;

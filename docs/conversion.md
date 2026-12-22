@@ -33,7 +33,7 @@ Corrections belong to the parser identity that produced the reading. A hosted `P
 
 ## MinerU cloud parsing model
 
-With your own MinerU cloud key, choose `VLM` (default) or `Pipeline` in `Settings → Mktero → Parsing model`. Expand `Advanced parsing options` to choose a recognition language and enable or disable OCR. A self-hosted MinerU 4.0 V1 service offers `Automatic`, `Use PDF text layer` and `Force OCR`. The hosted Mktero service selects its own model.
+With your own MinerU cloud key, choose `VLM` (default) or `Pipeline` in `Settings → Mktero → Conversion → Parsing model`. Use the next two rows to choose a recognition language and enable or disable OCR. A self-hosted MinerU 4.0 V1 service offers `Automatic`, `Use PDF text layer` and `Force OCR`. The hosted Mktero service selects its own model.
 
 ### Adjust one PDF
 

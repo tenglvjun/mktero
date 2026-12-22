@@ -117,9 +117,11 @@ test('ships conversion, AI, cache preferences, and localized Markdown UI assets'
     assert.match(pane, /<html:option value="pipeline" data-i18n="preferences\.conversion\.mineruCloudModel\.pipeline"><\/html:option>/);
     assert.match(pane, /data-i18n="preferences\.conversion\.mineruCloudModelLabel"/);
     assert.match(pane, /data-i18n="preferences\.conversion\.mineruCloudModelHelp"/);
-    assert.match(script, /getMinerUCloudModelVersion/);
+    assert.match(pane, /preference="extensions\.mktero\.mineruCloudLanguage"/);
+    assert.match(pane, /preference="extensions\.mktero\.mineruCloudIsOCR"/);
+    assert.match(pane, /preference="extensions\.mktero\.mineruLocalOCRMode"/);
+    assert.match(script, /getMinerUDefaults/);
     assert.match(script, /normalizeMinerUCloudModelVersion/);
-    assert.match(script, /MINERU_CLOUD_MODEL_VERSION_PREF/);
     assert.equal((pane.match(/id="mktero-api-key"/g) || []).length, 1);
     assert.doesNotMatch(pane, /mktero-mineru-api-key|mktero-mistral-api-key/);
     assert.match(pane, /data-i18n="preferences\.conversion\.apiKeyLabel"/);
@@ -258,9 +260,9 @@ test('ships responsive settings cards and a cache switch', async () => {
     ]);
 
     assert.match(pane, /class="mktero-settings-card"/);
-    assert.equal((pane.match(/class="mktero-switch-input"/g) || []).length, 6);
-    assert.equal((pane.match(/class="mktero-switch" aria-hidden="true"/g) || []).length, 6);
-    assert.equal((pane.match(/role="switch"/g) || []).length, 6);
+    assert.equal((pane.match(/class="mktero-switch-input"/g) || []).length, 7);
+    assert.equal((pane.match(/class="mktero-switch" aria-hidden="true"/g) || []).length, 7);
+    assert.equal((pane.match(/role="switch"/g) || []).length, 7);
     assert.match(pane, /data-i18n="preferences\.ai\.autoTranslateSelectionLabel"/);
     assert.match(pane, /data-i18n="preferences\.ai\.autoTranslateSelectionHelp"/);
     assert.match(pane, /id="mktero-ai-streaming"/);
@@ -366,13 +368,13 @@ test('keeps preference fields in an aligned responsive grid layout', async () =>
         (pane.match(
             /class="mktero-setting-row mktero-(?:field|reader-font)-row[^\"]*"/g
         ) || []).length,
-        23
+        25
     );
     assert.equal(
         (pane.match(
             /<html:div class="mktero-field-control(?: [^"]+)?">/g
         ) || []).length,
-        16
+        18
     );
 });
 
@@ -395,6 +397,10 @@ test('keeps right-side preference controls aligned at one width without native s
     assert.match(
         styles,
         /\.mktero-field-control-compact,\s*\.mktero-field-control-numeric\s*\{[\s\S]*?width:\s*var\(--mktero-control-width\)/s
+    );
+    assert.match(
+        styles,
+        /#mktero-conversion-section \.mktero-field-control input,\s*#mktero-conversion-section \.mktero-field-control select\s*\{\s*margin:\s*0;/
     );
     assert.match(
         styles,

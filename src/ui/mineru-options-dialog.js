@@ -36,7 +36,7 @@ export function createParsingOptionsDialog({ document, parent, t }) {
         source.append(element('span', '', t('mineruOptions.source')), scope);
         const fields = element('div');
         const form = mountMinerUOptions({
-            document, parent: fields, t, value: state.selected ?? state.defaults, includeModel: true,
+            document, parent: fields, t, value: state.selected ?? state.defaults,
             onChange() { fixed.selected = true; },
         });
         scope.addEventListener('change', () => {

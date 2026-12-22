@@ -78,8 +78,9 @@ and parser profile.
    `Pipeline` for MinerU cloud operations; each operation fixes it when it starts,
    so a change applies to later operations only. The hosted Mktero service picks
    its model on the server, so that setting does not apply to it.
-   Use `Advanced parsing options` for cloud recognition language and OCR or
-   self-hosted OCR mode. Choose `⋯ → Adjust parsing for this PDF…` to try
+   In `Conversion`, choose `Recognition language` and `Enable OCR` for MinerU
+   cloud or `Text recognition` for a self-hosted service.
+   Choose `⋯ → Adjust parsing for this PDF…` to try
    another setting on one paper. [Parsing settings](./docs/conversion.md#mineru-cloud-parsing-model)
 3. Open a PDF and click the Mktero toolbar icon, or right-click it and choose `Read as Markdown with Mktero`.
 4. Follow the conversion progress, then read with the outline, find, previews, and source links. A valid cache skips remote conversion.

@@ -14,9 +14,9 @@ Open `Settings -> Mktero` after installation. This page covers every setting and
 | Conversion provider | When using your own API | Select MinerU or Mistral OCR 4.1 |
 | MinerU service | MinerU only | Choose MinerU cloud or a self-hosted MinerU 4.0 V1 service |
 | Parsing model | MinerU cloud only | Choose `VLM` (default) or `Pipeline` for direct MinerU cloud operations; each operation fixes it when it starts. The hosted Mktero service chooses its own model, and a self-hosted MinerU service is unaffected |
-| Advanced parsing options → Recognition language | MinerU cloud | Choose one of 16 language packs. The default `ch` covers Chinese and English. Translation language is separate. |
-| Advanced parsing options → Enable OCR | MinerU cloud | On by default. Sends the selected boolean with each file. |
-| Advanced parsing options → Text recognition | Self-hosted MinerU 4.0 V1 | Automatic (`auto`, default), Use PDF text layer (`txt`), or Force OCR (`ocr`). Try Force OCR if the text layer is garbled. |
+| Recognition language | MinerU cloud | Choose one of 16 language packs. The default `ch` covers Chinese and English. Translation language is separate. |
+| Enable OCR | MinerU cloud | On by default. Sends the selected boolean with each file. |
+| Text recognition | Self-hosted MinerU 4.0 V1 | Automatic (`auto`, default), Use PDF text layer (`txt`), or Force OCR (`ocr`). Try Force OCR if the text layer is garbled. |
 | Local service address | Local MinerU only | Service origin, default `http://127.0.0.1:8000`. HTTP is limited to loopback and private-network addresses |
 | API key | For a cloud cache miss | Enter the MinerU cloud or Mistral key. The field is hidden for a local MinerU service |
 
@@ -62,7 +62,7 @@ Clearing the local cache asks for confirmation.
 
 If MinerU cloud returns `HTTP 401` or `token expired`, update the MinerU API key in `Settings -> Mktero`. Get a new key from [MinerU's official API key management page](https://mineru.net/apiManage/token). Signing in again in your browser does not update the key saved in the plugin.
 
-Use `Reset to defaults` in `Advanced parsing options` to restore the selected service’s parsing settings, including the cloud model when on cloud. Each operation captures its settings before opening the file. A per-PDF choice takes precedence until you select `Use default settings` for that paper. See [MinerU cloud parsing model](./conversion.md#mineru-cloud-parsing-model) for cache and task recovery.
+Under `Parsing defaults`, click `Reset to defaults` to restore the selected service’s parsing settings, including the cloud model when on cloud. Each operation captures its settings before opening the file. A per-PDF choice takes precedence until you select `Use default settings` for that paper. See [MinerU cloud parsing model](./conversion.md#mineru-cloud-parsing-model) for cache and task recovery.
 
 The converters handle cancellation and resuming differently:
 

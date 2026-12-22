@@ -69,7 +69,7 @@ Mktero 是适用于 Zotero 7、8、9 和 10 的无需重启扩展，将 PDF 中�
 1. 从 [GitHub Releases](https://github.com/tenglvjun/mktero/releases/latest) 下载最新的 `mktero-<version>.xpi`，安装到 Zotero。
 2. 打开 `设置 -> Mktero`，登录、注册账号，或选择自备的转换服务。
    使用自己的 MinerU 云端密钥时，`解析模型`可为 MinerU 云端操作选择 `VLM`（默认）或 `Pipeline`；每次操作开始时即固定，之后的修改只影响后续操作。Mktero 托管转换由服务端决定模型，该设置不作用于它。
-   在`高级解析选项`中选择云端识别语言、OCR 开关或自部署文字识别方式。单篇调整见阅读器的`⋯ → 调整这篇的解析设置…`。[解析设置](./docs/conversion.zh-CN.md#mineru-云端解析模型)
+   在`转换`页，云端可设置`识别语言`和`启用 OCR`，自部署可选择`文字识别方式`。单篇调整见阅读器的`⋯ → 调整这篇的解析设置…`。[解析设置](./docs/conversion.zh-CN.md#mineru-云端解析模型)
 3. 打开 PDF 并点击阅读器工具栏的 Mktero 图标，或右键 PDF，选择`使用 Mktero 阅读 Markdown`。
 4. 等待转换完成后，用目录、查找、预览和来源链接阅读。命中有效缓存时会跳过远程转换。
 

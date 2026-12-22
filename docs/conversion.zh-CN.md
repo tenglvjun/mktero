@@ -33,7 +33,7 @@
 
 ## MinerU 云端解析模型
 
-使用自己的 MinerU 云端密钥时，在`设置 → Mktero → 解析模型`选择 `VLM`（默认）或 `Pipeline`。展开`高级解析选项`可选择识别语言和 OCR 开关。自部署 MinerU 4.0 V1 提供自动判断、使用 PDF 文字层、强制 OCR 三种模式。Mktero 托管转换由服务端选择模型。
+使用自己的 MinerU 云端密钥时，在`设置 → Mktero → 转换 → 解析模型`选择 `VLM`（默认）或 `Pipeline`。下方两行可选择`识别语言`和切换`启用 OCR`。自部署 MinerU 4.0 V1 提供自动判断、使用 PDF 文字层、强制 OCR 三种模式。Mktero 托管转换由服务端选择模型。
 
 ### 调整单篇 PDF
 
