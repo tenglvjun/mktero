@@ -76,7 +76,7 @@ export function registerItemContextMenu({
             ? (action, targets) => onExport(action, exportTargets(targets))
             : null,
         translate,
-        targets: () => exportPDFTargets(zotero, window, onExport, hasMarkdown),
+        targets: onVerified => exportPDFTargets(zotero, window, onExport, hasMarkdown, onVerified),
         onError,
     });
 
@@ -189,8 +189,11 @@ function createExportSubmenu({
         return { action, item, handleCommand, labelKey: actionLabelKey };
     });
 
+    const refresh = () => {
+        if (element.isConnected && element.hidden && element.parentNode?.state !== 'closed') sync();
+    };
     const sync = () => {
-        const current = targets();
+        const current = targets(refresh);
         element.hidden = !current?.length;
         element.setAttribute('label', translate(labelKey));
         const available = new Set(current?.length
@@ -220,13 +223,13 @@ function createExportSubmenu({
     };
 }
 
-function exportPDFTargets(zotero, window, onExport, hasMarkdown) {
+function exportPDFTargets(zotero, window, onExport, hasMarkdown, onVerified) {
     if (typeof onExport !== 'function') return null;
     const selectedItems = window?.ZoteroPane?.getSelectedItems?.();
     if (!Array.isArray(selectedItems) || !selectedItems.length) return null;
     const targets = resolvePDFCandidates(zotero, selectedItems);
     if (!targets.length || !targets.some(target => (
-        safeHasMarkdown(hasMarkdown, target.item)
+        safeHasMarkdown(hasMarkdown, target.item, onVerified)
     ))) {
         return null;
     }
@@ -336,12 +339,7 @@ export function registerCollectionContextMenu({
             })
             : null,
         translate,
-        targets: () => collectionExportTargets(
-            zotero,
-            window,
-            onExport,
-            hasMarkdown
-        ),
+        targets: onVerified => collectionExportTargets(zotero, window, onExport, hasMarkdown, onVerified),
         onError,
     });
 
@@ -414,27 +412,22 @@ function exportTargets(targets) {
     }));
 }
 
-function collectionExportTargets(
-    zotero,
-    window,
-    onExport,
-    hasMarkdown
-) {
+function collectionExportTargets(zotero, window, onExport, hasMarkdown, onVerified) {
     if (typeof onExport !== 'function') return null;
     const targets = collectionPDFRecords(zotero, window);
-    if (!targets.some(target => safeHasMarkdown(hasMarkdown, target.item))) {
+    if (!targets.some(target => safeHasMarkdown(hasMarkdown, target.item, onVerified))) {
         return null;
     }
     return targets.map(target => ({
         ...target,
         hasParent: Boolean(target.item?.parentItemID || target.item?.parentID),
-        hasMarkdown: safeHasMarkdown(hasMarkdown, target.item),
+        hasMarkdown: safeHasMarkdown(hasMarkdown, target.item, onVerified),
     }));
 }
 
-function safeHasMarkdown(hasMarkdown, item) {
+function safeHasMarkdown(hasMarkdown, item, onVerified) {
     try {
-        return hasMarkdown?.(item) === true;
+        return hasMarkdown?.(item, { onVerified }) === true;
     }
     catch {
         return false;

@@ -18,13 +18,25 @@ export function createConversionRunRegistry({
     const pendingListeners = new Map();
 
     return {
-        begin({ itemID, owner, forceRefresh = false, operation = 'convert', localOnly = false } = {}) {
+        begin({
+            itemID, owner, forceRefresh = false, operation = 'convert', localOnly = false,
+            mineruChange, reparseTarget,
+        } = {}) {
             validateItemID(itemID);
-            if (!['convert', 'import-llm-cache'].includes(operation)) {
+            if (!['convert', 'import-llm-cache', 'switch-mineru'].includes(operation)) {
                 throw new TypeError('An explicit conversion operation is required');
             }
             if (!owner) throw new TypeError('A conversion owner is required');
+            const switching = operation === 'switch-mineru';
+            if (switching !== Boolean(mineruChange) || (switching && (owner !== 'tab' || forceRefresh || localOnly
+                || !mineruChange.id?.sourceHash || !mineruChange.options?.endpoint))) {
+                throw new TypeError('Invalid MinerU switch');
+            }
             const existing = runs.get(itemID);
+            if (existing && !existing.settled && !existing.controller.signal.aborted
+                && (switching || existing.operation === 'switch-mineru')) {
+                throw Object.assign(new Error('A PDF operation is in progress'), { code: 'MINERU_SWITCH_BUSY' });
+            }
             if (existing && !existing.settled && !existing.controller.signal.aborted
                 && existing.operation !== operation) {
                 throw Object.assign(new Error('The PDF already has an active operation'), {
@@ -72,6 +84,8 @@ export function createConversionRunRegistry({
                     forceRefresh,
                     operation,
                     localOnly,
+                    ...(switching ? { mineruChange } : {}),
+                    ...(reparseTarget ? { reparseTarget } : {}),
                     onProgress(progress, state) {
                         if (entry.settled || entry.controller.signal.aborted) return;
                         const nextState = state || {};

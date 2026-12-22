@@ -3482,7 +3482,7 @@ test('groups document actions by purpose and hides groups with nothing in them',
             [
                 [],
                 ['mktero-correction-toggle', 'mktero-restore-corrections'],
-                ['mktero-reparse', 'mktero-report-problem'],
+                ['mktero-mineru-options', 'mktero-reparse', 'mktero-report-problem'],
             ]
         );
         assert.deepEqual(
@@ -4171,6 +4171,8 @@ test('previews the displayed Markdown and its sidebar before offering save or pr
             'loader-circle'
         );
         const dialog = shadow.querySelector('.mktero-print-preview[open]');
+        view.setReaderTheme('dark');
+        assert.equal(dialog.closest('[data-paper]')?.dataset.paper, 'dark');
         const action = name => dialog.querySelector(`[data-print-preview-action="${name}"]`);
         assert.equal(dialog.querySelector('.mktero-print-preview-message').textContent,
             'Preparing print preview…');
@@ -5019,7 +5021,7 @@ test('selects pure white and a heavier body in the open typography dialog', () =
         assert.equal(white.getAttribute('aria-checked'), 'true');
         assert.equal(white.getAttribute('tabindex'), '0');
         assert.equal(panel.hidden, false);
-        assert.equal(shadow.querySelector('.markdown-workspace').dataset.paper, 'white');
+        assert.equal(shadow.querySelector('.mktero-tab-view').dataset.paper, 'white');
         dispatchKeyboardEvent(white, 'ArrowRight');
         const selected = () => panel.querySelector('[data-reader-theme][aria-checked="true"]');
         assert.equal(selected().dataset.readerTheme, 'snow');
@@ -5155,20 +5157,20 @@ test('shares the resolved theme across the reading surface and both side panels'
         },
     });
     try {
-        const workspace = shadow.querySelector('.markdown-workspace');
+        const tab = shadow.querySelector('.mktero-tab-view');
         const initial = measures;
         for (const selector of ['.markdown-outline', '.markdown-paper', '.markdown-notes']) {
-            assert.equal(shadow.querySelector(selector).closest('[data-paper]'), workspace);
+            assert.equal(shadow.querySelector(selector).closest('[data-paper]'), tab);
         }
-        assert.equal(workspace.dataset.paper, 'white');
-        assert.equal(workspace.dataset.readerScheme, 'light');
+        assert.equal(tab.dataset.paper, 'white');
+        assert.equal(tab.dataset.readerScheme, 'light');
         view.setReaderTheme('auto');
-        assert.equal(workspace.dataset.paper, 'dark');
-        assert.equal(workspace.dataset.readerScheme, 'dark');
+        assert.equal(tab.dataset.paper, 'dark');
+        assert.equal(tab.dataset.readerScheme, 'dark');
         media.matches = false;
         media.dispatchEvent(new document.defaultView.Event('change'));
-        assert.equal(workspace.dataset.paper, 'soft');
-        assert.equal(workspace.dataset.readerScheme, 'light');
+        assert.equal(tab.dataset.paper, 'soft');
+        assert.equal(tab.dataset.readerScheme, 'light');
         assert.equal(view.readerTheme, 'auto');
         assert.equal(measures, initial);
         view.setReaderFontWeight('600');
@@ -5178,7 +5180,7 @@ test('shares the resolved theme across the reading surface and both side panels'
         view.destroy();
         media.matches = true;
         media.dispatchEvent(new document.defaultView.Event('change'));
-        assert.equal(workspace.dataset.paper, 'soft');
+        assert.equal(tab.dataset.paper, 'soft');
     }
     finally {
         document.defaultView.matchMedia = originalMatchMedia;
@@ -13591,4 +13593,97 @@ test('still refuses a translated-side draft that was not resolved to source', as
     );
     assert.equal(created.length, 0);
     view.destroy();
+});
+
+test('adjusting one PDF can be cancelled without a reparse', async () => {
+    const defaults = { endpoint: 'local', ocrMode: 'auto' };
+    const { view, shadow } = createView(createModel({
+        status: 'ready', markdown: '# Paper', sourceKind: 'markdown',
+        onReparse: assert.fail,
+        onParsingOptions: async () => ({
+            state: { endpoint: 'local', defaults, selected: null, serviceLabel: 'Local',
+                currentLabel: 'Auto', hasImport: false, requiresSwitch: false },
+            apply: assert.fail,
+        }),
+    }));
+    shadow.querySelector('#mktero-mineru-options').click();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = shadow.querySelector('[data-mineru-dialog]');
+    assert.equal(panel.getAttribute('role'), 'dialog');
+    const mode = panel.querySelector('[data-field="ocrMode"]');
+    const list = panel.querySelector('#' + mode.getAttribute('aria-controls'));
+    assert.equal(list.querySelectorAll('[role="option"]').length, 3);
+    mode.click();
+    assert.equal(list.hidden, false);
+    dispatchKeyboardEvent(list.firstElementChild, 'Escape');
+    assert.equal(list.hidden, true);
+    assert.equal(panel.querySelector('[data-field="language"]'), null);
+    panel.querySelector('[data-action="cancel"]').click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(shadow.querySelector('[data-mineru-dialog]'), null);
+    view.destroy();
+});
+
+test('per-PDF settings use reader pickers and a switch with reversible draft changes', async t => {
+    const defaults = { endpoint: 'cloud', modelVersion: 'vlm', language: 'ch', isOCR: true };
+    const { view, shadow } = createView(createModel({
+        status: 'ready', markdown: '# Paper', sourceKind: 'markdown',
+        onParsingOptions: async () => ({
+            state: { endpoint: 'cloud', defaults, currentLabel: 'VLM' },
+            apply: assert.fail,
+        }),
+    }));
+    t.after(() => view.destroy());
+    shadow.querySelector('#mktero-mineru-options').click();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = shadow.querySelector('[data-mineru-dialog]');
+    const field = name => panel.querySelector('[data-field="' + name + '"]');
+    const list = input => panel.querySelector('#' + input.getAttribute('aria-controls'));
+    const scope = field('scope');
+    const model = field('modelVersion');
+    const language = field('language');
+    const ocr = field('isOCR');
+    view.setReaderTheme('sepia');
+    assert.equal(ocr.closest('[data-paper]')?.dataset.paper, 'sepia');
+    assert.equal(panel.querySelectorAll('select, input[type="checkbox"]').length, 0);
+    for (const input of [scope, model, language]) {
+        assert.equal(input.className, shadow.querySelector('#mktero-reader-font-family').className);
+        assert.equal(input.getAttribute('aria-haspopup'), 'listbox');
+        assert.ok(input.querySelector('[data-lucide="chevron-down"]'));
+        assert.equal(list(input).hidden, true);
+        const selected = list(input).querySelector('[aria-selected="true"]');
+        assert.equal(selected.textContent, input.textContent);
+        assert.ok(selected.querySelector('[data-lucide="check"]'));
+    }
+    assert.equal(ocr.className, shadow.querySelector('#mktero-source-peek-toggle').className);
+    assert.equal(ocr.getAttribute('aria-pressed'), 'true');
+    assert.equal(scope.value, 'follow');
+    scope.click();
+    model.click();
+    assert.equal(list(scope).hidden, true);
+    assert.equal(list(model).hidden, false);
+    list(model).firstElementChild.click();
+    assert.equal(list(model).hidden, true);
+    assert.equal(scope.value, 'follow');
+    model.click();
+    dispatchKeyboardEvent(list(model).firstElementChild, 'End');
+    assert.equal(list(model).lastElementChild.getAttribute('tabindex'), '0');
+    dispatchKeyboardEvent(list(model).lastElementChild, 'Enter');
+    assert.equal(model.value, 'pipeline');
+    assert.equal(scope.value, 'fixed');
+    dispatchKeyboardEvent(language, 'ArrowDown');
+    assert.equal(list(language).hidden, false);
+    assert.equal(list(language).children.length, 16);
+    list(language).children[3].click();
+    assert.equal(language.value, 'japan');
+    ocr.click();
+    assert.equal(ocr.getAttribute('aria-pressed'), 'false');
+    scope.click();
+    list(scope).firstElementChild.click();
+    assert.equal(scope.value, 'follow');
+    assert.equal(language.value, 'ch');
+    assert.equal(ocr.getAttribute('aria-pressed'), 'true');
+    assert.equal(model.value, 'vlm');
+    dispatchKeyboardEvent(scope, 'Escape');
+    assert.equal(shadow.querySelector('[data-mineru-dialog]'), null);
 });

@@ -6,7 +6,7 @@ import {
 } from '../config/account-preferences.js';
 import {
     getConversionProvider,
-    observeConversionProfile,
+    observeConversionProvider,
 } from '../config/conversion-preferences.js';
 
 export function createHostedConversionScope({ zotero, onChange = () => {} } = {}) {
@@ -33,7 +33,7 @@ export function createHostedConversionScope({ zotero, onChange = () => {} } = {}
     };
 
     const stopAccountObserver = observeAccountSession(zotero, refresh);
-    const stopConversionObserver = observeConversionProfile(zotero, refresh);
+    const stopConversionObserver = observeConversionProvider(zotero, refresh);
 
     return {
         current: refresh,

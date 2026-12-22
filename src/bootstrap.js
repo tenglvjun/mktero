@@ -1,9 +1,14 @@
+import { allDirectCacheProfiles, directMinerUProfile } from './mineru/direct-profile.js';
+import { createDirectMinerUReadiness } from './cache/direct-mineru-readiness.js';
+import { normalizeMinerULocalApiBase } from './mineru/local-endpoint.js';
 import { unzipSync } from 'fflate';
 import {
     CONVERSION_PROVIDER_MISTRAL,
     CONVERSION_PROVIDER_MKTERO,
-    getMinerUCloudModelVersion,
+    getMinerUDefaults,
+    CONVERSION_PROVIDER_MINERU,
     observeConversionProfile,
+    observeConversionProvider,
 } from './config/conversion-preferences.js';
 import {
     getMinerUCacheEnabled,
@@ -124,6 +129,7 @@ import {
     createMarkdownRevisionSessionRegistry,
     isInvalidMarkdownRevisionError,
     snapshotStoredMarkdownRevision,
+    openMarkdownRevisionSession,
 } from './core/markdown-revision-session.js';
 import { pdfSelectionPagesFromAnnotation } from './core/pdf-selection-source-resolver.js';
 import { selectionRevealChanges } from './core/markdown-selection-reveal.js';
@@ -135,7 +141,6 @@ import {
     createSavedMarkdownOpenResolver,
 } from './core/saved-markdown-open-resolver.js';
 import {
-    MINERU_CLOUD_CACHE_PROFILE_IDS,
     mineruCloudPreviousParserProfilesFor,
     mineruCloudProfilesFor,
     MINERU_COMPATIBLE_CACHE_PROFILE_IDS,
@@ -474,6 +479,7 @@ const runtime = {
     importService: null,
     importIndex: null,
     importReadiness: null,
+    directReadiness: null,
     obsidianExportProgress: null,
     documentExportProgress: null,
     rootURI: null,
@@ -711,8 +717,7 @@ globalThis.startup = async function startup({ id, rootURI }) {
             store: runtime.savedMarkdownStore,
             cache,
             parserProfiles: [
-                ...MINERU_CLOUD_CACHE_PROFILE_IDS,
-                MINERU_LOCAL_PARSER_PROFILE_ID,
+                ...allDirectCacheProfiles(),
                 MISTRAL_PARSER_PROFILE_ID,
             ],
             resolveSourceItem: manifest => (
@@ -969,10 +974,10 @@ globalThis.startup = async function startup({ id, rootURI }) {
             pdfText: raw?.layout ? await readPDFText(context) : null,
         }),
         resultStore: mineruResultStore,
-        createResultKey: fileData => createMinerUResultKey({
+        createResultKey: (fileData, { requestProfile } = {}) => createMinerUResultKey({
             fileData,
             provider: 'mineru-local',
-            requestProfile: MINERU_LOCAL_REQUEST_PROFILE_ID,
+            requestProfile: requestProfile ?? MINERU_LOCAL_REQUEST_PROFILE_ID,
         }),
         createTranslationSourceKeys: fileData => Promise.all(
             MINERU_LOCAL_PREVIOUS_PARSER_PROFILE_IDS.map(parserProfile => createMarkdownCacheKey(fileData, { parserProfile }))
@@ -993,21 +998,15 @@ globalThis.startup = async function startup({ id, rootURI }) {
         getApiKey: () => getMinerUEndpoint(Zotero) === MINERU_ENDPOINT_LOCAL
             ? getMinerULocalApiKey(Zotero)
             : getMinerUApiKey(Zotero),
-        getParserProfile: () => currentMinerUParserProfile(),
+        captureDirect: endpoint => runtime.importIndex.captureDirect(endpoint),
         getConversionOptions: () => {
             const endpoint = getMinerUEndpoint(Zotero);
-            return endpoint === MINERU_ENDPOINT_LOCAL
-                ? { endpoint, apiBase: getMinerULocalApiBase(Zotero) }
-                : { endpoint, modelVersion: getMinerUCloudModelVersion(Zotero) };
+            return {
+                endpoint, parseOptions: getMinerUDefaults(Zotero, endpoint),
+                ...(endpoint === MINERU_ENDPOINT_LOCAL ? { apiBase: getMinerULocalApiBase(Zotero) } : {}),
+            };
         },
-        getPreviousParserProfiles: parserProfile => (
-            parserProfile === MINERU_LOCAL_PARSER_PROFILE_ID
-                ? [...MINERU_LOCAL_PREVIOUS_PARSER_PROFILE_IDS]
-                : [
-                    ...mineruCloudPreviousParserProfilesFor(parserProfile),
-                    ...(parserProfile === MINERU_PARSER_PROFILE_ID ? [LEGACY_FIGURE_PROFILES.mineru] : []),
-                ]
-        ),
+        getPreviousParserProfiles: previousMinerUProfiles,
         prepareResult: (result, { endpoint } = {}) => endpoint === MINERU_ENDPOINT_LOCAL
             && !result?.userEdited
             ? result
@@ -1140,6 +1139,13 @@ globalThis.startup = async function startup({ id, rootURI }) {
     runtime.importReadiness = createImportedMinerUReadiness({
         index: importIndex, extractor: importedExtractor, readiness: runtime.readiness,
         getFileStamp: importedPDFStamp,
+        onChange: () => refreshMarkdownReadinessColumn(Zotero),
+        onError: logMkteroError,
+    });
+    runtime.directReadiness = createDirectMinerUReadiness({
+        index: importIndex, readiness: runtime.readiness,
+        getFileStamp: importedPDFStamp,
+        readHash: readPDFHash,
         onChange: () => refreshMarkdownReadinessColumn(Zotero),
         onError: logMkteroError,
     });
@@ -1317,9 +1323,18 @@ globalThis.startup = async function startup({ id, rootURI }) {
         ),
     };
     syncReadingActivityReporter(readingActivityOptions);
-    runtime.disposeReadingActivityProviderObserver = observeConversionProfile(
+    runtime.disposeReadingActivityProviderObserver = observeConversionProvider(
         Zotero,
-        () => syncReadingActivityReporter(readingActivityOptions)
+        () => {
+            syncReadingActivityReporter(readingActivityOptions);
+            for (const tab of runtime.presenter?.list() || []) {
+                if (tab.model.sourceItemID !== tab.documentID || tab.model.renderMode === 'html') continue;
+                const callback = mineruOptionsCallback(tab.documentID);
+                if (Boolean(callback) !== Boolean(tab.model.onParsingOptions)) {
+                    runtime.presenter.update(tab, { onParsingOptions: callback });
+                }
+            }
+        }
     );
     // Signing in or out also decides whether the reporter may run, and neither
     // changes the conversion profile. Without this observer a session that starts
@@ -1530,6 +1545,8 @@ globalThis.shutdown = function shutdown() {
     runtime.sharedConversion = null;
     runtime.hostedConversionScope = null;
     runtime.conversionRuns = null;
+    runtime.directReadiness?.dispose();
+    runtime.directReadiness = null;
     runtime.importReadiness?.dispose();
     runtime.importReadiness = null;
     runtime.importedExtractor = null;
@@ -1631,8 +1648,11 @@ async function openCitationGraph(itemID, { forceRefresh = false } = {}) {
     if (!runtime.citationLibrary || !runtime.citationPresenter) {
         throw new Error(runtimeTranslate('graph.loadFailed'));
     }
+    const readerTab = runtime.presenter?.getForSourceItem(itemID);
     const origin = await runtime.citationLibrary.resolveGraphOrigin(itemID);
+    if (readerTab?.closed || !runtime.citationPresenter) return;
     return runtime.citationPresenter.open({
+        readerTab,
         libraryID: origin.libraryID,
         focusItemID: origin.itemID,
         sourceItemID: itemID,
@@ -1659,6 +1679,7 @@ async function openItemAsMarkdown(itemID, {
     operation = 'convert',
     localOnly = false,
     cachedSelection = null,
+    confirmedReparse = null,
 } = {}) {
     const importing = operation === 'import-llm-cache';
     if (importing && isItemPreparing(itemID)) {
@@ -1681,7 +1702,8 @@ async function openItemAsMarkdown(itemID, {
                 reason,
             });
         },
-        onReparse: () => requestItemReparse(itemID, entryPoint),
+        onReparse: check => requestItemReparse(itemID, entryPoint, check),
+        onParsingOptions: mineruOptionsCallback(itemID),
         onOpenCitationGraph: sourceItemID => (
             openCitationGraph(sourceItemID || itemID)
         ),
@@ -1826,6 +1848,7 @@ async function openItemAsMarkdown(itemID, {
         forceRefresh,
         operation,
         localOnly: localOnly || importing,
+        reparseTarget: confirmedReparse?.target,
     });
     runtime.presenter.update(
         presentation,
@@ -1839,6 +1862,14 @@ async function openItemAsMarkdown(itemID, {
     });
     try {
         const result = await begun.run.promise;
+        if (confirmedReparse) {
+            const { id, options } = confirmedReparse.target;
+            if (begun.run.signal.aborted || runtime.presenter?.get(itemID)?.tabID !== presentation.tabID) return;
+            if (result.sourceHash !== id.sourceHash || !sameMinerURequest(result.parserProfile, options)) {
+                throw selectionChanged();
+            }
+            await confirmedReparse.reset();
+        }
         await publishConversionResult(
             presentation,
             itemID,
@@ -1867,7 +1898,8 @@ async function openItemAsMarkdown(itemID, {
 }
 
 function releaseTabConversion(itemID, reason) {
-    if (runtime.conversionRuns?.get(itemID)?.operation === 'import-llm-cache') {
+    const operation = runtime.conversionRuns?.get(itemID)?.operation;
+    if (operation === 'import-llm-cache' || operation === 'switch-mineru') {
         runtime.conversionRuns.release(itemID, 'tab');
         return;
     }
@@ -2098,6 +2130,8 @@ async function executeItemConversion(itemID, {
     forceRefresh,
     operation = 'convert',
     localOnly = false,
+    mineruChange,
+    reparseTarget,
     onProgress,
     onProgressiveFigures,
 }) {
@@ -2106,6 +2140,7 @@ async function executeItemConversion(itemID, {
         ? runtime.hostedConversionScope : null;
     const sharedScope = hostedScope?.current();
     const assertScope = () => {
+        mineruChange?.assertTarget();
         if (scope !== currentConversionScope()
             || (hostedScope && sharedScope !== hostedScope.current())) {
             throw Object.assign(new Error('The conversion account or provider changed'), {
@@ -2136,6 +2171,8 @@ async function executeItemConversion(itemID, {
             },
             forceRefresh,
             localOnly: localOnly || Boolean(imported),
+            ...(mineruChange ? { mineruChange: { id: mineruChange.id, options: mineruChange.options } } : {}),
+            ...(reparseTarget ? { reparseTarget } : {}),
             onProgress(progress, state) {
                 const normalizedProgress = normalizeConversionProgress(progress);
                 if (normalizedProgress !== lastLoggedProgress) {
@@ -2151,7 +2188,7 @@ async function executeItemConversion(itemID, {
                 }
                 onProgress(normalizedProgress, state);
             },
-            onProgressiveFigures(event) {
+            onProgressiveFigures: mineruChange || reparseTarget ? null : event => {
                 if (!event || signal.aborted) return;
                 if (event.type === 'figure') {
                     debugMktero(
@@ -2165,6 +2202,7 @@ async function executeItemConversion(itemID, {
                 onProgressiveFigures(event);
             },
         });
+        if (mineruChange) await publishMinerUSwitch(itemID, result, mineruChange, signal);
         if (hostedScope && !result.cacheHit) assertScope();
         if (imported) result.warnings = uniqueWarnings([
             ...(result.warnings || []), ...(imported.warnings || []),
@@ -2655,6 +2693,12 @@ function itemIsPreparedForCurrentConversion(itemID) {
     return itemHasReadableMarkdownItem(Zotero.Items?.get?.(itemID));
 }
 
+async function readPDFHash(item) {
+    const path = await item.getFilePathAsync();
+    if (!path) throw new Error('The local PDF file is unavailable');
+    return sha256Hex(await IOUtils.read(path));
+}
+
 function importedPDFStamp(item) {
     const filePath = item?.getFilePath?.();
     if (typeof filePath !== 'string' || !filePath) return null;
@@ -2663,15 +2707,23 @@ function importedPDFStamp(item) {
     return `${filePath}:${file.fileSize}:${file.lastModifiedTime}`;
 }
 
-function itemHasReadableMarkdownItem(item, { verify = false } = {}) {
+function itemHasReadableMarkdownItem(item, { verify = false, onVerified } = {}) {
     if (!getMinerUCacheEnabled(Zotero)) return false;
     const targets = item?.isRegularItem?.()
         ? resolvePDFCandidates(Zotero, [item]).map(target => target.item)
         : [item];
     const profiles = currentConversionParserProfiles();
+    const direct = getConversionProvider(Zotero) === CONVERSION_PROVIDER_MINERU;
+    const defaults = direct ? getMinerUDefaults(Zotero) : null;
     return targets.some(target => {
-        const importedKey = runtime.importReadiness?.cacheKeyFor(target, { verify });
+        const pinned = defaults && target ? runtime.directReadiness?.hasChoice(target, defaults.endpoint) : false;
+        const options = { verify: verify || Boolean(pinned && onVerified), onVerified };
+        const importedKey = runtime.importReadiness?.cacheKeyFor(target, {
+            ...options, allowProviderFallback: Boolean(pinned),
+        });
         if (importedKey !== undefined) return Boolean(importedKey);
+        if (pinned === null) return false;
+        if (pinned) return Boolean(runtime.directReadiness.cacheKeyFor(target, defaults, options));
         return runtime.readiness?.isReadyForAny(target, profiles) === true;
     });
 }
@@ -2735,7 +2787,7 @@ async function openSavedMarkdownNote(noteID) {
             runtime.cacheLifecycle?.retry();
         },
         onOpenSettings: () => openMinerUPreferences(Zotero),
-        onReportProblem: reportProblemForItem(sourceItem?.id ?? null),
+        onReportProblem: reportProblemForItem(sourceItem?.id ?? null, noteID),
         ...createSavedMarkdownActions(noteID, sourceItem),
     });
     try {
@@ -3022,13 +3074,14 @@ async function saveMarkdownPDFForDocument(documentID, options) {
     return saveMarkdownPDFForModel(presentation?.model, options);
 }
 
-async function readRevisionSnapshot({ itemID, cacheKey, signal, throwOnReadError = false }) {
+async function readRevisionSnapshot({ itemID, cacheKey, signal, throwOnReadError = false, staged = false }) {
     if (!runtime.revisionStore) return null;
     throwIfRevisionAborted(signal);
     try {
         const saved = await runtime.revisionStore.load(cacheKey);
         throwIfRevisionAborted(signal);
         if (!saved) return null;
+        if (staged) return { ...snapshotStoredMarkdownRevision(saved, cacheKey), itemID };
         const entry = await replaceRevisionSession(itemID, saved.base, {
             signal,
         });
@@ -3036,6 +3089,7 @@ async function readRevisionSnapshot({ itemID, cacheKey, signal, throwOnReadError
         return { ...entry.session.snapshot(), itemID };
     }
     catch (error) {
+        if (staged && !isInvalidMarkdownRevisionError(error)) throw error;
         if (signal?.aborted || error?.name === 'AbortError' || throwOnReadError) throw error;
         // Unreadable corrections must not block the OCR result. The revision
         // session reports them when the document attaches its corrections.
@@ -3241,6 +3295,21 @@ function saveReadingPosition(itemID, anchor) {
     })).catch(error => logMkteroError(error));
 }
 
+function revisionBase(itemID, result) {
+    return {
+        itemID,
+        cacheKey: result.cacheKey,
+        markdown: result.markdown,
+        sourceMap: result.sourceMap || [],
+        figureMap: result.figureMap || null,
+        assets: result.assets || [],
+        assetBasePath: result.assetBasePath || '',
+        extractedPages: result.extractedPages,
+        totalPages: result.totalPages,
+        ...(result.documentStructure ? { documentStructure: result.documentStructure } : {}),
+    };
+}
+
 async function attachRevisionSession(itemID, result, signal) {
     if (!runtime.revisionStore || !result?.cacheKey) {
         await closeRevisionSession(itemID);
@@ -3257,18 +3326,7 @@ async function attachRevisionSession(itemID, result, signal) {
     let entry = runtime.revisionSessions?.get(itemID);
     if (!entry || entry.cacheKey !== result.cacheKey) {
         try {
-            entry = await replaceRevisionSession(itemID, {
-                itemID,
-                cacheKey: result.cacheKey,
-                markdown: result.markdown,
-                sourceMap: result.sourceMap || [],
-                figureMap: result.figureMap || null,
-                assets: result.assets || [],
-                assetBasePath: result.assetBasePath || '',
-                extractedPages: result.extractedPages,
-                totalPages: result.totalPages,
-                ...(result.documentStructure ? { documentStructure: result.documentStructure } : {}),
-            }, { signal });
+            entry = await replaceRevisionSession(itemID, revisionBase(itemID, result), { signal });
         }
         catch (error) {
             if (signal?.aborted || error?.name === 'AbortError') throw error;
@@ -3832,42 +3890,287 @@ function resetOpenDocumentTranslations() {
     }
 }
 
-async function requestItemReparse(itemID, entryPoint) {
+function mineruOptionsCallback(itemID) {
+    return getConversionProvider(Zotero) === CONVERSION_PROVIDER_MINERU
+        ? () => loadMinerUOptions(itemID) : null;
+}
+
+function selectionChanged() {
+    return Object.assign(new Error('The PDF or MinerU settings changed'), { code: 'MINERU_SELECTION_CHANGED' });
+}
+
+function sameMinerURequest(parserProfile, options) {
+    const profile = directMinerUProfile(options);
+    return parserProfile === profile.cacheProfile
+        || (profile.historical && previousMinerUProfiles(profile.cacheProfile).includes(parserProfile));
+}
+
+function currentParseLabel(model, effective) {
+    if (model.status !== 'ready') return runtimeTranslate('mineruOptions.unknown');
+    if (model.provider === 'llm-for-zotero') return runtimeTranslate('mineruOptions.imported');
+    if (model.provider === 'mistral') return runtimeTranslate('preferences.conversion.provider.mistral');
+    if (!validParserProfile(model.parserProfile)) return runtimeTranslate('mineruOptions.unknown');
+    let profile;
+    try { profile = JSON.parse(model.parserProfile); }
+    catch { return runtimeTranslate('mineruOptions.unknown'); }
+    if (profile?.ocrMode) {
+        return runtimeTranslate('mineruOptions.localSummary', {
+            mode: runtimeTranslate('mineruOptions.mode.' + profile.ocrMode),
+        });
+    }
+    if (!profile?.batch && !sameMinerURequest(model.parserProfile, effective)) {
+        return runtimeTranslate('mineruOptions.unknown');
+    }
+    return runtimeTranslate('mineruOptions.cloudSummary', {
+        model: runtimeTranslate('preferences.conversion.mineruCloudModel.' + (profile.batch?.model_version ?? 'vlm')),
+        language: runtimeTranslate('mineruOptions.language.' + (profile.batch?.language ?? 'ch')),
+        ocr: runtimeTranslate(profile.file?.is_ocr === false ? 'mineruOptions.disabled' : 'mineruOptions.enabled'),
+    });
+}
+
+async function loadMinerUOptions(itemID) {
     const presentation = runtime.presenter?.get(itemID);
+    if (!presentation || presentation.model.renderMode === 'html' || !mineruOptionsCallback(itemID)) return null;
+    const { model } = presentation;
+    const defaults = getMinerUDefaults(Zotero);
+    const { endpoint } = defaults;
+    const local = endpoint === MINERU_ENDPOINT_LOCAL;
+    const serviceLabel = local ? normalizeMinerULocalApiBase(getMinerULocalApiBase(Zotero))
+        : runtimeTranslate('preferences.conversion.mineruEndpoint.cloud');
+    const item = await Zotero.Items.getAsync(itemID);
+    if (!item?.isPDFAttachment?.()) throw selectionChanged();
+    const fileStamp = importedPDFStamp(item);
+    const sourceHash = await readPDFHash(item);
+    if (fileStamp !== importedPDFStamp(item) || (model.sourceHash && model.sourceHash !== sourceHash)) {
+        throw selectionChanged();
+    }
+    const id = Object.freeze({ libraryID: item.libraryID, attachmentKey: item.key, sourceHash });
+    const expectedImport = await runtime.importIndex.get(id);
+    const selected = runtime.importIndex.captureDirect(endpoint)(id);
+    const effective = selected ?? defaults;
+    const initialKey = model.cacheKey;
+    const requiresSwitch = model.status === 'ready' && !expectedImport
+        && !sameMinerURequest(model.parserProfile, effective);
+    const assertTarget = () => {
+        if (presentation.closed || runtime.presenter?.get(itemID) !== presentation
+            || getConversionProvider(Zotero) !== CONVERSION_PROVIDER_MINERU || endpoint !== getMinerUEndpoint(Zotero)
+            || (local && serviceLabel !== normalizeMinerULocalApiBase(getMinerULocalApiBase(Zotero)))
+            || item.libraryID !== id.libraryID || item.key !== id.attachmentKey) throw selectionChanged();
+    };
+    const assertSettings = () => {
+        assertTarget();
+        if (isItemPreparing(itemID) || model.translationStatus === 'loading') {
+            throw Object.assign(new Error('PDF is busy'), { code: 'MINERU_SWITCH_BUSY' });
+        }
+        if (initialKey !== model.cacheKey
+            || JSON.stringify(defaults) !== JSON.stringify(getMinerUDefaults(Zotero))
+            || JSON.stringify(selected) !== JSON.stringify(runtime.importIndex.captureDirect(endpoint)(id))) {
+            throw selectionChanged();
+        }
+    };
+    const verify = async () => {
+        assertSettings();
+        const stamp = await verifyMinerUPDF(item, id, fileStamp);
+        const imported = await runtime.importIndex.get(id);
+        if (JSON.stringify(imported) !== JSON.stringify(expectedImport)) throw selectionChanged();
+        assertSettings();
+        return stamp;
+    };
+    assertTarget();
+    return {
+        state: {
+            endpoint, defaults, selected, serviceLabel, hasImport: Boolean(expectedImport), requiresSwitch,
+            currentLabel: currentParseLabel(model, effective),
+        },
+        async confirmReparse() {
+            await verify();
+            return { id, options: effective, hasImport: Boolean(expectedImport) };
+        },
+        async apply(draft) {
+            const options = directMinerUProfile(draft.followDefault ? defaults : draft.options).options;
+            if (endpoint !== options.endpoint) throw selectionChanged();
+            const stamp = await verify();
+            if (expectedImport && !confirmLocalImportReparse()) return;
+            if (await presentation.view?.flushPendingCorrection?.() === false) return;
+            assertSettings();
+            const change = Object.freeze({
+                id, options, expected: selected, expectedImport, followDefault: draft.followDefault,
+                presentation, assertTarget, item, stamp,
+            });
+            await applyMinerUOptions(itemID, change);
+        },
+    };
+}
+
+async function verifyMinerUPDF(item, id, previousStamp) {
+    const stamp = importedPDFStamp(item);
+    if (stamp !== null && stamp === previousStamp) return stamp;
+    if (await readPDFHash(item) !== id.sourceHash || stamp !== importedPDFStamp(item)) throw selectionChanged();
+    return stamp;
+}
+
+async function commitMinerUChoice(change, signal) {
+    const { id, item, options, expected, expectedImport, assertTarget } = change;
+    const stamp = await verifyMinerUPDF(item, id, change.stamp);
+    try {
+        await runtime.importIndex.commitDirect(id, {
+            endpoint: options.endpoint,
+            next: change.followDefault ? null : options,
+            expected, expectedImport, signal,
+            assertCurrent() {
+                assertTarget();
+                if (stamp !== importedPDFStamp(item)) throw selectionChanged();
+            },
+        });
+    }
+    catch (error) {
+        if (isCancellation(error) || error.code === 'MINERU_SELECTION_CHANGED') throw error;
+        throw Object.assign(new Error('Could not save the per-PDF choice'), { code: 'MINERU_SELECTION_SAVE_FAILED' });
+    }
+}
+
+async function applyMinerUOptions(itemID, change) {
+    const { presentation } = change;
+    const previous = snapshotReadyResult(presentation.model);
+    let unsubscribe;
+    try {
+        if (isItemPreparing(itemID)) throw Object.assign(new Error('PDF is busy'), { code: 'MINERU_SWITCH_BUSY' });
+        if (previous && !change.expectedImport && sameMinerURequest(previous.parserProfile, change.options)) {
+            await commitMinerUChoice(change);
+            refreshMarkdownReadinessColumn(Zotero);
+            return;
+        }
+        const { run } = runtime.conversionRuns.begin({
+            itemID, owner: 'tab', operation: 'switch-mineru', mineruChange: change,
+        });
+        markConversionActivity(itemID);
+        runtime.presenter.update(presentation, createConversionLoadingChanges(previous, runtimeTranslate));
+        unsubscribe = subscribeTabConversion(presentation, itemID, { batchOwned: false });
+        await run.promise;
+    }
+    catch (error) {
+        if (presentation.closed || runtime.presenter?.get(itemID) !== presentation) return;
+        if (!previous) {
+            publishConversionFailure(presentation, itemID, error, null);
+            return;
+        }
+        const restored = createConversionReadyChanges(previous);
+        if (!isCancellation(error)) restored.warnings = [...(previous.warnings || []), userFacingError(error)];
+        runtime.presenter.update(presentation, restored);
+    }
+    finally {
+        unsubscribe?.();
+        clearConversionActivity(itemID);
+    }
+}
+
+async function prepareMinerUCandidate(itemID, result, signal) {
+    const session = await openMarkdownRevisionSession({
+        baseDocument: revisionBase(itemID, result), store: runtime.revisionStore, onError: logMkteroError,
+    });
+    try {
+        throwIfRevisionAborted(signal);
+        const warnings = [...(result.warnings || [])];
+        if (session.hasUnreadableStoredRevision()) warnings.push(MARKDOWN_REVISION_WARNINGS.discarded);
+        const entry = { cacheKey: result.cacheKey, session, baseWarnings: result.warnings || [] };
+        const document = { ...result, ...session.snapshot(), itemID, correctionMode: false, warnings };
+        const positioned = await attachReadingPosition(document);
+        let publishTranslations;
+        const ready = await attachCachedDocumentTranslation(positioned, signal, {
+            deferPublish(publish) { publishTranslations = publish; },
+        });
+        throwIfRevisionAborted(signal);
+        const changes = createConversionReadyChanges(localizeConversionResult(ready, runtimeTranslate));
+        return { entry, changes, publishTranslations };
+    }
+    catch (error) {
+        await session.destroy();
+        throw error;
+    }
+}
+
+async function publishMinerUSwitch(itemID, result, change, signal) {
+    const { presentation } = change;
+    throwIfRevisionAborted(signal);
+    change.assertTarget();
+    if (result.sourceHash !== change.id.sourceHash || !sameMinerURequest(result.parserProfile, change.options)) {
+        throw selectionChanged();
+    }
+    const candidate = await prepareMinerUCandidate(itemID, result, signal);
+    let adopted = false;
+    try {
+        await commitMinerUChoice(change, signal);
+        if (presentation.closed || signal.aborted || runtime.presenter?.get(itemID) !== presentation) return;
+        runtime.revisionSessions.adopt(itemID, candidate.entry);
+        adopted = true;
+        runtime.presenter.update(presentation, candidate.changes);
+        refreshPublishedAnnotations(itemID);
+        void rememberMarkdownReadiness(itemID, result);
+        void candidate.publishTranslations?.();
+        void loadSyncedDocumentTranslations(presentation, itemID, signal).catch(logMkteroError);
+    }
+    catch (error) {
+        if (!adopted) throw error;
+        // The choice is durable. Even if the view fails again, keep the new editor.
+        logMkteroError(error);
+        try {
+            runtime.presenter?.update(presentation, candidate.changes);
+        }
+        catch (renderError) {
+            logMkteroError(renderError);
+        }
+    }
+    finally {
+        if (!adopted) await candidate.entry.session.destroy();
+    }
+}
+
+async function requestItemReparse(itemID, entryPoint, check) {
+    const presentation = runtime.presenter?.get(itemID);
+    let target;
+    if (check) {
+        try { target = await check(); }
+        catch (error) {
+            handleOpenError(error);
+            return false;
+        }
+    }
     const item = Zotero.Items?.get?.(itemID);
-    const hasImport = presentation?.model?.errorAction === 'local-import'
+    const hasImport = target?.hasImport ?? (presentation?.model?.errorAction === 'local-import'
         || presentation?.model?.warningAction === 'local-import'
         || Boolean(runtime.importIndex?.peekForAttachment({
-        libraryID: item?.libraryID, attachmentKey: item?.key,
-    }));
+            libraryID: item?.libraryID, attachmentKey: item?.key,
+        })));
     if (hasImport && !confirmLocalImportReparse()) return false;
-    const entry = runtime.revisionSessions?.get(itemID)
-        || await loadRevisionSessionForItem(itemID);
-    const correctionCount = entry?.session.snapshot().correctionCount || 0;
-    if (correctionCount && !hasImport) {
-        if (runtime.presenter?.get(itemID)) {
+    if (presentation?.model.status === 'error' && !hasImport) {
+        await openItemAsMarkdown(itemID, { entryPoint });
+        return true;
+    }
+    // An error page or saved note cannot identify corrections by today's defaults.
+    const entry = runtime.revisionSessions?.get(itemID);
+    const canReset = !hasImport && entryPoint !== 'saved-note' && presentation?.model.status === 'ready'
+        && entry && presentation.model.cacheKey === entry.cacheKey;
+    const reset = async () => {
+        if (runtime.revisionSessions?.get(itemID) !== entry) throw selectionChanged();
+        if (canReset && presentation.model.hasCorrections) {
             await restoreAllCorrections(itemID);
         }
-        else {
-            await entry.session.restoreAll();
+        else if (canReset && entry.session.hasUnreadableStoredRevision?.()) {
+            await runtime.revisionStore?.delete(entry.cacheKey);
         }
-    }
-    else if (!hasImport && entry?.session.hasUnreadableStoredRevision?.()) {
-        // Reparsing starts over, so unreadable corrections are cleared now
-        // instead of warning again when the new result opens.
-        await runtime.revisionStore?.delete(entry.cacheKey);
-    }
+        if (runtime.revisionSessions?.get(itemID) === entry) await closeRevisionSession(itemID);
+    };
     setCorrectionMode(itemID, false);
     abortDocumentTranslations(itemID);
-    await closeRevisionSession(itemID);
-    await openItemAsMarkdown(itemID, {
-        forceRefresh: true,
-        entryPoint,
-    });
+    // Start a confirmed direct run immediately so it captures the verified settings.
+    // Its old corrections remain available until a matching replacement succeeds.
+    const confirmedReparse = target && !hasImport ? { target, reset } : null;
+    if (!confirmedReparse) await reset();
+    await openItemAsMarkdown(itemID, { forceRefresh: true, entryPoint, confirmedReparse });
     return true;
 }
 
-async function attachCachedDocumentTranslation(result, signal) {
+async function attachCachedDocumentTranslation(result, signal, { deferPublish } = {}) {
     if (!result?.cacheKey || !result.markdown) return result;
     if (signal?.aborted) throw signal.reason || new Error('Aborted');
     const outdatedLanguages = await listOutdatedTranslationLanguages(result.cacheKey);
@@ -3886,8 +4189,10 @@ async function attachCachedDocumentTranslation(result, signal) {
         if (signal?.aborted) throw signal.reason || new Error('Aborted');
     } while (getAISettings(Zotero).targetLanguage !== targetLanguage);
     variants = (variants || []).filter(hasCurrentTranslationProfile);
-    void publishDocumentTranslation(result.itemID, result, variants, { signal })
-        .catch(error => logMkteroError(error));
+    const publish = () => publishDocumentTranslation(result.itemID, result, variants, { signal })
+        .catch(logMkteroError);
+    if (deferPublish) deferPublish(publish);
+    else void publish();
     const languageState = {
         ...cachedTranslationLanguageState(variants),
         translationOutdatedLanguages: outdatedLanguages,
@@ -4235,43 +4540,20 @@ function localizeTranslationError(error) {
     return runtimeTranslate('ai.documentTranslationFailed');
 }
 
-async function loadRevisionSessionForItem(itemID) {
-    if (!runtime.revisionStore) return null;
-    const item = await Zotero.Items.getAsync(itemID);
-    const filePath = await item?.getFilePathAsync?.();
-    if (!filePath) return null;
-    const modelProfile = runtime.presenter?.get(itemID)?.model?.parserProfile;
-    const parserProfile = validParserProfile(modelProfile)
-        ? modelProfile
-        : getConversionProvider(Zotero) === 'mistral'
-            ? MISTRAL_PARSER_PROFILE_ID
-            : currentMinerUParserProfile();
-    const cacheKey = await createMarkdownCacheKey(await IOUtils.read(filePath), {
-        parserProfile,
-    });
-    let saved;
-    try {
-        saved = await runtime.revisionStore.load(cacheKey);
-    }
-    catch (error) {
-        if (!isInvalidMarkdownRevisionError(error)) throw error;
-        // Reparsing starts over, so a damaged entry is removed here.
-        logMkteroError(error);
-        await runtime.revisionStore.delete(cacheKey);
-        return null;
-    }
-    if (!saved) return null;
-    return replaceRevisionSession(itemID, saved.base);
-}
-
 function ensureAccountAccessToken(options = {}) {
     return ensureMkteroAccessToken(Zotero, options);
 }
 
 function currentMinerUParserProfile() {
-    return getMinerUEndpoint(Zotero) === MINERU_ENDPOINT_LOCAL
-        ? MINERU_LOCAL_PARSER_PROFILE_ID
-        : mineruCloudProfilesFor(getMinerUCloudModelVersion(Zotero)).cacheProfile;
+    return directMinerUProfile(getMinerUDefaults(Zotero)).cacheProfile;
+}
+
+function previousMinerUProfiles(parserProfile) {
+    if (parserProfile === MINERU_LOCAL_PARSER_PROFILE_ID) return MINERU_LOCAL_PREVIOUS_PARSER_PROFILE_IDS;
+    return [
+        ...mineruCloudPreviousParserProfilesFor(parserProfile),
+        ...(parserProfile === MINERU_PARSER_PROFILE_ID ? [LEGACY_FIGURE_PROFILES.mineru] : []),
+    ];
 }
 
 function currentConversionParserProfile() {
@@ -4350,21 +4632,23 @@ function initializeMarkdownReadiness(cache, pluginID, rootURI) {
 
 async function rememberMarkdownReadiness(itemID, result) {
     if (cancelledPreparations.has(itemID)) return;
-    if (!runtime.readiness || !runtime.cache || !result?.cacheKey) return;
+    const { readiness, cache } = runtime;
+    if (!readiness || !cache || !result?.cacheKey) return;
     // A hosted result states the model it was parsed under; nothing else may
     // claim its cache key as ready.
     const parserProfile = result.parserProfile || currentConversionParserProfile();
     try {
-        const readable = await runtime.cache.hasReadable(result.cacheKey);
+        const readable = await cache.hasReadable(result.cacheKey);
+        if (readiness !== runtime.readiness) return;
         if (!readable) {
-            await runtime.readiness.forgetCacheKeys(result.cacheKey);
+            await readiness.forgetCacheKeys(result.cacheKey);
             return;
         }
         const item = Zotero.Items?.get?.(itemID)
             || await Zotero.Items?.getAsync?.(itemID);
         const identity = resolveMarkdownReadinessIdentity(readinessItem(item));
         if (!identity) return;
-        await runtime.readiness.remember({
+        await readiness.remember({
             ...identity,
             cacheKey: result.cacheKey,
             parserProfile,
@@ -4372,7 +4656,7 @@ async function rememberMarkdownReadiness(itemID, result) {
         });
     }
     catch (error) {
-        logMkteroError(error);
+        if (readiness === runtime.readiness) logMkteroError(error);
     }
 }
 
@@ -5120,7 +5404,7 @@ async function writeSnapshot(pdfItemOrID, model) {
         : await Zotero.Items.getAsync(pdfItemOrID);
     const parserProfile = validParserProfile(model.parserProfile)
         ? model.parserProfile
-        : currentMinerUParserProfile();
+        : currentConversionParserProfile();
     let cacheKey = model.cacheKey;
     if (!cacheKey) {
         const filePath = await pdfItem?.getFilePathAsync?.();
@@ -5495,16 +5779,18 @@ function registerDiagnosticMenu(window) {
     const dispose = registerDiagnosticMenuItem({
         window,
         translate: runtimeTranslate,
-        onCommand: () => openDiagnosticReport(window, {
-            source: DIAGNOSTIC_SOURCES.HELP_MENU,
-            itemID: selectedDiagnosticItemID({
-                zotero: Zotero,
-                window,
-                sourceItemForTab: tabID => (
-                    runtime.presenter?.sourceItemForTab(tabID) ?? null
-                ),
-            }),
-        }),
+        onCommand: () => {
+            const tab = runtime.presenter?.getSelected(window);
+            return openDiagnosticReport(window, {
+                source: DIAGNOSTIC_SOURCES.HELP_MENU,
+                readerView: tab?.view,
+                itemID: selectedDiagnosticItemID({
+                    zotero: Zotero,
+                    window,
+                    sourceItemForTab: () => tab?.model.sourceItemID,
+                }),
+            });
+        },
         onError: logMkteroError,
     });
     if (dispose) runtime.diagnosticMenus.set(window, dispose);
@@ -5526,6 +5812,7 @@ function openDiagnosticReport(ownerWindow, {
     source = DIAGNOSTIC_SOURCES.HELP_MENU,
     itemID = null,
     returnFocus = null,
+    readerView = null,
 } = {}) {
     const document = ownerWindow?.document;
     const parent = document?.documentElement;
@@ -5537,6 +5824,7 @@ function openDiagnosticReport(ownerWindow, {
         parent,
         translate: runtimeTranslate,
         returnFocus,
+        readerView,
         buildReport: input => buildDiagnosticPackage(input, {
             source,
             context,
@@ -5555,11 +5843,13 @@ function openDiagnosticReport(ownerWindow, {
     });
 }
 
-function reportProblemForItem(itemID) {
-    return ({ source, returnFocus } = {}) => openDiagnosticReport(
-        Zotero.getMainWindow?.(),
-        { source, itemID, returnFocus }
-    );
+function reportProblemForItem(itemID, documentID = itemID) {
+    return ({ source, returnFocus } = {}) => {
+        const tab = runtime.presenter?.get(documentID);
+        return openDiagnosticReport(tab?.owner ?? Zotero.getMainWindow?.(), {
+            source, itemID, returnFocus, readerView: tab?.view,
+        });
+    };
 }
 
 async function buildDiagnosticPackage(input, { source, context, failure }) {
@@ -5568,6 +5858,7 @@ async function buildDiagnosticPackage(input, { source, context, failure }) {
         zotero: Zotero,
         services: typeof Services === 'undefined' ? null : Services,
         context,
+        activeParserProfile: runtime.presenter?.get(context?.itemID)?.model?.parserProfile,
     });
     const report = buildDiagnosticReport({
         environment,
@@ -5720,8 +6011,8 @@ function registerReaderToolbarAction() {
         pluginID: runtime.id,
         onOpen: openReaderAsMarkdown,
         onOpenSelection: openPdfSelectionAsMarkdown,
-        isMarkdownReady: reader => itemHasReadableMarkdownItem(
-            Zotero.Items?.get?.(reader?.itemID)
+        isMarkdownReady: (reader, options) => itemHasReadableMarkdownItem(
+            Zotero.Items?.get?.(reader?.itemID), options
         ),
         onSelectionUnresolved: message => showSelectionNotice(message),
         onPDFReaderAvailable: reader => (
@@ -5873,9 +6164,8 @@ function finishSelectionReveal(itemID) {
     return true;
 }
 
-// A hosted entry that readCached already resolved: its cache key names the
-// current model, so corrections load from that same key.
-function hostedSelectionSource(itemID, cached) {
+// Use the key resolved for this attachment, including any per-PDF selection.
+function cachedSelectionSource(cached) {
     if (typeof cached.markdown !== 'string' || !Array.isArray(cached.sourceMap)) {
         return null;
     }
@@ -5946,14 +6236,12 @@ async function loadSelectionSource(itemID, { signal } = {}) {
     if (!getMinerUCacheEnabled(Zotero) || !runtime.cache || !runtime.revisionStore) return null;
     const item = Zotero.Items?.get?.(itemID) || await Zotero.Items?.getAsync?.(itemID);
     const imported = runtime.importReadiness
-        ? await runtime.importReadiness.validate(item) : { selected: false };
-    if (!imported.selected && isMkteroProvider()) {
-        // The hosted model is only knowable from a lookup, so the readiness
-        // index cannot answer which entry is current. readCached resolves it,
-        // and an offline lookup still reads a retained entry.
-        const hosted = await runtime.extractor.readCached(itemID, { signal });
-        if (!hosted?.cacheKey) return null;
-        return hostedSelectionSource(itemID, hosted);
+        ? await runtime.importReadiness.validate(item, {
+            allowProviderFallback: getConversionProvider(Zotero) === CONVERSION_PROVIDER_MINERU,
+        }) : { selected: false };
+    if (!imported.selected && getConversionProvider(Zotero) !== CONVERSION_PROVIDER_MISTRAL) {
+        const cached = await runtime.extractor.readCached(itemID, { signal });
+        return cached?.cacheKey ? cachedSelectionSource(cached) : null;
     }
     const cacheKey = imported.selected ? imported.cacheKey : runtime.readiness?.cacheKeyForAny?.(
         readinessItem(item), currentConversionParserProfiles()

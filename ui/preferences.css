@@ -119,7 +119,11 @@
 #mktero-ai-alibaba-endpoint-row[hidden],
 #mktero-mineru-endpoint-row[hidden],
 #mktero-mineru-cloud-model-row[hidden],
+#mktero-mineru-cloud-language-row[hidden],
+#mktero-mineru-cloud-ocr-row[hidden],
 #mktero-mineru-local-base-row[hidden],
+#mktero-mineru-local-ocr-mode-row[hidden],
+#mktero-mineru-reset-row[hidden],
 #mktero-api-key-row[hidden],
 #mktero-account-form[hidden],
 #mktero-account-login[hidden],
@@ -155,6 +159,7 @@
 }
 
 .mktero-settings-card > .mktero-setting-row + .mktero-setting-row,
+#mktero-mineru-endpoint-row,
 #mktero-ai-settings > .mktero-setting-row + .mktero-setting-row,
 #mktero-ai-advanced > .mktero-setting-row + .mktero-setting-row,
 .mktero-ai-advanced + .mktero-card-note,
@@ -212,6 +217,13 @@
 .mktero-field-control-compact,
 .mktero-field-control-numeric {
     width: var(--mktero-control-width);
+}
+
+/* Zotero adds native margins to labels, selects and inputs inside the grid. */
+#mktero-conversion-section .mktero-switch-row,
+#mktero-conversion-section .mktero-field-control input,
+#mktero-conversion-section .mktero-field-control select {
+    margin: 0;
 }
 
 .mktero-field-control input,

@@ -478,14 +478,15 @@ class CitationGraphView {
         context.save?.();
         context.translate?.(this.transform.x, this.transform.y);
         context.scale?.(this.transform.scale, this.transform.scale);
-        this.drawEdges(context, visibleIDs);
-        this.drawNodes(context, visibleIDs);
+        const colors = this.canvasColors();
+        this.drawEdges(context, visibleIDs, colors);
+        this.drawNodes(context, visibleIDs, colors);
         context.restore?.();
     }
 
-    drawEdges(context, visibleIDs) {
-        context.strokeStyle = 'rgba(96, 104, 116, 0.5)';
-        context.fillStyle = 'rgba(96, 104, 116, 0.72)';
+    drawEdges(context, visibleIDs, colors) {
+        context.strokeStyle = colors.edge;
+        context.fillStyle = colors.edge;
         context.lineWidth = 1 / this.transform.scale;
         for (const edge of this.edges) {
             if (!visibleIDs.has(edge.source.id) || !visibleIDs.has(edge.target.id)) {
@@ -501,6 +502,7 @@ class CitationGraphView {
             context.beginPath?.();
             context.moveTo?.(edge.source.x, edge.source.y);
             context.lineTo?.(endX, endY);
+            context.globalAlpha = 0.5;
             context.stroke?.();
             const arrowSize = 5 / Math.sqrt(this.transform.scale);
             context.beginPath?.();
@@ -514,27 +516,28 @@ class CitationGraphView {
                 endY - Math.sin(angle + Math.PI / 6) * arrowSize
             );
             context.closePath?.();
+            context.globalAlpha = 0.72;
             context.fill?.();
         }
+        context.globalAlpha = 1;
     }
 
-    drawNodes(context, visibleIDs) {
+    drawNodes(context, visibleIDs, colors) {
         const selected = this.selectedNode();
-        const labelColor = this.canvasTextColor();
         for (const node of this.nodes) {
             if (!visibleIDs.has(node.id)) continue;
             const isSelected = selected?.id === node.id;
             context.beginPath?.();
             context.arc?.(node.x, node.y, nodeRadius(node), 0, Math.PI * 2);
             context.fillStyle = isSelected
-                ? '#b45309'
-                : node.degree > 0 ? '#2f6f9f' : '#6b7280';
+                ? colors.selected
+                : node.degree > 0 ? colors.connected : colors.isolated;
             context.fill?.();
-            context.strokeStyle = isSelected ? '#ffffff' : 'rgba(255,255,255,.8)';
+            context.strokeStyle = colors.outline;
             context.lineWidth = (isSelected ? 2 : 1) / this.transform.scale;
             context.stroke?.();
             if (this.transform.scale < 0.58 && !isSelected) continue;
-            context.fillStyle = labelColor;
+            context.fillStyle = colors.label;
             context.font = `${12 / this.transform.scale}px system-ui, sans-serif`;
             context.textBaseline = 'middle';
             context.fillText?.(
@@ -1003,12 +1006,24 @@ class CitationGraphView {
         return this.motionQuery?.matches === true;
     }
 
-    canvasTextColor() {
-        const computed = this.ownerWindow.getComputedStyle?.(this.root)?.color;
-        if (computed && computed !== 'CanvasText') return computed;
-        return this.ownerWindow.matchMedia?.('(prefers-color-scheme: dark)')?.matches
-            ? '#f3f4f6'
-            : '#202124';
+    canvasColors() {
+        const style = this.ownerWindow.getComputedStyle?.(this.root);
+        const color = name => style?.getPropertyValue('--mktero-reader-' + name).trim();
+        const muted = color('muted');
+        let label = style?.color;
+        if (!label || label === 'CanvasText') {
+            label = this.ownerWindow.matchMedia?.('(prefers-color-scheme: dark)')?.matches
+                ? '#f3f4f6'
+                : '#202124';
+        }
+        return {
+            label,
+            selected: color('warning') || '#b45309',
+            connected: color('accent') || '#2f6f9f',
+            isolated: muted || '#6b7280',
+            edge: muted || '#606874',
+            outline: color('surface-raised') || '#ffffff',
+        };
     }
 }
 

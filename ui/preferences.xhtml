@@ -594,6 +594,45 @@
                     </html:div>
                 </html:div>
 
+                <html:div id="mktero-mineru-cloud-language-row"
+                          class="mktero-setting-row mktero-field-row"
+                          hidden="hidden">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-mineru-cloud-language">
+                            <html:strong data-i18n="mineruOptions.language"></html:strong>
+                        </html:label>
+                        <html:small id="mktero-mineru-cloud-language-help"
+                                    data-i18n="preferences.conversion.mineruLanguageHelp"></html:small>
+                    </html:div>
+                    <html:div class="mktero-field-control mktero-field-control-compact">
+                        <html:select id="mktero-mineru-cloud-language"
+                                     preference="extensions.mktero.mineruCloudLanguage"
+                                     aria-describedby="mktero-mineru-cloud-language-help"></html:select>
+                    </html:div>
+                </html:div>
+
+                <html:label id="mktero-mineru-cloud-ocr-row"
+                            class="mktero-setting-row mktero-switch-row"
+                            for="mktero-mineru-cloud-ocr"
+                            hidden="hidden">
+                    <html:span class="mktero-setting-copy">
+                        <html:strong id="mktero-mineru-cloud-ocr-label"
+                                     data-i18n="mineruOptions.isOCR"></html:strong>
+                        <html:small id="mktero-mineru-cloud-ocr-help"
+                                    data-i18n="preferences.conversion.mineruOCRHelp"></html:small>
+                    </html:span>
+                    <html:span class="mktero-switch-control">
+                        <html:input id="mktero-mineru-cloud-ocr"
+                                    class="mktero-switch-input"
+                                    type="checkbox"
+                                    role="switch"
+                                    preference="extensions.mktero.mineruCloudIsOCR"
+                                    aria-labelledby="mktero-mineru-cloud-ocr-label"
+                                    aria-describedby="mktero-mineru-cloud-ocr-help" />
+                        <html:span class="mktero-switch" aria-hidden="true"></html:span>
+                    </html:span>
+                </html:label>
+
                 <html:div id="mktero-mineru-local-base-row"
                           class="mktero-setting-row mktero-field-row"
                           hidden="hidden">
@@ -611,6 +650,38 @@
                                     spellcheck="false"
                                     aria-describedby="mktero-mineru-local-base-help" />
                     </html:div>
+                </html:div>
+
+                <html:div id="mktero-mineru-local-ocr-mode-row"
+                          class="mktero-setting-row mktero-field-row"
+                          hidden="hidden">
+                    <html:div class="mktero-setting-copy">
+                        <html:label for="mktero-mineru-local-ocr-mode">
+                            <html:strong data-i18n="mineruOptions.mode"></html:strong>
+                        </html:label>
+                        <html:small id="mktero-mineru-local-ocr-mode-help"
+                                    data-i18n="preferences.conversion.mineruOCRModeHelp"></html:small>
+                    </html:div>
+                    <html:div class="mktero-field-control mktero-field-control-compact">
+                        <html:select id="mktero-mineru-local-ocr-mode"
+                                     preference="extensions.mktero.mineruLocalOCRMode"
+                                     aria-describedby="mktero-mineru-local-ocr-mode-help"></html:select>
+                    </html:div>
+                </html:div>
+
+                <html:div id="mktero-mineru-reset-row"
+                          class="mktero-setting-row"
+                          hidden="hidden">
+                    <html:div class="mktero-setting-copy">
+                        <html:strong data-i18n="preferences.conversion.mineruDefaultsLabel"></html:strong>
+                        <html:small id="mktero-mineru-reset-help"
+                                    data-i18n="preferences.conversion.mineruDefaultsHelp"></html:small>
+                    </html:div>
+                    <html:button id="mktero-mineru-reset"
+                                 class="mktero-button mktero-button-outline"
+                                 type="button"
+                                 aria-describedby="mktero-mineru-reset-help"
+                                 data-i18n="mineruOptions.reset"></html:button>
                 </html:div>
 
                 <html:div id="mktero-api-key-row"

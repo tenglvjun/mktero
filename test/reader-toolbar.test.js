@@ -639,3 +639,38 @@ test('moves a PDF selection popup off the selected caption until cleanup', async
     assert.equal(popup.style.transform, 'translate(700px, 524px)');
     assert.notEqual(settled, 'translate(700px, 524px)');
 });
+
+test('a pending per-PDF readiness check only updates the current selection popup', () => {
+    const listeners = new Map();
+    const callbacks = [];
+    const appended = [];
+    let ready = false;
+    const dispose = registerReaderToolbar({
+        zotero: { Reader: {
+            registerEventListener(type, handler) { listeners.set(type, handler); },
+            unregisterEventListener(type) { listeners.delete(type); },
+        } },
+        pluginID: 'mktero@example.com',
+        onOpen: assert.fail,
+        onOpenSelection: assert.fail,
+        isMarkdownReady(reader, { onVerified } = {}) {
+            if (!ready) callbacks.push(onVerified);
+            return ready;
+        },
+    });
+    const doc = createDocument();
+    for (let i = 0; i < 2; i++) {
+        listeners.get('renderTextSelectionPopup')({
+            reader: { type: 'pdf', itemID: 42 }, doc,
+            params: { annotation: selectionAnnotation() },
+            append: () => appended.push(i),
+        });
+    }
+    assert.deepEqual(appended, []);
+    ready = true;
+    for (const refresh of callbacks) refresh();
+    assert.deepEqual(appended, [1]);
+    dispose();
+    callbacks[1]();
+    assert.deepEqual(appended, [1]);
+});

@@ -47,6 +47,7 @@ For direct MinerU cloud conversion, `Parsing model` chooses `VLM` (the default) 
 `Pipeline`; each operation fixes it when it starts, so a change applies to later
 operations only, and neither the hosted Mktero service nor a self-hosted MinerU
 service follows it.
+For MinerU cloud, set `Recognition language` and `Enable OCR` below `Parsing model`. For a self-hosted service, choose a `Text recognition` mode. Use `⋯ → Adjust parsing for this PDF…` in the reader for a single paper. Mktero remembers your choice after the result opens successfully.
 See [Choose a converter](./conversion.md#choose-a-converter) for the alternatives
 and [Configuration](./configuration.md) for MinerU authentication help.
 

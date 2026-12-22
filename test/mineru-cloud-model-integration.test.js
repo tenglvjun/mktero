@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 import { MinerUDocumentExtractor } from '../src/extractors/mineru-extractor.js';
+import { directMinerUProfile } from '../src/mineru/direct-profile.js';
 import { MinerUClient } from '../src/mineru/mineru-client.js';
 import { ConversionProviderRouter } from '../src/core/conversion-provider.js';
 import { MinerUConversion } from '../src/mineru/mineru-conversion.js';
@@ -16,6 +17,7 @@ import { createMinerUResultKey } from '../src/cache/mineru-result-store.js';
 import { ownedCacheResources } from '../src/cache/cache-owned-resources.js';
 import { readDiagnosticEnvironment } from '../src/platform/zotero-diagnostic-snapshot.js';
 
+const now = () => 1_700_000_000_000;
 const PDF = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
 const defer = () => {
     let resolve;
@@ -28,7 +30,7 @@ async function fixture(t) {
     t.after(() => rm(rootPath, { recursive: true, force: true }));
     const state = {
         model: 'vlm', endpoint: 'cloud', markdown: new Map(), raw: new Map(),
-        batches: new Map(), submissions: [], uploads: 0, failCollection: false,
+        batches: new Map(), languages: [], submissions: [], uploads: 0, failCollection: false,
         beforeRead: null, afterUpload: null, prepareEndpoints: [],
     };
     const keys = {};
@@ -52,7 +54,7 @@ async function fixture(t) {
         stat: async file => ({ type: 'regular', size: (await stat(file)).size }),
     };
     const pathUtils = { join: path.join, filename: path.basename };
-    const createStore = () => new MinerUPendingTaskStore({ rootPath, ioUtils, pathUtils });
+    const createStore = () => new MinerUPendingTaskStore({ rootPath, ioUtils, pathUtils, now });
     const cache = {
         get: async key => state.markdown.get(key) || null,
         put: async (key, value) => { state.markdown.set(key, value); },
@@ -68,6 +70,7 @@ async function fixture(t) {
             if (url.endsWith('/file-urls/batch')) {
                 const body = JSON.parse(options.body);
                 state.submissions.push(body.model_version);
+                state.languages.push(body.language);
                 const batchID = `batch-${state.submissions.length}`;
                 state.batches.set(batchID, { model: body.model_version, dataID: body.files[0].data_id });
                 return Response.json({ code: 0, data: { batch_id: batchID, file_urls: [`https://upload.fixture.invalid/${batchID}`] } });
@@ -93,7 +96,7 @@ async function fixture(t) {
     });
     const build = () => {
         const conversion = new MinerUConversion({
-            client, pendingTasks: createStore(), cache, resultStore,
+            client, pendingTasks: createStore(), cache, resultStore, now,
             prepareResult: value => value,
             createResultKey: (fileData, { requestProfile }) => createMinerUResultKey({ fileData, provider: 'mineru', requestProfile }),
         });
@@ -111,9 +114,11 @@ async function fixture(t) {
             } } },
             conversion: facade,
             getApiKey: () => 'cloud-fixture-only',
-            getParserProfile: () => mineruCloudProfilesFor(state.model).cacheProfile,
+            getParserProfile: () => state.parseOptions
+                ? directMinerUProfile(state.parseOptions).cacheProfile
+                : mineruCloudProfilesFor(state.model).cacheProfile,
             getPreviousParserProfiles: () => [],
-            getConversionOptions: () => ({ endpoint: state.endpoint, modelVersion: state.model }),
+            getConversionOptions: () => ({ endpoint: state.endpoint, modelVersion: state.model, parseOptions: state.parseOptions }),
             prepareResult: (value, options) => { state.prepareEndpoints.push(options.endpoint); return value; },
             readFile: async () => PDF,
             createSourceHash: () => sha256Hex(PDF),
@@ -229,7 +234,7 @@ test('an old on-disk task without model metadata resumes as VLM without a new up
     await mkdir(path.join(rootPath, 'tasks'), { recursive: true });
     await writeFile(path.join(rootPath, 'tasks', `${keys.vlm.markdown}.json`), JSON.stringify({
         schemaVersion: 1, conversionKey: keys.vlm.markdown,
-        batchID: 'legacy-batch', dataID: 'legacy-data', uploadedAt: Date.now(),
+        batchID: 'legacy-batch', dataID: 'legacy-data', uploadedAt: now(),
     }));
     const result = await build().extract(42);
     assert.equal(result.resumedTask, true);
@@ -264,4 +269,57 @@ test('diagnostics reflect the selected Cloud profile, while a hosted provider ig
     prefs.set('extensions.mktero.conversionProvider', 'mktero');
     await read();
     assert.equal(hashInputs.at(-1), MINERU_PARSER_PROFILE_ID);
+});
+
+test('an interrupted Japanese batch survives a default-language open', async t => {
+    const { state, build } = await fixture(t);
+    const japanese = { endpoint: 'cloud', modelVersion: 'vlm', isOCR: true, language: 'japan' };
+    state.parseOptions = japanese;
+    state.failCollection = true;
+    await assert.rejects(build().extract(42), { name: 'AbortError' });
+    state.failCollection = false;
+    state.parseOptions = undefined;
+    const a = await build().extract(42);
+    state.parseOptions = japanese;
+    const b = await build().extract(42);
+    assert.deepEqual(state.languages, ['japan', undefined]);
+    assert.equal(b.resumedTask, true);
+    assert.notEqual(a.cacheKey, b.cacheKey);
+    assert.equal(state.raw.size, 2);
+    assert.equal(state.uploads, 2);
+});
+
+test('a pending batch for a different language is protected on both open and forced refresh', async t => {
+    const { state, build, createStore, keys } = await fixture(t);
+    const pending = {
+        batchID: 'japanese-batch', dataID: 'example', uploadedAt: now(), modelVersion: 'vlm',
+        parseOptions: { endpoint: 'cloud', modelVersion: 'vlm', isOCR: true, language: 'japan' },
+    };
+    const store = createStore();
+    await store.put(keys.vlm.markdown, pending);
+    for (const forceRefresh of [false, true]) {
+        await assert.rejects(build().extract(42, { forceRefresh }), { code: 'MINERU_PENDING_OPTIONS_MISMATCH' });
+        assert.deepEqual(await store.get(keys.vlm.markdown), pending);
+    }
+    assert.equal(state.uploads, 0);
+});
+
+test('conflicting model fields in a retained task block retries without destroying the task', async t => {
+    const { state, keys, build, rootPath, createStore } = await fixture(t);
+    const key = keys.vlm.markdown;
+    const file = path.join(rootPath, 'tasks', key + '.json');
+    const record = JSON.stringify({
+        schemaVersion: 1, conversionKey: key, batchID: 'conflict', dataID: 'example',
+        modelVersion: 'vlm', uploadedAt: now(),
+        parseOptions: { endpoint: 'cloud', modelVersion: 'pipeline', language: 'japan', isOCR: false },
+    });
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, record);
+    await createStore().prune();
+    for (const forceRefresh of [false, true]) {
+        await assert.rejects(build().extract(42, { forceRefresh }), { code: 'MINERU_PENDING_OPTIONS_MISMATCH' });
+        assert.equal(await readFile(file, 'utf8'), record);
+    }
+    assert.deepEqual(state.submissions, []);
+    assert.equal(state.uploads, 0);
 });

@@ -67,8 +67,13 @@ test('owns citation graph requests across refresh, window unload, and shutdown',
     const referenceNotifier = createZoteroNotifier();
     let toolbarHandler;
     const mainWindow = createMainWindow(AbortController, []);
+    const otherWindow = createMainWindow(AbortController, []);
+    let activeWindow = mainWindow;
+    let graphDraws = 0;
+    const graphContext = createCanvasContext();
+    graphContext.clearRect = () => { graphDraws++; };
     mainWindow.document.defaultView.HTMLCanvasElement.prototype.getContext
-        = () => createCanvasContext();
+        = () => graphContext;
     const parent = {
         id: 7,
         key: 'LOCAL-ITEM-KEY',
@@ -148,7 +153,7 @@ test('owns citation graph requests across refresh, window unload, and shutdown',
             },
             open: async () => {},
         },
-        getMainWindow: () => mainWindow,
+        getMainWindow: () => activeWindow,
         debug() {},
         logError(error) { errors.push(error); },
     };
@@ -183,6 +188,7 @@ test('owns citation graph requests across refresh, window unload, and shutdown',
     t.after(async () => {
         globalThis.shutdown?.();
         mainWindow.document.defaultView.close();
+        otherWindow.document.defaultView.close();
         restoreGlobals(previousGlobals);
         await rm(profilePath, { recursive: true, force: true });
     });
@@ -217,23 +223,42 @@ test('owns citation graph requests across refresh, window unload, and shutdown',
     assert.equal(toolbarButtons.length, 1);
     toolbarButtons[0].click();
     const markdownRoot = await waitFor(() => mainWindow.tabRoot('tab-1'));
+    // Attach the fake tab to its document so JSDOM can compute its palette.
+    mainWindow.document.body.appendChild(markdownRoot);
     const markdownShadow = markdownRoot.shadowRoot;
     const graphButton = await waitFor(() => {
         const button = markdownShadow.querySelector('#mktero-citation-graph');
         return button && !button.hidden && !button.disabled ? button : null;
     });
+    const reader = markdownShadow.querySelector('.mktero-tab-view');
+    reader.style.setProperty('--accent', '#a9ceff');
+    markdownShadow.querySelector('[data-reader-theme="dark"]').click();
     graphButton.click();
+    // Focus can change while the bibliographic parent is being resolved.
+    activeWindow = otherWindow;
     const firstHost = await waitFor(() => mainWindow.document.querySelector(
         '.mktero-citation-graph-modal-host'
     ));
+    assert.equal(otherWindow.document.querySelector('.mktero-citation-graph-modal-host'), null);
+    activeWindow = mainWindow;
     const firstShadow = firstHost.shadowRoot
         .querySelector('.citation-graph-host').shadowRoot;
+    assert.equal(firstHost.style.colorScheme, 'dark');
+    assert.equal(firstHost.style.getPropertyValue('--mktero-reader-accent'), '#a9ceff');
     assert.match(
         firstShadow.querySelector('.citation-graph-title').textContent,
         /My Library/
     );
     await waitFor(() => referenceSignals.length >= 3);
     const firstSignals = referenceSignals.slice(0, 3);
+
+    const drawsBeforeThemeChange = graphDraws;
+    reader.style.setProperty('--accent', '#2a526c');
+    markdownShadow.querySelector('[data-reader-theme="sepia"]').click();
+    assert.equal(firstHost.style.colorScheme, 'light');
+    assert.equal(firstHost.style.getPropertyValue('--mktero-reader-accent'), '#2a526c');
+    assert.ok(graphDraws > drawsBeforeThemeChange);
+    assert.ok(firstSignals.every(signal => !signal.aborted));
 
     firstShadow.querySelector('[data-action="refresh"]').dispatchEvent(
         new mainWindow.document.defaultView.Event('click', { bubbles: true })

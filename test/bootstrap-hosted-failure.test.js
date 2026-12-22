@@ -45,6 +45,7 @@ test('shows a hosted conversion failure instead of staying on the progress scree
     await fs.writeFile(pdfPath, pdfData);
     const prefs = new Map([
         ['extensions.mktero.cacheEnabled', true],
+        ['extensions.mktero.readerTheme', 'dark'],
         ['extensions.mktero.accountEmail', 'reader@example.com'],
         ['extensions.mktero.accountAccessToken', 'access-token'],
         ['extensions.mktero.accountRefreshToken', 'refresh-token'],
@@ -157,12 +158,17 @@ test('shows a hosted conversion failure instead of staying on the progress scree
         && entry.message === 'The Mktero conversion failed'));
 
     // The error card opens the report with this paper and its failure.
+    const reader = shadow.querySelector('.mktero-tab-view');
+    // JSDOM does not resolve the stylesheet inside the shadow root.
+    reader.style.setProperty('--surface', '#1d2126');
     const report = shadow.querySelector('#mktero-error-report');
     assert.equal(report.hidden, false);
     report.click();
     const dialog = await waitFor(() => window.document.querySelector(
         '.mktero-diagnostics-backdrop'
     ));
+    assert.equal(dialog.style.colorScheme, 'dark');
+    assert.equal(dialog.style.getPropertyValue('--mktero-reader-surface'), '#1d2126');
     const rows = await waitFor(() => {
         const found = [...dialog.querySelectorAll('.mktero-diagnostics-summary-row')];
         return found.length ? found : null;
@@ -183,6 +189,14 @@ test('shows a hosted conversion failure instead of staying on the progress scree
 
     dialog.querySelector('[data-diagnostic-action="open-issue"]').click();
     assert.deepEqual(launched, ['https://github.com/tenglvjun/mktero/issues/new']);
+    reader.style.setProperty('--surface', '#e9dfc9');
+    shadow.querySelector('[data-reader-theme="sepia"]').click();
+    assert.equal(dialog.style.colorScheme, 'light');
+    assert.equal(dialog.style.getPropertyValue('--mktero-reader-surface'), '#e9dfc9');
+    dialog.querySelector('.mktero-diagnostics-close').click();
+    shadow.querySelector('[data-reader-theme="dark"]').click();
+    assert.equal(reader.dataset.paper, 'dark');
+    assert.equal(dialog.style.colorScheme, 'light');
 });
 
 function jsonResponse(status, body) {

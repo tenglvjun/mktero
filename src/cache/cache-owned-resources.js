@@ -23,7 +23,7 @@ import {
 
 // Reconstruct only identities supported by this build. Unknown historical
 // profile keys are deliberately retained; changing retention never changes OCR.
-export async function ownedCacheResources(sourceHash, { pdfIndexProfile, imports = [] } = {}) {
+export async function ownedCacheResources(sourceHash, { pdfIndexProfile, imports = [], directProfile } = {}) {
     const profiles = new Set([
         ...MINERU_CLOUD_CACHE_PROFILE_IDS, ...MINERU_PREVIOUS_PARSER_PROFILE_IDS,
         ...MINERU_COMPATIBLE_CACHE_PROFILE_IDS,
@@ -40,6 +40,14 @@ export async function ownedCacheResources(sourceHash, { pdfIndexProfile, imports
         for (const profile of getPreviousLLMCacheParserProfiles(selection.snapshotHash)) profiles.add(profile);
         const key = await createLLMCacheRawKey(selection);
         if (key !== selection.rawKey) throw new Error('Imported cache identity mismatch');
+        artifacts.push({ store: 'raw', key });
+    }
+    if (directProfile && !directProfile.historical) {
+        profiles.add(directProfile.cacheProfile);
+        const provider = directProfile.options.endpoint === 'cloud' ? 'mineru' : 'mineru-local';
+        const key = await createMinerUResultKey({
+            sourceHash, provider, requestProfile: directProfile.requestProfile,
+        });
         artifacts.push({ store: 'raw', key });
     }
     for (const parserProfile of profiles) {

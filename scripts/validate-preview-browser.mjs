@@ -254,7 +254,7 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
         // The diagnostics report overlays the sidebar. Dismiss it before
         // exercising the same pointer interactions as the public preview.
         await frame.locator('.preview-diagnostics').evaluate(panel => { panel.hidden = true; });
-        assert.equal(await frame.locator('.markdown-workspace').getAttribute('data-paper'), 'soft');
+        assert.equal(await frame.locator('.mktero-tab-view').getAttribute('data-paper'), 'soft');
         const clickOptions = { timeout: 3000 };
         await frame.getByRole('tab', { name: 'Annotations', exact: true }).click(clickOptions);
         await frame.getByRole('radio', { name: 'Translation: Simplified Chinese', exact: true }).click(clickOptions);
@@ -307,8 +307,8 @@ async function checkReadingAppearance(page) {
         if (await panel.isHidden()) await toggle.click({ timeout: 3000 });
     };
     const editor = page.locator('.markdown-editor');
-    const paper = () => page.locator('.markdown-workspace').getAttribute('data-paper');
-    const waitForPaper = id => page.locator(`.markdown-workspace[data-paper="${id}"]`)
+    const paper = () => page.locator('.mktero-tab-view').getAttribute('data-paper');
+    const waitForPaper = id => page.locator(`.mktero-tab-view[data-paper="${id}"]`)
         .waitFor({ timeout: 3000 });
     // Supply an empty Zotero note list just for the three-column checks.
     await page.evaluate(() => {
@@ -318,14 +318,15 @@ async function checkReadingAppearance(page) {
         });
         view.setSidePanelVisibility('notes', true, { source: 'restore' });
     });
-    const sidePanels = page.locator('.markdown-outline:visible, .markdown-notes:visible');
+    const panels = page.locator(
+        '.markdown-outline:visible, .markdown-reader-toolbar:visible, .markdown-notes:visible'
+    );
     await open();
     assert.equal(await paper(), 'dark');
     for (const colorScheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme });
         const auto = colorScheme === 'light' ? 'soft' : 'dark';
         await waitForPaper(auto);
-        const chrome = await toggle.evaluate(node => getComputedStyle(node).color);
         for (const id of [...Object.keys(palettes), 'auto']) {
             await theme(id).click({ timeout: 3000 });
             const expected = id === 'auto' ? auto : id;
@@ -336,15 +337,17 @@ async function checkReadingAppearance(page) {
             ]);
             const palette = palettes[expected];
             assert.deepEqual(colors, [palette.page, palette.text]);
-            const sides = await sidePanels.evaluateAll(nodes => nodes.map(node => {
+            const panelColors = await panels.evaluateAll(nodes => nodes.map(node => {
                 const style = getComputedStyle(node);
-                const title = node.querySelector('.markdown-outline-title, .mktero-zotero-notes-title');
-                return [style.backgroundColor, getComputedStyle(title).color, style.colorScheme];
+                const control = node.querySelector(
+                    '.markdown-outline-title, .markdown-typography-toggle, .mktero-zotero-notes-title'
+                );
+                return [style.backgroundColor, getComputedStyle(control).color, style.colorScheme];
             }));
-            const side = [palette.panel, palette.text, expected === 'dark' ? 'dark' : 'light'];
-            assert.deepEqual(sides, [side, side]);
+            const panelPalette = [palette.panel, palette.text, expected === 'dark' ? 'dark' : 'light'];
+            assert.deepEqual(panelColors, [panelPalette, panelPalette, panelPalette]);
+            assert.equal(await panel.evaluate(node => getComputedStyle(node).backgroundColor), palette.page);
             assert.equal(await theme(id).getAttribute('aria-checked'), 'true');
-            assert.equal(await toggle.evaluate(node => getComputedStyle(node).color), chrome);
         }
     }
     await toggle.click();
@@ -378,8 +381,12 @@ async function checkReadingAppearance(page) {
     assert.deepEqual(found.slice(0, 2), ['pairwise ranking', 'PREVIEW1']);
     await theme('dark').click();
     assert.deepEqual(await match(), found);
+    const searchPanel = editor.locator('.markdown-document-search-panel');
+    const searchColor = () => searchPanel.evaluate(node => getComputedStyle(node).backgroundColor);
+    assert.equal(await searchColor(), palettes.dark.page);
     await theme('white').click();
     assert.deepEqual(await match(), found);
+    assert.equal(await searchColor(), palettes.white.page);
     await toggle.click();
     await page.locator('.markdown-document-search-toggle').click();
     await page.evaluate(() => window.__mkteroPreview.view.editor.scrollToOffset(0));

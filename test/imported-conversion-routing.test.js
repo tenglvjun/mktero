@@ -14,7 +14,7 @@ import {
 } from '../src/mineru/llm-cache-profile.js';
 import { strToU8, zipSync } from 'fflate';
 
-function fixture(imported) {
+function fixture(imported, providerID = 'mktero') {
     const calls = [];
     let failure;
     const provider = {
@@ -29,7 +29,7 @@ function fixture(imported) {
         calls,
         fail(error) { failure = error; },
         router: new ConversionProviderRouter({
-            getProvider: () => 'mktero',
+            getProvider: () => providerID,
             providers: { mineru: provider, mistral: provider, mktero: provider },
             imported,
         }),
@@ -475,4 +475,22 @@ test('real store read AbortErrors reach the router without cleanup or provider f
             });
         }
     }
+});
+
+test('only the direct provider accepts a per-PDF switch, even with a shared adapter', async () => {
+    const imported = { extract: assert.fail, lookup: assert.fail, forgetSelection: assert.fail };
+    const mineruChange = {
+        id: { libraryID: 1, attachmentKey: 'PDFKEY42', sourceHash: 'a'.repeat(64) },
+        options: { endpoint: 'local', ocrMode: 'txt' },
+    };
+    for (const provider of ['mktero', 'mistral', 'unknown']) {
+        const { router, calls } = fixture(imported, provider);
+        await assert.rejects(router.extract(42, { mineruChange }), { code: 'MINERU_SELECTION_CHANGED' });
+        assert.deepEqual(calls, []);
+    }
+    const { router, calls } = fixture(imported, 'mineru');
+    await assert.rejects(router.readCached(42, { mineruChange }), TypeError);
+    const result = await router.extract(42, { mineruChange });
+    assert.equal(result.markdown, 'Converted');
+    assert.deepEqual(calls, ['remote']);
 });

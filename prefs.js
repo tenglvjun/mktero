@@ -1,6 +1,9 @@
 pref("extensions.mktero.mineruApiKey", "");
 pref("extensions.mktero.mineruEndpoint", "cloud");
 pref("extensions.mktero.mineruCloudModelVersion", "vlm");
+pref("extensions.mktero.mineruCloudIsOCR", true);
+pref("extensions.mktero.mineruCloudLanguage", "ch");
+pref("extensions.mktero.mineruLocalOCRMode", "auto");
 pref("extensions.mktero.mineruLocalApiBase", "http://127.0.0.1:8000");
 pref("extensions.mktero.mineruLocalApiKey", "");
 pref("extensions.mktero.conversionProvider", "mktero");

@@ -177,7 +177,8 @@ test('dispose removes account and conversion observers and prevents notification
     const { zotero, prefs } = createZotero();
     let calls = 0;
     const hosted = createHostedConversionScope({ zotero, onChange: () => calls++ });
-    assert.equal(prefs.registrations.size, 7);
+    assert.deepEqual(new Set([...prefs.registrations.values()].map(entry => entry.preference)),
+        new Set(Object.values(PREF)));
 
     hosted.dispose();
     hosted.dispose();

@@ -330,7 +330,7 @@ export function mineruCloudPreviousParserProfilesFor(parserProfile) {
     return [];
 }
 
-// Every identity this build can produce, for cache and raw-result cleanup.
+// Default cloud profiles for cleanup. Direct variants are registered as they are used.
 export const MINERU_CLOUD_CACHE_PROFILE_IDS = Object.freeze(
     MINERU_CLOUD_MODEL_VERSIONS.map(modelVersion => MINERU_CLOUD_CACHE_PROFILES[modelVersion])
 );

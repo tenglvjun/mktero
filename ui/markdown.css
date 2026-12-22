@@ -367,7 +367,7 @@
     min-width: 0;
     overflow: auto;
     padding: clamp(12px, 2vw, 24px);
-    background: var(--background);
+    background: var(--surface);
 }
 
 .mktero-print-preview-pages canvas {
@@ -1875,7 +1875,7 @@ main {
     min-height: 0;
 }
 
-/* Swatches, the page and both side panels share the resolved palette. */
+/* The reader and theme swatches share the same palettes. */
 [data-paper='soft'] {
     --paper-bg: #fffdf9;
     --paper-panel: #f3f1ed;
@@ -1917,10 +1917,8 @@ main {
     --paper-link: #a9ceff;
 }
 
-/* Scope the semantic colors to reading surfaces so the toolbar and its
-   popovers continue to follow the window appearance. */
-.markdown-workspace[data-paper] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge),
-.markdown-workspace[data-paper] .markdown-paper {
+/* Dialogs are siblings of the workspace inside the reader tab. */
+.mktero-tab-view[data-paper] {
     color-scheme: light;
     color: var(--paper-fg);
     --reader-background: var(--paper-bg);
@@ -1932,6 +1930,7 @@ main {
     --accent-strong: var(--paper-link);
     --accent-contrast: var(--paper-bg);
     --background: var(--paper-bg);
+    --surface: var(--paper-panel);
     --surface-raised: var(--paper-bg);
     --border: color-mix(in srgb, var(--paper-fg) 24%, var(--paper-bg));
     --border-subtle: color-mix(in srgb, var(--paper-fg) 13%, var(--paper-bg));
@@ -1941,16 +1940,11 @@ main {
     --error-contrast: #ffffff;
 }
 
-.markdown-workspace[data-paper] .markdown-paper {
+.mktero-tab-view[data-paper] .markdown-paper {
     --surface: color-mix(in srgb, var(--paper-fg) 5%, var(--paper-bg));
 }
 
-.markdown-workspace[data-paper] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge) {
-    --surface: var(--paper-panel);
-}
-
-.markdown-workspace[data-reader-scheme='dark'] > :is(.markdown-outline, .markdown-notes, .markdown-side-panel-edge),
-.markdown-workspace[data-reader-scheme='dark'] .markdown-paper {
+.mktero-tab-view[data-reader-scheme='dark'] {
     color-scheme: dark;
     --success: #67c587;
     --warning: #ffd27a;
@@ -1958,7 +1952,7 @@ main {
     --error-contrast: #321016;
 }
 
-.markdown-workspace[data-reader-scheme='dark'] :is(.markdown-paper img, img.markdown-outline-thumb) {
+.mktero-tab-view[data-reader-scheme='dark'] :is(.markdown-paper img, img.markdown-outline-thumb) {
     background-color: #f7f7f7;
 }
 
@@ -2402,6 +2396,7 @@ main {
 
 .markdown-reader-toolbar {
     --toolbar-control-gap: 10px;
+    --surface: color-mix(in srgb, var(--paper-fg) 8%, var(--paper-panel));
 
     position: relative;
     z-index: 5;
@@ -2415,7 +2410,7 @@ main {
     gap: var(--toolbar-control-gap);
     padding: 4px 12px;
     border-bottom: 1px solid var(--border-subtle);
-    background: color-mix(in srgb, var(--surface-raised) 94%, var(--surface));
+    background: var(--paper-panel);
     box-shadow: 0 1px 3px rgb(28 36 46 / 4%);
     font-family: var(--ui-font);
 }
@@ -3539,6 +3534,89 @@ main {
     white-space: nowrap;
 }
 
+/* Let the backdrop scroll on short panes so a picker can extend past the footer. */
+.mktero-confirmation-dialog[data-mineru-dialog] {
+    width: min(480px, 100%);
+    min-width: 0;
+    max-height: none;
+    overflow: visible;
+}
+
+[data-mineru-dialog] .mineru-options-fields {
+    display: grid;
+    gap: 12px;
+    margin: 0 20px;
+    padding: 16px 0;
+    border-block: 1px solid var(--border-subtle);
+}
+
+[data-mineru-dialog] .mineru-options-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+    align-items: center;
+    column-gap: 16px;
+    min-width: 0;
+}
+
+[data-mineru-dialog] .markdown-typography-label {
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+[data-mineru-dialog] .markdown-source-peek-switch {
+    justify-self: end;
+}
+
+[data-mineru-dialog] .markdown-reader-font-options {
+    max-height: 220px;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
+[data-mineru-dialog] .markdown-reader-font-options.opens-above {
+    top: auto;
+    bottom: calc(100% + 6px);
+}
+
+[data-mineru-dialog] .markdown-reader-font-option-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-block: 5px;
+}
+
+[data-mineru-dialog] > .mktero-confirmation-message {
+    padding: 12px 20px 16px;
+    font-size: 12px;
+}
+
+[data-mineru-dialog] .mktero-confirmation-actions {
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+@container mktero-view (max-width: 460px) {
+    [data-mineru-dialog] .mineru-options-row:not(.markdown-typography-switch-row) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    [data-mineru-dialog] .mineru-options-fields {
+        margin-inline: 16px;
+    }
+
+    [data-mineru-dialog] .mktero-confirmation-header,
+    [data-mineru-dialog] > .mktero-confirmation-message {
+        padding-inline: 16px;
+    }
+}
+
+@container mktero-view (max-width: 340px) {
+    [data-mineru-dialog] .mktero-confirmation-actions {
+        align-items: stretch;
+        flex-direction: column-reverse;
+    }
+}
+
 .markdown-reader-actions.is-open > .markdown-reader-action-menu,
 .markdown-export-actions.is-open > .markdown-reader-action-menu {
     pointer-events: auto;
@@ -4340,7 +4418,7 @@ blockquote.mktero-note,
 }
 
 /* A top edge survives grayscale without competing with sync underlines. */
-.markdown-workspace:is([data-paper='white'], [data-paper='sepia'])
+.mktero-tab-view:is([data-paper='white'], [data-paper='sepia'])
     .cm-mktero-pdf-annotation--highlight:not(.cm-mktero-search-match) {
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--reader-text) 55%, transparent);
 }

@@ -180,6 +180,28 @@ test('the tab notifier cancels only background gestures, even when another windo
     assert.deepEqual(unregistered, [1]);
 });
 
+test('finds the selected reader and PDF in the right window when tab IDs overlap', t => {
+    const first = createMainWindow();
+    const second = createMainWindow();
+    let activeWindow = first;
+    const presenter = createPresenter(first, createViewHarness(), {
+        getMainWindow: () => activeWindow,
+    });
+    t.after(() => presenter.dispose());
+    const paper = presenter.open(21);
+    activeWindow = second;
+    const snapshot = presenter.open(84, { sourceItemID: 42 });
+    assert.equal(paper.tabID, snapshot.tabID);
+    first.Zotero_Tabs.selectedID = paper.tabID;
+    second.Zotero_Tabs.selectedID = snapshot.tabID;
+    assert.equal(presenter.getSelected(first).view, paper.view);
+    const selected = presenter.getSelected(second);
+    assert.equal(selected.view, snapshot.view);
+    assert.equal(selected.model.sourceItemID, 42);
+    second.Zotero_Tabs.selectedID = 'zotero-pane';
+    assert.equal(presenter.getSelected(second), null);
+});
+
 test('focuses the reader when its Zotero tab is selected', () => {
     const mainWindow = createMainWindow();
     const harness = createViewHarness();

@@ -1,3 +1,4 @@
+import { allDirectCacheProfiles, directMinerUProfile } from '../mineru/direct-profile.js';
 import {
     getAccountSession,
     isAccountSignedIn,
@@ -8,7 +9,7 @@ import {
     CONVERSION_PROVIDER_MISTRAL,
     getConversionProvider,
     getMinerUApiKey,
-    getMinerUCloudModelVersion,
+    getMinerUDefaults,
     getMinerUEndpoint,
     getMinerULocalApiBase,
     getMinerULocalApiKey,
@@ -19,9 +20,7 @@ import { sha256Hex } from '../core/sha256.js';
 import { FIGURE_PIPELINE_PROFILE } from '../figures/figure-limits.js';
 import {
     MINERU_DOCUMENT_PIPELINE,
-    MINERU_LOCAL_PARSER_PROFILE_ID,
     MINERU_PARSER_PROFILE_ID,
-    mineruCloudProfilesFor,
 } from '../mineru/parser-profile.js';
 import {
     MISTRAL_OCR_MODEL_ID,
@@ -38,6 +37,7 @@ export async function readDiagnosticEnvironment({
     zotero,
     services = null,
     context = null,
+    activeParserProfile,
     hash = sha256Hex,
     pluginVersion = mkteroVersion(),
     build = mkteroBuild(),
@@ -46,13 +46,12 @@ export async function readDiagnosticEnvironment({
     const endpoint = provider === CONVERSION_PROVIDER_MINERU
         ? safe(() => getMinerUEndpoint(zotero), '')
         : '';
-    const profileId = provider === CONVERSION_PROVIDER_MISTRAL
-        ? MISTRAL_PARSER_PROFILE_ID
-        : endpoint === MINERU_ENDPOINT_LOCAL
-            ? MINERU_LOCAL_PARSER_PROFILE_ID
-            : provider === CONVERSION_PROVIDER_MINERU
-                ? mineruCloudProfilesFor(getMinerUCloudModelVersion(zotero)).cacheProfile
-                : MINERU_PARSER_PROFILE_ID;
+    let profileId = MINERU_PARSER_PROFILE_ID;
+    if (provider === CONVERSION_PROVIDER_MISTRAL) profileId = MISTRAL_PARSER_PROFILE_ID;
+    if (provider === CONVERSION_PROVIDER_MINERU) {
+        profileId = activeParserProfile && allDirectCacheProfiles().includes(activeParserProfile)
+            ? activeParserProfile : directMinerUProfile(getMinerUDefaults(zotero)).cacheProfile;
+    }
     const session = safe(() => getAccountSession(zotero), null);
     const osName = clean(services?.appinfo?.OS, 32);
     return {

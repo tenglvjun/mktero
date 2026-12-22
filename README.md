@@ -36,7 +36,7 @@ and parser profile.
 
 ### Reading
 
-- In `Typography`, choose a reading theme for the page, outline, and notes list. Choose `Pure White` for black text on white. You can also adjust the body font, weight, size, line height, column width, and alignment, or hide the PDF source thumbnail. [Reading layout](./docs/reading.md#adjust-the-reading-view)
+- In `Typography`, choose a reading theme for the page, toolbar, outline, notes list, and reader dialogs. Choose `Pure White` for black text on white. You can also adjust the body font, weight, size, line height, column width, and alignment, or hide the PDF source thumbnail. [Reading layout](./docs/reading.md#adjust-the-reading-view)
 - Use the gear on the right side of the Markdown toolbar to open the Mktero pane in Zotero Settings. [Configuration](./docs/configuration.md)
 - Read multi-column papers as continuous text with formulas, tables, lists, and code, with page chrome hidden. Adjacent inline formulas in an algorithm step keep separate `$…$` boundaries, with a separator preventing adjacent delimiters from joining as `$$`; ordinary text, indentation, code blocks, and genuine display formulas are left as they are. [Reading](./docs/reading.md)
 - Keep formulas and their numbers together in MinerU documents. Mktero uses the PDF text and positions to verify conflicting formula numbers and recover formula tails misplaced in number tags. When conflicting numbers cannot be verified, Mktero can still typeset the formula body. Formulas that cannot be typeset remain visible as source. [Formula handling](./docs/reading.md#copy-a-formula-a-code-block-or-a-table)
@@ -78,6 +78,10 @@ and parser profile.
    `Pipeline` for MinerU cloud operations; each operation fixes it when it starts,
    so a change applies to later operations only. The hosted Mktero service picks
    its model on the server, so that setting does not apply to it.
+   In `Conversion`, choose `Recognition language` and `Enable OCR` for MinerU
+   cloud or `Text recognition` for a self-hosted service.
+   Choose `⋯ → Adjust parsing for this PDF…` to try
+   another setting on one paper. [Parsing settings](./docs/conversion.md#mineru-cloud-parsing-model)
 3. Open a PDF and click the Mktero toolbar icon, or right-click it and choose `Read as Markdown with Mktero`.
 4. Follow the conversion progress, then read with the outline, find, previews, and source links. A valid cache skips remote conversion.
 
@@ -110,8 +114,8 @@ The [workflow index](./docs/workflows.md) links to each task.
   and PDF upload; a retained matching result can be reused.
   Hosted result ZIPs expire after a configurable idle period of 14 days by default.
 - Choosing MinerU cloud, a local MinerU service, or Mistral sends the complete PDF
-  there instead, and not to Mktero. A direct MinerU cloud request also names the
-  parsing model fixed when that operation started.
+  there. Direct MinerU cloud requests include the model, OCR flag and optional
+  language. Self-hosted MinerU receives the OCR mode. Per-PDF choices stay unencrypted in the Zotero profile.
 - Local llm-for-zotero imports leave the source cache unchanged and save a separate,
   unencrypted copy and import selection. Import and local reopening upload neither
   the PDF nor the result. If all local content is missing, a later ordinary open may

@@ -14,11 +14,15 @@ import {
     MINERU_API_KEY_PREF,
     MINERU_CACHE_ENABLED_PREF,
     MINERU_CLOUD_MODEL_VERSION_PREF,
+    MINERU_CLOUD_IS_OCR_PREF,
+    MINERU_CLOUD_LANGUAGE_PREF,
+    MINERU_LOCAL_OCR_MODE_PREF,
     MINERU_ENDPOINT_PREF,
     MINERU_LOCAL_API_BASE_PREF,
     MINERU_LOCAL_API_KEY_PREF,
     MISTRAL_API_KEY_PREF,
     getMinerUCloudModelVersion,
+    getMinerUDefaults,
     normalizeConversionProvider,
     normalizeMinerUCloudModelVersion,
     normalizeMinerUEndpoint,
@@ -82,14 +86,20 @@ test('refreshes Markdown readiness when the conversion profile changes', () => {
         CONVERSION_PROVIDER_PREF,
         MINERU_ENDPOINT_PREF,
         MINERU_CLOUD_MODEL_VERSION_PREF,
+        MINERU_CLOUD_IS_OCR_PREF,
+        MINERU_CLOUD_LANGUAGE_PREF,
+        MINERU_LOCAL_OCR_MODE_PREF,
     ]);
     assert.equal(observers.every(observer => observer.global === true), true);
     observers[0].onChange();
     observers[1].onChange('local');
     observers[2].onChange('pipeline');
+    observers[3].onChange(false);
+    observers[4].onChange('en');
+    observers[5].onChange('txt');
     stop();
 
-    assert.deepEqual(changes, ['changed', 'changed', 'changed']);
+    assert.deepEqual(changes, Array(6).fill('changed'));
     assert.equal(observers.every(observer => observer.removed === true), true);
     assert.equal(typeof observeConversionProfile({}, () => {}), 'function');
 });
@@ -183,4 +193,21 @@ test('keeps the MinerU local endpoint separate from the cloud token', () => {
         getMinerULocalApiBase({ Prefs: { get: () => '' } }),
         'http://127.0.0.1:8000'
     );
+});
+
+test('defaults preserve boolean false and separate local mode from cloud language', () => {
+    const prefs = new Map([
+        ['extensions.mktero.mineruCloudIsOCR', false],
+        ['extensions.mktero.mineruCloudLanguage', 'japan'],
+        ['extensions.mktero.mineruLocalOCRMode', 'ocr'],
+    ]);
+    const zotero = { Prefs: { get: key => prefs.get(key) } };
+    assert.deepEqual(getMinerUDefaults(zotero, 'cloud'), {
+        endpoint: 'cloud', modelVersion: 'vlm', isOCR: false, language: 'japan',
+    });
+    assert.deepEqual(getMinerUDefaults(zotero, 'local'), { endpoint: 'local', ocrMode: 'ocr' });
+    prefs.set('extensions.mktero.mineruCloudIsOCR', 'false');
+    prefs.set('extensions.mktero.mineruCloudLanguage', 'zz');
+    assert.equal(getMinerUDefaults(zotero, 'cloud').isOCR, true);
+    assert.equal(getMinerUDefaults(zotero, 'cloud').language, 'ch');
 });

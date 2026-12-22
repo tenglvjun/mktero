@@ -272,7 +272,7 @@ export function createZoteroCacheLifecycle({ zotero, ioUtils, pathUtils, pdfInde
         wrap(store, ['get', 'put', 'load', 'save', 'delete', 'setAside', 'clear', 'prune'],
             (method, args) => ['clear', 'prune'].includes(method) ? null : { itemID: args[0] });
     }
-    wrap(importIndex, ['get', 'publish', 'forget', 'forgetAttachment', 'selectionsForAttachment', 'clear'],
+    wrap(importIndex, ['get', 'publish', 'commitDirect', 'forget', 'forgetAttachment', 'selectionsForAttachment', 'clear'],
         (method, args) => method === 'clear' ? null : args[0]);
 
     const schedule = delay => {
@@ -354,7 +354,7 @@ export function createZoteroCacheLifecycle({ zotero, ioUtils, pathUtils, pdfInde
             schedule(0);
             publish();
         },
-        async rememberPDF(item, fileData, importedIdentity = null) {
+        async rememberPDF(item, fileData, importedIdentity = null, directProfile = null) {
             try {
                 const identity = { itemID: item.id, libraryID: item.libraryID, attachmentKey: item.key };
                 await lifecycle.use(async () => {
@@ -362,7 +362,7 @@ export function createZoteroCacheLifecycle({ zotero, ioUtils, pathUtils, pdfInde
                     await lifecycle.use(async () => {
                         const imports = await importIndex.selectionsForAttachment(identity);
                         if (importedIdentity) imports.push(importedIdentity);
-                        const artifacts = await ownedCacheResources(sourceHash, { pdfIndexProfile, imports });
+                        const artifacts = await ownedCacheResources(sourceHash, { pdfIndexProfile, imports, directProfile });
                         await lifecycle.remember({ ...identity, sourceHash, sourceBytes: fileData.byteLength, artifacts });
                     }, { ...identity, sourceHash });
                 }, identity);

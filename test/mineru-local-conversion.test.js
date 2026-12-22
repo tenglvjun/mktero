@@ -368,3 +368,29 @@ test('the local v33 parser profile records its document pipeline and keeps the s
     assert.ok(!MINERU_LOCAL_PREVIOUS_PARSER_PROFILE_IDS.includes(MINERU_LOCAL_PARSER_PROFILE_ID));
     assert.equal(JSON.parse(MINERU_LOCAL_REQUEST_PROFILE_ID).document, undefined);
 });
+
+test('self-hosted OCR modes re-open only their own raw archives', async () => {
+    const archives = new Map();
+    const requests = [];
+    const conversion = new MinerULocalConversion({
+        client: {
+            async parse({ parseOptions }) {
+                requests.push(parseOptions.ocrMode);
+                return { markdown: parseOptions.ocrMode, resultArchive: new TextEncoder().encode(parseOptions.ocrMode) };
+            },
+        },
+        resultStore: { get: key => archives.get(key), put: (key, entry) => archives.set(key, entry) },
+        createResultKey: async (_, { requestProfile }) => requestProfile,
+        extractStoredResult: archive => ({ markdown: new TextDecoder().decode(archive) }),
+    });
+    for (const ocrMode of ['auto', 'ocr', 'auto', 'ocr']) {
+        const { result } = await conversion.convert({
+            key: ocrMode, fileData: Uint8Array.of(1), cacheEnabled: true,
+            parseOptions: { endpoint: 'local', ocrMode },
+        });
+        assert.equal(result.markdown, ocrMode);
+        assert.equal(JSON.parse(result.parserProfile).ocrMode, ocrMode);
+    }
+    assert.deepEqual(requests, ['auto', 'ocr']);
+    assert.equal(archives.size, 2);
+});

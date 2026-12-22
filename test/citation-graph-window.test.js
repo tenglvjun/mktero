@@ -341,12 +341,37 @@ test('shows hover details and uses distinct connected and isolated colors', () =
     assert.ok(harness.context.fillStyles.includes('#6b7280'));
 });
 
-test('uses an opaque system surface behind graph hover details', () => {
+test('draws the graph with the reader colors, including the selected node and edges', t => {
+    const harness = createHarness();
+    const view = harness.createView();
+    t.after(() => view.destroy());
+    const palette = {
+        '--mktero-reader-warning': '#ffd27a',
+        '--mktero-reader-accent': '#a9ceff',
+        '--mktero-reader-muted': '#bfc8d4',
+        '--mktero-reader-surface-raised': '#24282e',
+    };
+    const original = harness.window.getComputedStyle;
+    harness.window.getComputedStyle = () => ({
+        color: 'rgb(223, 228, 233)',
+        getPropertyValue: name => palette[name] || '',
+    });
+    t.after(() => { harness.window.getComputedStyle = original; });
+    const strokes = [];
+    harness.context.stroke = () => strokes.push(harness.context.strokeStyle);
+    view.render(createSnapshot());
+    harness.flushFrame();
+    assert.deepEqual(harness.context.fillStyles, ['#bfc8d4', '#ffd27a', '#a9ceff', '#bfc8d4']);
+    assert.deepEqual(strokes, ['#bfc8d4', '#24282e', '#24282e', '#24282e']);
+    assert.equal(harness.context.fillStyle, 'rgb(223, 228, 233)');
+});
+
+test('uses an opaque reader or system surface behind graph hover details', () => {
     const rule = /\.citation-graph-hover\s*\{([^}]*)\}/s.exec(
         GRAPH_STYLES
     )?.[1] || '';
 
-    assert.match(rule, /background:\s*Canvas\s*;/);
+    assert.match(rule, /background:\s*var\(--mktero-reader-surface-raised, Canvas\)/);
 });
 
 test('settles the force layout without animation when reduced motion is enabled', () => {

@@ -1,6 +1,6 @@
 :host {
     color: var(--fill-primary, #202124);
-    color-scheme: light dark;
+    color-scheme: inherit;
     display: block;
     font: menu;
     height: 100%;
@@ -196,7 +196,7 @@ input:focus-visible {
 }
 
 .citation-graph-hover {
-    background: Canvas;
+    background: var(--mktero-reader-surface-raised, Canvas);
     border: 1px solid var(--fill-quaternary, #c9ccd1);
     border-radius: 5px;
     box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
@@ -284,7 +284,7 @@ input:focus-visible {
     background: var(--accent-blue, #2f6f9f);
     border: 1px solid transparent;
     border-radius: 4px;
-    color: #fff;
+    color: var(--mktero-reader-accent-contrast, #fff);
     display: inline-flex;
     flex-direction: row-reverse;
     gap: 6px;

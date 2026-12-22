@@ -105,24 +105,34 @@ export function registerReaderToolbar({
         }
     };
 
+    // A deferred hash check belongs to one popup, even when a newer selection
+    // has already replaced it in the same reader document.
+    const selectionRequests = new WeakMap();
     const selectionHandler = ({ reader, doc, params, append }) => {
         if (!active || reader?.type !== 'pdf') return;
         ensureSelectionPopupGuard(reader, doc);
         if (typeof onOpenSelection !== 'function') return;
-        if (typeof isMarkdownReady === 'function' && !isMarkdownReady(reader)) return;
         const annotation = params?.annotation;
+        const request = {};
+        selectionRequests.set(doc, request);
         if (!pdfSelectionPagesFromAnnotation(annotation)) return;
-        if (doc.querySelector?.(SELECTION_BUTTON_SELECTOR)) return;
-        append(createSelectionButton({
-            doc,
-            reader,
-            annotation,
-            title: translate('readerSelection.openMarkdown'),
-            ariaLabel: translate('readerSelection.openMarkdownAria'),
-            onOpenSelection,
-            onSelectionUnresolved,
-            onError,
-        }));
+        const show = () => {
+            if (!active || selectionRequests.get(doc) !== request || doc.defaultView?.closed) return;
+            if (doc.querySelector?.(SELECTION_BUTTON_SELECTOR)) return;
+            if (typeof isMarkdownReady === 'function' && !isMarkdownReady(reader, { onVerified: show })) return;
+            selectionRequests.delete(doc);
+            append(createSelectionButton({
+                doc,
+                reader,
+                annotation,
+                title: translate('readerSelection.openMarkdown'),
+                ariaLabel: translate('readerSelection.openMarkdownAria'),
+                onOpenSelection,
+                onSelectionUnresolved,
+                onError,
+            }));
+        };
+        show();
     };
 
     if (typeof onOpenSelection === 'function') {

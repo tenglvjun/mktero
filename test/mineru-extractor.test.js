@@ -440,7 +440,10 @@ test('readCached returns a corrected revision without converting', async () => {
         getApiKey: () => '',
         readFile: async () => new Uint8Array([1]),
         createCacheKey: async () => 'c'.repeat(64),
-        readRevision: async () => ({ markdown: '# Corrected paper' }),
+        readRevision: async ({ staged }) => {
+            assert.equal(staged, true, 'reading a cached correction must not replace the open editor');
+            return { markdown: '# Corrected paper' };
+        },
         preparePDFIndex() { assert.fail('PDF index must not be prepared'); },
     });
 

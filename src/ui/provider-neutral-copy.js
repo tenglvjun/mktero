@@ -25,6 +25,11 @@ const ERROR_MESSAGE_KEYS = new Map([
 ]);
 
 const ERROR_CODE_KEYS = new Map([
+    ['MINERU_SELECTION_CHANGED', 'mineruOptions.changed'],
+    ['MINERU_SWITCH_BUSY', 'mineruOptions.busy'],
+    ['MINERU_OPTIONS_INVALID', 'mineruOptions.invalid'],
+    ['MINERU_PENDING_OPTIONS_MISMATCH', 'mineruOptions.pendingMismatch'],
+    ['MINERU_SELECTION_SAVE_FAILED', 'mineruOptions.saveFailed'],
     ['MINERU_API_KEY_INVALID', 'error.apiTokenInvalid'],
     ['MINERU_REQUEST_TIMEOUT', 'error.requestTimedOut'],
     ['MINERU_NETWORK_ERROR', 'error.networkFailed'],

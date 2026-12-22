@@ -84,13 +84,13 @@ Open `Typography` (`Aa`) in the toolbar to choose:
 
 - The text font and a body size from 14 to 28 px. Open the font list and select a font to apply it immediately to the current reading view.
 - `Body weight` defaults to 400. If text looks thin, try 500 or 600. Some fonts look the same at adjacent weights.
-- `Reading theme` defaults to `Auto`, which switches between Soft White and Dark Gray with the system. Choose Soft White, Pure White, Snow, Sepia, or Dark Gray to keep the page on that theme. Pure White gives you black text on white even with a dark toolbar.
+- `Reading theme` defaults to `Auto`, which switches between Soft White and Dark Gray with the system. You can also choose a fixed theme of Soft White, Pure White, Snow, Sepia, or Dark Gray. Pure White gives you black text on white.
 - Tight, standard, or loose line height.
 - A narrow, standard, or wide column.
 - Left alignment, the default, or justified body text.
 - `PDF source thumbnail`, on by default.
 
-The Headings, Figures, and Annotations lists on the left and the research note controls and notes list on the right use a slightly darker shade of the page color. The toolbar, Zotero's native sidebar, and the note editor follow Zotero's appearance. Figures and PDF crops keep their original colors.
+The reader toolbar and both side panels use a slightly darker shade of the page color. Toolbar menus, search, and dialogs opened from the reader follow the reading theme. These include the PDF parsing settings, problem report, citation graph, and print preview. The preview shows white paper to match the printed page. Zotero's native sidebar and note editor follow Zotero's appearance. Figures and PDF crops keep their original colors.
 
 Theme and weight apply immediately across open Markdown tabs and carry over to new ones. They work in the original, translation, bilingual view, and saved snapshots.
 

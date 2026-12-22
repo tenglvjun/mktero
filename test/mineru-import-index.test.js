@@ -416,3 +416,62 @@ test('keeps the old file when staging writes or atomic moves fail', async t => {
         });
     }
 });
+
+test('a single publication replaces the confirmed import and binds only this attachment', async () => {
+    const f = fixture();
+    const imported = await f.index.publish(await record());
+    const next = { endpoint: 'cloud', modelVersion: 'vlm', isOCR: true, language: 'japan' };
+    const change = { endpoint: 'cloud', expected: null, next, expectedImport: imported };
+    f.fail();
+    await assert.rejects(f.index.commitDirect(identity(), change));
+    assert.deepEqual(await f.index.get(identity()), imported);
+    assert.equal(f.index.captureDirect('cloud')(identity()), null);
+    f.fail(false);
+    const before = f.index.captureDirect('cloud');
+    await f.index.commitDirect(identity(), change);
+    const reloaded = new MinerUImportIndex({ adapter: f.adapter });
+    await reloaded.load();
+    assert.equal(await reloaded.get(identity()), null);
+    assert.equal(before(identity()), null);
+    const read = reloaded.captureDirect('cloud');
+    assert.deepEqual(read(identity()), next);
+    assert.equal(read(identity({ attachmentKey: 'ATTACH02' })), null);
+    assert.equal(read(identity({ sourceHash: 'c'.repeat(64) })), null);
+    assert.equal(reloaded.captureDirect('local')(identity()), null);
+    await assert.rejects(reloaded.commitDirect(identity(), change), { code: 'MINERU_SELECTION_CHANGED' });
+    await reloaded.commitDirect(identity(), { endpoint: 'cloud', expected: next, next: null, expectedImport: null });
+    assert.equal(reloaded.captureDirect('cloud')(identity()), null);
+});
+
+test('cancelling a per-PDF choice during publication restores both indexes on disk', async () => {
+    const f = fixture();
+    const imported = await f.index.publish(await record());
+    const gate = pauseNext(f.adapter, 'write');
+    const controller = new AbortController();
+    const publication = f.index.commitDirect(identity(), {
+        endpoint: 'local', next: { endpoint: 'local', ocrMode: 'txt' },
+        expected: null, expectedImport: imported, signal: controller.signal,
+    });
+    await gate.entered;
+    controller.abort();
+    gate.release();
+    await assert.rejects(publication, { name: 'AbortError' });
+    const reloaded = new MinerUImportIndex({ adapter: f.adapter });
+    assert.deepEqual(await reloaded.get(identity()), imported);
+    assert.equal(reloaded.captureDirect('local')(identity()), null);
+});
+
+test('applying an unchanged per-PDF choice avoids a write but still checks its owner', async () => {
+    const f = fixture();
+    const options = { endpoint: 'local', ocrMode: 'ocr' };
+    const change = { endpoint: 'local', expected: null, next: options, expectedImport: null };
+    await f.index.commitDirect(identity(), change);
+    const repeat = { ...change, expected: options };
+    await f.index.commitDirect(identity(), repeat);
+    assert.equal(f.writes.length, 1);
+    await assert.rejects(f.index.commitDirect(identity(), {
+        ...repeat,
+        assertCurrent() { throw new Error('Tab closed'); },
+    }), /Tab closed/);
+    await assert.rejects(f.index.commitDirect(identity(), change), { code: 'MINERU_SELECTION_CHANGED' });
+});

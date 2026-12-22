@@ -1,3 +1,4 @@
+import { cloudProfileForCall } from './direct-profile.js';
 import { normalizeMineruModelVersion } from './parser-profile.js';
 
 const TASK_SCHEMA_VERSION = 1;
@@ -67,8 +68,13 @@ export class MinerUPendingTaskStore {
             ...(task?.modelVersion === undefined
                 ? {}
                 : { modelVersion: task.modelVersion }),
+            ...(task?.parseOptions === undefined ? {} : { parseOptions: task.parseOptions }),
         };
         validateStoredTask(stored, conversionKey);
+        if (stored.parseOptions !== undefined) {
+            const model = normalizeMineruModelVersion(stored.modelVersion);
+            stored.parseOptions = cloudProfileForCall(model, stored.parseOptions).options;
+        }
         return this.#withOperation(async () => {
             await this.#ensureRoot();
             const taskPath = this.#taskPath(conversionKey);
@@ -227,10 +233,24 @@ function validOpaqueID(value) {
 }
 
 function publicTask(stored) {
+    const modelVersion = normalizeMineruModelVersion(stored.modelVersion);
+    let parseOptions;
+    if (stored.parseOptions !== undefined) {
+        // A conflicting selection must block a duplicate upload, even after pruning.
+        try {
+            parseOptions = cloudProfileForCall(modelVersion, stored.parseOptions).options;
+        }
+        catch {
+            throw Object.assign(new Error('Conflicting pending MinerU options'), {
+                code: 'MINERU_PENDING_OPTIONS_MISMATCH',
+            });
+        }
+    }
     return {
         batchID: stored.batchID,
         dataID: stored.dataID,
         uploadedAt: stored.uploadedAt,
-        modelVersion: normalizeMineruModelVersion(stored.modelVersion),
+        modelVersion,
+        ...(parseOptions ? { parseOptions } : {}),
     };
 }

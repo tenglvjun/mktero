@@ -14,6 +14,9 @@ Open `Settings -> Mktero` after installation. This page covers every setting and
 | Conversion provider | When using your own API | Select MinerU or Mistral OCR 4.1 |
 | MinerU service | MinerU only | Choose MinerU cloud or a self-hosted MinerU 4.0 V1 service |
 | Parsing model | MinerU cloud only | Choose `VLM` (default) or `Pipeline` for direct MinerU cloud operations; each operation fixes it when it starts. The hosted Mktero service chooses its own model, and a self-hosted MinerU service is unaffected |
+| Recognition language | MinerU cloud | Choose one of 16 language packs. The default `ch` covers Chinese and English. Translation language is separate. |
+| Enable OCR | MinerU cloud | On by default. Sends the selected boolean with each file. |
+| Text recognition | Self-hosted MinerU 4.0 V1 | Automatic (`auto`, default), Use PDF text layer (`txt`), or Force OCR (`ocr`). Try Force OCR if the text layer is garbled. |
 | Local service address | Local MinerU only | Service origin, default `http://127.0.0.1:8000`. HTTP is limited to loopback and private-network addresses |
 | API key | For a cloud cache miss | Enter the MinerU cloud or Mistral key. The field is hidden for a local MinerU service |
 
@@ -33,7 +36,7 @@ Use the lightning icon (`Test connection`) next to the AI provider to validate a
 | --- | --- | --- |
 | Body text font and size | Optional | Choose the reading font and a 14–28 px body size |
 | Body weight | Optional, 400 by default | Choose 400 Regular, 500 Medium, or 600 Semibold. Available weights depend on the font. |
-| Reading theme | Optional, Auto by default | The page, outline, and notes list change together. Auto follows the system between Soft White and Dark Gray. You can also choose a fixed theme. Pure White uses black text on white. Snow and Sepia offer cooler and warmer paper colors. |
+| Reading theme | Optional, Auto by default | The page, toolbar, outline, notes list, and reader dialogs change together. Auto follows the system between Soft White and Dark Gray. You can also choose a fixed theme. Pure White uses black text on white. Snow and Sepia offer cooler and warmer paper colors. |
 | Line height, column width, and alignment | Optional | Choose tight/standard/loose spacing, a narrow/standard/wide measure, and left-aligned or justified text. Left aligned is the default. The column follows the window width, up to 45rem (narrow), 80rem (standard), or 120rem (wide). Text, figures, tables, and code share that width |
 | PDF source thumbnail | Optional, on by default | Show a live PDF crop of the current paragraph. The same switch is in the reader's `Typography` panel |
 | Double-click to correct while reading | Optional, off by default | Enable to open a correction by double-clicking text or an editable table cell while reading. Changes apply to open Markdown tabs |
@@ -59,14 +62,14 @@ Clearing the local cache asks for confirmation.
 
 If MinerU cloud returns `HTTP 401` or `token expired`, update the MinerU API key in `Settings -> Mktero`. Get a new key from [MinerU's official API key management page](https://mineru.net/apiManage/token). Signing in again in your browser does not update the key saved in the plugin.
 
-`Parsing model` belongs to the direct MinerU cloud request only. The Mktero service picks the model on the server, so that setting never reaches hosted conversion, and a self-hosted MinerU service keeps its own fixed request. An operation fixes the model when it starts, before the local-import check and before the PDF is loaded; a setting change applies to later operations only, and opening an item that is already running joins that run instead of moving or cancelling it. A stored value this build does not recognize reads as `VLM`, and so does a pending task recorded before the choice existed. See [MinerU cloud parsing model](./conversion.md#mineru-cloud-parsing-model) for cache, pending, and resume behaviour.
+Under `Parsing defaults`, click `Reset to defaults` to restore the selected service’s parsing settings, including the cloud model when on cloud. Each operation captures its settings before opening the file. A per-PDF choice takes precedence until you select `Use default settings` for that paper. See [MinerU cloud parsing model](./conversion.md#mineru-cloud-parsing-model) for cache and task recovery.
 
 The converters handle cancellation and resuming differently:
 
 | Converter | Behaviour |
 | --- | --- |
 | Mistral | Uses a synchronous request. You can cancel it locally, but there is no resumable server task |
-| MinerU cloud | Keeps its existing resumable task behaviour, and a resumed task keeps the parsing model fixed when that task started |
+| MinerU cloud | A pending task resumes with the model, OCR flag and language it started with |
 | Local MinerU | Keeps jobs only in its own process. Mktero does not resume them after that service restarts |
 
 ### AI translation

@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -6,7 +7,9 @@ import os from 'node:os';
 import { JSDOM } from 'jsdom';
 import { strToU8, zipSync } from 'fflate';
 import { MarkdownDocumentService } from '../src/core/markdown-document-service.js';
-import { createMarkdownCacheKey } from '../src/cache/markdown-cache.js';
+import { createMarkdownCacheKey, createZoteroMarkdownCache } from '../src/cache/markdown-cache.js';
+import { MarkdownTranslationService } from '../src/ai/markdown-translation-service.js';
+import { getAISettings } from '../src/config/ai-preferences.js';
 import { createMinerUResultKey } from '../src/cache/mineru-result-store.js';
 import { mineruCloudProfilesFor, MINERU_PARSER_PROFILE_ID } from '../src/mineru/parser-profile.js';
 
@@ -175,6 +178,7 @@ async function createHarness(t, { prefs: initialPrefs = {}, hosted = false } = {
     const completed = new Map();
     const buttons = new Map();
     const submissions = [];
+    const requestOptions = [];
     const uploads = [];
     const batches = new Map();
     const hostedState = { modelVersions: [] };
@@ -227,6 +231,7 @@ async function createHarness(t, { prefs: initialPrefs = {}, hosted = false } = {
         if (method === 'POST' && target === `${MINERU_API}/file-urls/batch`) {
             const body = JSON.parse(options.body);
             submissions.push(body.model_version);
+            requestOptions.push({ modelVersion: body.model_version, language: body.language, isOCR: body.files[0].is_ocr });
             const batchID = `batch-${submissions.length}`;
             batches.set(batchID, { model: body.model_version, dataID: body.files[0].data_id });
             return json(200, {
@@ -439,7 +444,19 @@ async function createHarness(t, { prefs: initialPrefs = {}, hosted = false } = {
     const exists = async file => fs.access(file).then(() => true, () => false);
     return {
         pdfData, tabs, owner, prefs, requests, unexpectedRequests, errors, completed,
-        submissions, uploads, hosted: hostedState, stop,
+        failChoiceWrite() {
+            const write = globals.IOUtils.writeUTF8;
+            globals.IOUtils.writeUTF8 = (file, ...args) => {
+                if (file.endsWith('mktero-imports/v1/index.json')) {
+                    globals.IOUtils.writeUTF8 = write;
+                    throw new Error('Failed index write');
+                }
+                return write(file, ...args);
+            };
+        },
+        choices: async () => JSON.parse(await fs.readFile(
+            path.join(profilePath, 'mktero-imports', 'v1', 'index.json'), 'utf8')).direct ?? [],
+        submissions, requestOptions, uploads, hosted: hostedState, stop,
         finish: gate.resolve,
         open(itemID) {
             if (!buttons.has(itemID)) {
@@ -461,6 +478,8 @@ async function createHarness(t, { prefs: initialPrefs = {}, hosted = false } = {
             () => readinessColumn.dataProvider(items.get(42)) === expected, description),
         readinessRecords: async () => JSON.parse(await fs.readFile(
             path.join(profilePath, 'mktero-readiness', 'v1', 'index.json'), 'utf8')).records,
+        hasRevision: cacheKey => exists(path.join(
+            profilePath, 'mktero-revisions', 'v1', 'entries', cacheKey, 'metadata.json')),
         hasMarkdown: cacheKey => exists(path.join(
             profilePath, 'mktero-cache', 'v1', 'entries', cacheKey, 'entry.json')),
         hasRaw: cacheKey => exists(path.join(
@@ -477,8 +496,12 @@ async function createHarness(t, { prefs: initialPrefs = {}, hosted = false } = {
 }
 
 async function readyText(shadow, expected) {
+    // The progressive document already displays text while the final cache and
+    // correction session are still being attached. Wait for the reader controls.
+    const options = shadow.querySelector('#mktero-mineru-options');
     await waitFor(() => shadow.querySelector('.cm-content')?.textContent.includes(expected)
-        && shadow.querySelector('#mktero-content')?.getAttribute('aria-busy') === 'false',
+        && shadow.querySelector('#mktero-content')?.getAttribute('aria-busy') === 'false'
+        && (options.hidden || !options.disabled),
     `a ready Markdown document containing ${JSON.stringify(expected)}`);
     assert.equal(shadow.querySelector('.message.error').hidden, true);
 }
@@ -521,3 +544,397 @@ function nodeIO() {
         write, writeUTF8: write,
     };
 }
+
+test('a global language change during upload affects only a later open', { timeout: 60_000 }, async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruEndpoint': 'cloud',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+        'extensions.mktero.mineruCloudLanguage': 'japan',
+    } });
+    h.open(42);
+    const first = await h.shadow('tab-1');
+    await h.waitForSubmission();
+    h.prefs.set('extensions.mktero.mineruCloudLanguage', 'en');
+    h.finish();
+    await readyText(first, 'Parsed with vlm');
+    await h.waitForResult(42);
+    const profile = JSON.parse(h.completed.get(42).parserProfile);
+    assert.equal(profile.batch.language, 'japan');
+    assert.equal(h.requestOptions[0].language, 'japan');
+    h.owner.Zotero_Tabs.close('tab-1');
+    h.completed.clear();
+    h.open(42);
+    await readyText(await h.shadow('tab-2'), 'Parsed with vlm');
+    await h.waitForResult(42);
+    await h.waitForReadiness('1', 'English cache is ready');
+    assert.deepEqual(h.requestOptions.map(row => row.language), ['japan', 'en']);
+    assert.equal(h.uploads.length, 2);
+    await h.stop();
+    h.assertDisposed();
+});
+
+async function openOptions(shadow) {
+    const button = shadow.querySelector('#mktero-mineru-options');
+    assert.equal(button.hidden, false);
+    await waitFor(() => !button.disabled, 'enabled per-PDF settings');
+    button.click();
+    return waitFor(() => shadow.querySelector('[data-mineru-dialog]'), 'the parsing dialog');
+}
+
+function choose(panel, field, value) {
+    const trigger = panel.querySelector('[data-field="' + field + '"]');
+    trigger.click();
+    const list = panel.querySelector('#' + trigger.getAttribute('aria-controls'));
+    assert.equal(list.hidden, false);
+    const option = [...list.children].find(button => button.value === value);
+    option.click();
+    assert.equal(list.hidden, true);
+    assert.equal(trigger.value, value);
+}
+
+test('per-PDF parsing survives reopening and following defaults reuses the previous document', async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+    } });
+    h.open(42);
+    const first = await h.shadow('tab-1');
+    h.finish();
+    await readyText(first, 'Parsed with vlm');
+    const panel = await openOptions(first);
+    choose(panel, 'modelVersion', 'pipeline');
+    choose(panel, 'language', 'japan');
+    panel.querySelector('[data-field="isOCR"]').click();
+    panel.querySelector('[data-action="apply"]').click();
+    await readyText(first, 'Parsed with pipeline');
+    assert.deepEqual((await h.choices())[0].options, {
+        endpoint: 'cloud', modelVersion: 'pipeline', isOCR: false, language: 'japan',
+    });
+    h.owner.Zotero_Tabs.close('tab-1');
+    h.open(42);
+    const second = await h.shadow('tab-2');
+    await readyText(second, 'Parsed with pipeline');
+    const reset = await openOptions(second);
+    assert.equal(reset.querySelector('[data-field="scope"]').value, 'fixed');
+    choose(reset, 'scope', 'follow');
+    reset.querySelector('[data-action="apply"]').click();
+    await readyText(second, 'Parsed with vlm');
+    assert.deepEqual(await h.choices(), []);
+    assert.equal(h.uploads.length, 2);
+    assert.deepEqual(h.requestOptions[1], { modelVersion: 'pipeline', language: 'japan', isOCR: false });
+    assert.deepEqual(h.errors, []);
+    await h.stop();
+    h.assertDisposed();
+});
+
+async function correctFirstWord(shadow, replacement, length) {
+    const content = shadow.querySelector('.cm-content');
+    const toggle = shadow.querySelector('#mktero-correction-toggle');
+    await waitFor(() => !toggle.disabled, 'editable corrections');
+    const editor = EditorView.findFromDOM(content);
+    editor.posAtCoords = () => 2;
+    if (shadow.querySelector('#mktero-correction-finish').parentElement.hidden) toggle.click();
+    content.dispatchEvent(new content.ownerDocument.defaultView.MouseEvent('dblclick', {
+        bubbles: true, cancelable: true, button: 0,
+    }));
+    assert.equal(content.getAttribute('contenteditable'), 'true', shadow.querySelector('.message.warning').textContent);
+    editor.dispatch({ changes: { from: 0, to: length, insert: replacement } });
+    shadow.querySelector('.mktero-correction-editor-save').click();
+    await waitFor(() => shadow.querySelector('.mktero-correction-editor-toolbar')?.hidden, 'the correction save');
+    await readyText(shadow, replacement);
+}
+
+test('a failed index write leaves the original correction editable and a later switch can reuse both versions', async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+    } });
+    h.open(42);
+    h.finish();
+    const shadow = await h.shadow('tab-1');
+    await readyText(shadow, 'Parsed with vlm');
+    await correctFirstWord(shadow, 'Edited', 6);
+    const switchModel = async () => {
+        const panel = await openOptions(shadow);
+        choose(panel, 'modelVersion', 'pipeline');
+        panel.querySelector('[data-action="apply"]').click();
+    };
+    h.failChoiceWrite();
+    await switchModel();
+    await waitFor(() => shadow.querySelector('.message.warning').textContent.includes('Could not save these settings'),
+        'failed choice warning', 3500);
+    await readyText(shadow, 'Edited');
+    await correctFirstWord(shadow, 'Corrected', 6);
+    await switchModel();
+    await readyText(shadow, 'Parsed with pipeline');
+    const panel = await openOptions(shadow);
+    choose(panel, 'scope', 'follow');
+    panel.querySelector('[data-action="apply"]').click();
+    await readyText(shadow, 'Corrected');
+    assert.equal(h.uploads.length, 2);
+    assert.deepEqual(await h.choices(), []);
+    await h.stop();
+    h.assertDisposed();
+});
+
+test('the failure page can retry with per-PDF settings and restores focus on cancel', async t => {
+    const h = await createHarness(t, { prefs: { 'extensions.mktero.conversionProvider': 'mineru' } });
+    h.open(42);
+    const shadow = await h.shadow('tab-1');
+    const entry = shadow.querySelector('#mktero-error-mineru-options');
+    await waitFor(() => !entry.hidden && !entry.disabled, 'the failure page');
+    entry.click();
+    const dialog = await waitFor(() => shadow.querySelector('[data-mineru-dialog]'), 'the retry dialog');
+    dialog.querySelector('[data-action="cancel"]').click();
+    await waitFor(() => !entry.disabled, 'enabled retry settings');
+    assert.equal(shadow.activeElement === entry, true, 'focus returns to the retry action');
+    assert.equal(h.uploads.length, 0);
+    h.prefs.set('extensions.mktero.mineruApiKey', 'cloud-fixture-token');
+    h.finish();
+    entry.click();
+    const retry = await waitFor(() => shadow.querySelector('[data-mineru-dialog]'), 'second retry dialog');
+    choose(retry, 'language', 'japan');
+    retry.querySelector('[data-action="apply"]').click();
+    await readyText(shadow, 'Parsed with vlm');
+    assert.equal(h.uploads.length, 1);
+    assert.equal((await h.choices())[0].options.language, 'japan');
+    await h.stop();
+    h.assertDisposed();
+});
+
+test('pinning the current parse preserves the editor, and changing defaults can safely switch a corrected PDF', async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+    } });
+    h.open(42);
+    h.finish();
+    const shadow = await h.shadow('tab-1');
+    await readyText(shadow, 'Parsed with vlm');
+    const pin = await openOptions(shadow);
+    choose(pin, 'scope', 'fixed');
+    pin.querySelector('[data-action="apply"]').click();
+    const follow = await openOptions(shadow);
+    assert.equal(follow.querySelector('[data-field="scope"]').value, 'fixed');
+    choose(follow, 'scope', 'follow');
+    follow.querySelector('[data-action="apply"]').click();
+    await waitFor(() => !shadow.querySelector('#mktero-mineru-options').disabled, 'saved default intent');
+    assert.deepEqual(await h.choices(), []);
+    await correctFirstWord(shadow, 'Edited', 6);
+    assert.equal(h.uploads.length, 1);
+    h.prefs.set('extensions.mktero.mineruCloudModelVersion', 'pipeline');
+    shadow.querySelector('#mktero-reparse').click();
+    const switchPanel = await waitFor(() => shadow.querySelector('[data-mineru-dialog]'), 'safe reparse', 3000);
+    switchPanel.querySelector('[data-action="apply"]').click();
+    await readyText(shadow, 'Parsed with pipeline');
+    const restore = await openOptions(shadow);
+    choose(restore, 'modelVersion', 'vlm');
+    restore.querySelector('[data-action="apply"]').click();
+    await readyText(shadow, 'Edited');
+    assert.equal(h.uploads.length, 2);
+    await h.stop();
+    h.assertDisposed();
+});
+
+test('retrying a failed hosted open preserves a closed direct MinerU correction', async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruCloudLanguage': 'japan',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+    } });
+    h.open(42);
+    h.finish();
+    const first = await h.shadow('tab-1');
+    await readyText(first, 'Parsed with vlm');
+    const { cacheKey } = await h.waitForResult(42);
+    await correctFirstWord(first, 'Corrected', 6);
+    h.owner.Zotero_Tabs.close('tab-1');
+    assert.ok(await h.hasRevision(cacheKey));
+    h.prefs.set('extensions.mktero.conversionProvider', 'mktero');
+    h.open(42);
+    const second = await h.shadow('tab-2');
+    const retry = second.querySelector('#mktero-error-retry');
+    await waitFor(() => !retry.hidden && !retry.disabled, 'failed hosted open', 4000);
+    assert.equal(second.querySelector('#mktero-error-mineru-options').hidden, true);
+    const errorCount = h.errors.length;
+    retry.click();
+    await waitFor(() => h.errors.length > errorCount && !retry.disabled, 'failed hosted retry', 4000);
+    assert.equal(await h.hasRevision(cacheKey), true, 'the previous direct correction was preserved');
+    assert.equal(h.uploads.length, 1);
+    await h.stop();
+    h.assertDisposed();
+});
+
+test('a confirmed reparse cannot switch languages during asynchronous correction cleanup', async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruCloudLanguage': 'japan',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+    } });
+    h.open(42);
+    h.finish();
+    const shadow = await h.shadow('tab-1');
+    await readyText(shadow, 'Parsed with vlm');
+    await correctFirstWord(shadow, 'Corrected', 6);
+    const remove = globalThis.IOUtils.remove;
+    let changed = false;
+    globalThis.IOUtils.remove = (file, options) => {
+        if (file.includes('mktero-revisions/v1/entries/')) {
+            changed = true;
+            h.prefs.set('extensions.mktero.mineruCloudLanguage', 'en');
+        }
+        return remove(file, options);
+    };
+    shadow.querySelector('#mktero-reparse').click();
+    const confirm = await waitFor(() => shadow.querySelector('[data-confirmation-action="confirm"]'),
+        'confirm removal of this version’s corrections', 3000);
+    confirm.click();
+    await waitFor(() => changed && h.uploads.length === 2, 'confirmed force refresh', 3500);
+    await readyText(shadow, 'Parsed with vlm');
+    assert.deepEqual(h.requestOptions.map(row => row.language), ['japan', 'japan']);
+    await h.stop();
+    h.assertDisposed();
+});
+
+test('a failed switch to a corrected candidate restores the translated view and both versions reopen locally', async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+        'extensions.mktero.aiProvider': 'custom',
+        'extensions.mktero.aiProtocol': 'openai-chat-completions',
+        'extensions.mktero.aiApiBase': 'https://ai.example.test/v1',
+        'extensions.mktero.aiApiKey': 'synthetic',
+        'extensions.mktero.aiModel': 'test-chat',
+        'extensions.mktero.aiTargetLanguage': 'zh-CN',
+    } });
+    h.open(42);
+    h.finish();
+    const first = await h.shadow('tab-1');
+    await readyText(first, 'Parsed with vlm');
+    const { cacheKey, markdown } = await h.waitForResult(42);
+    await correctFirstWord(first, 'First', 6);
+    const cache = createZoteroMarkdownCache({
+        zotero: globalThis.Zotero, ioUtils: globalThis.IOUtils, pathUtils: globalThis.PathUtils,
+    });
+    const service = new MarkdownTranslationService({
+        cache,
+        getSettings: () => getAISettings(globalThis.Zotero),
+        aiGateway: {
+            generateText: async ({ messages }) => ({
+                text: JSON.stringify(JSON.parse(messages.at(-1).content).map(({ id, units }) => ({
+                    id,
+                    units: units.map(unit => ({ id: unit.id, translatedMarkdown: 'Translation A' })),
+                }))),
+            }),
+        },
+    });
+    const result = await service.translateDocument({
+        documentKey: cacheKey, markdown: markdown.replace('Parsed', 'First'), targetLanguage: 'zh-CN',
+    });
+    assert.equal(result.partial, false);
+    h.owner.Zotero_Tabs.close('tab-1');
+    h.open(42);
+    const shadow = await h.shadow('tab-2');
+    await readyText(shadow, 'First');
+    const switchTo = async model => {
+        const panel = await openOptions(shadow);
+        if (model === 'vlm') choose(panel, 'scope', 'follow');
+        else choose(panel, 'modelVersion', model);
+        panel.querySelector('[data-action="apply"]').click();
+    };
+    await switchTo('pipeline');
+    await readyText(shadow, 'Parsed with pipeline');
+    await correctFirstWord(shadow, 'Second', 6);
+    await switchTo('vlm');
+    await readyText(shadow, 'First');
+    const translated = shadow.querySelector('[data-translation-view="translated"]');
+    assert.equal(translated.disabled, false);
+    translated.click();
+    const language = shadow.querySelector('[data-translation-language="zh-CN"]');
+    assert.equal(language.getAttribute('data-translation-status'), 'complete');
+    language.click();
+    await readyText(shadow, 'Translation A');
+    h.failChoiceWrite();
+    await switchTo('pipeline');
+    await waitFor(() => shadow.querySelector('.message.warning').textContent.includes('Could not save these settings'),
+        'rollback after staging the second correction', 3500);
+    await readyText(shadow, 'Translation A');
+    assert.deepEqual(await h.choices(), []);
+    await switchTo('pipeline');
+    await readyText(shadow, 'Second');
+    assert.equal(shadow.querySelector('.cm-content').textContent.includes('Translation A'), false);
+    assert.equal(h.uploads.length, 2);
+    await h.stop();
+    h.assertDisposed();
+});
+
+test('closing the owning window during a switch rolls back the choice before a later tab opens', { timeout: 15_000 }, async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+    } });
+    h.open(42);
+    h.finish();
+    const first = await h.shadow('tab-1');
+    await readyText(first, 'Parsed with vlm');
+    await correctFirstWord(first, 'Edited', 6);
+    const entered = deferred();
+    const resume = deferred();
+    const write = globalThis.IOUtils.writeUTF8;
+    globalThis.IOUtils.writeUTF8 = async (file, data, options) => {
+        await write(file, data, options);
+        if (file.endsWith('mktero-imports/v1/index.json')) {
+            globalThis.IOUtils.writeUTF8 = write;
+            entered.resolve();
+            await resume.promise;
+        }
+    };
+    const next = await openOptions(first);
+    choose(next, 'modelVersion', 'pipeline');
+    next.querySelector('[data-action="apply"]').click();
+    await entered.promise;
+    try {
+        globalThis.onMainWindowUnload({ window: {} });
+        assert.equal(first.host.isConnected, true, 'another window cannot unload this reader');
+        globalThis.onMainWindowUnload({ window: h.owner });
+        assert.equal(first.host.isConnected, false);
+        h.owner.Zotero_Tabs.close('tab-1');
+    }
+    finally {
+        resume.resolve();
+    }
+    globalThis.onMainWindowLoad({ window: h.owner });
+    h.open(42);
+    const second = await h.shadow('tab-2');
+    await readyText(second, 'Edited');
+    assert.deepEqual(await h.choices(), []);
+    assert.equal(h.uploads.length, 2);
+    await h.stop();
+    h.assertDisposed();
+});
+
+test('disabling the document cache keeps the PDF choice and requests a fresh conversion on reopen', async t => {
+    const h = await createHarness(t, { prefs: {
+        'extensions.mktero.conversionProvider': 'mineru',
+        'extensions.mktero.mineruApiKey': 'cloud-fixture-token',
+        'extensions.mktero.cacheEnabled': false,
+    } });
+    h.open(42);
+    h.finish();
+    const first = await h.shadow('tab-1');
+    await readyText(first, 'Parsed with vlm');
+    const panel = await openOptions(first);
+    choose(panel, 'modelVersion', 'pipeline');
+    panel.querySelector('[data-action="apply"]').click();
+    await readyText(first, 'Parsed with pipeline');
+    const { cacheKey } = h.completed.get(42);
+    assert.equal(await h.hasMarkdown(cacheKey), false);
+    h.owner.Zotero_Tabs.close('tab-1');
+    h.open(42);
+    await readyText(await h.shadow('tab-2'), 'Parsed with pipeline');
+    assert.deepEqual(h.submissions, ['vlm', 'pipeline', 'pipeline']);
+    assert.equal((await h.choices())[0].options.modelVersion, 'pipeline');
+    await h.stop();
+    h.assertDisposed();
+});
