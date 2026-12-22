@@ -13,9 +13,13 @@ export function createDirectMinerUReadiness({ index, readiness, readHash, getFil
         return directMinerUProfile(lookup({ ...id, sourceHash }) ?? defaults).cacheProfile;
     }
 
-    function verifyFile(key, id, item, defaults, stamp) {
-        if (pending.get(key)?.stamp === stamp) return;
-        const request = { stamp };
+    function verifyFile(key, id, item, defaults, stamp, onVerified) {
+        const existing = pending.get(key);
+        if (existing?.stamp === stamp) {
+            if (onVerified) existing.listeners.add(onVerified);
+            return;
+        }
+        const request = { stamp, listeners: new Set(onVerified ? [onVerified] : []) };
         pending.set(key, request);
         const current = () => active && pending.get(key) === request;
         tail = tail.then(async () => {
@@ -29,6 +33,9 @@ export function createDirectMinerUReadiness({ index, readiness, readHash, getFil
             verified.set(key, { stamp, hash, parserProfile, expectedKey });
             pending.delete(key);
             onChange?.();
+            if (request.listeners.size && readiness?.cacheKeyFor(item, parserProfile) === expectedKey) {
+                for (const notify of request.listeners) notify();
+            }
         }).catch(error => {
             if (active) onError?.(error);
         }).finally(() => {
@@ -36,8 +43,19 @@ export function createDirectMinerUReadiness({ index, readiness, readHash, getFil
         });
     }
 
+    function hasChoice(item, endpoint) {
+        try {
+            return index.hasDirect({ libraryID: item.libraryID, attachmentKey: item.key }, endpoint);
+        }
+        catch (error) {
+            onError?.(error);
+            return null;
+        }
+    }
+
     return {
-        cacheKeyFor(item, defaults, { verify = true } = {}) {
+        hasChoice,
+        cacheKeyFor(item, defaults, { verify = true, onVerified } = {}) {
             if (!active || !item) return null;
             try {
                 const id = { libraryID: item.libraryID, attachmentKey: item.key };
@@ -47,7 +65,7 @@ export function createDirectMinerUReadiness({ index, readiness, readHash, getFil
                 const key = id.libraryID + ':' + id.attachmentKey;
                 const known = verified.get(key);
                 if (known?.stamp !== stamp || known.parserProfile !== profileFor(id, defaults, known.hash)) {
-                    if (verify) verifyFile(key, id, item, defaults, stamp);
+                    if (verify) verifyFile(key, id, item, defaults, stamp, onVerified);
                     return null;
                 }
                 const cached = readiness?.cacheKeyFor(item, known.parserProfile);

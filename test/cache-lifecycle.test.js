@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CacheLifecycle, attachmentIdentity } from '../src/cache/cache-lifecycle.js';
+import { CacheLifecycle, attachmentIdentity, normalizeCacheOwnership } from '../src/cache/cache-lifecycle.js';
 
 const HASH = 'a'.repeat(64);
 const KEY = 'b'.repeat(64);
@@ -1027,5 +1027,20 @@ test('shutdown cancels an in-flight scan and prevents subsequent cleanup', async
     const scanCount = f.snapshots.length;
     assert.equal((await f.lifecycle.sweep()).removed, 0);
     assert.equal(f.snapshots.length, scanCount);
+    assert.deepEqual(f.removed, []);
+});
+
+test('adding a parse at the ownership limit preserves the original 256 resources', async () => {
+    const f = fixture();
+    const artifacts = Array.from({ length: 256 }, (_, index) => ({
+        store: 'revisions', key: index.toString(16).padStart(64, '0'),
+    }));
+    const full = owner({ artifacts, orphanedAt: null });
+    assert.deepEqual(normalizeCacheOwnership([full]), [full]);
+    assert.throws(() => normalizeCacheOwnership([{ ...full, artifacts: [...artifacts, RAW] }]), TypeError);
+    await f.lifecycle.remember(full);
+    await assert.rejects(f.lifecycle.remember(owner({ artifacts: [RAW] })), TypeError);
+    await f.lifecycle.remember(full);
+    assert.deepEqual(f.records(), [full]);
     assert.deepEqual(f.removed, []);
 });

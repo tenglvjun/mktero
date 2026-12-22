@@ -71,6 +71,10 @@ export class MinerUPendingTaskStore {
             ...(task?.parseOptions === undefined ? {} : { parseOptions: task.parseOptions }),
         };
         validateStoredTask(stored, conversionKey);
+        if (stored.parseOptions !== undefined) {
+            const model = normalizeMineruModelVersion(stored.modelVersion);
+            stored.parseOptions = cloudProfileForCall(model, stored.parseOptions).options;
+        }
         return this.#withOperation(async () => {
             await this.#ensureRoot();
             const taskPath = this.#taskPath(conversionKey);
@@ -220,10 +224,7 @@ function validateStoredTask(task, conversionKey) {
         throw new Error('Invalid pending MinerU task');
     }
     // An unknown model is an invalid record, not a record to guess about.
-    const model = normalizeMineruModelVersion(task.modelVersion);
-    if (task.parseOptions !== undefined) {
-        task.parseOptions = cloudProfileForCall(model, task.parseOptions).options;
-    }
+    normalizeMineruModelVersion(task.modelVersion);
 }
 
 function validOpaqueID(value) {
@@ -232,11 +233,24 @@ function validOpaqueID(value) {
 }
 
 function publicTask(stored) {
+    const modelVersion = normalizeMineruModelVersion(stored.modelVersion);
+    let parseOptions;
+    if (stored.parseOptions !== undefined) {
+        // A conflicting selection must block a duplicate upload, even after pruning.
+        try {
+            parseOptions = cloudProfileForCall(modelVersion, stored.parseOptions).options;
+        }
+        catch {
+            throw Object.assign(new Error('Conflicting pending MinerU options'), {
+                code: 'MINERU_PENDING_OPTIONS_MISMATCH',
+            });
+        }
+    }
     return {
         batchID: stored.batchID,
         dataID: stored.dataID,
         uploadedAt: stored.uploadedAt,
-        modelVersion: normalizeMineruModelVersion(stored.modelVersion),
-        ...(stored.parseOptions ? { parseOptions: stored.parseOptions } : {}),
+        modelVersion,
+        ...(parseOptions ? { parseOptions } : {}),
     };
 }

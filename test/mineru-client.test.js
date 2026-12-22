@@ -5,6 +5,7 @@ import {
     DEFAULT_MAX_ARCHIVE_BYTES,
     MinerUClient,
 } from '../src/mineru/mineru-client.js';
+import { MINERU_LANGUAGES } from '../src/mineru/direct-profile.js';
 import { createMinerUFigureInput } from '../src/mineru/document/prepare.js';
 import { createTestPNG } from './helpers/figure-fixtures.js';
 import { createLocalization } from '../src/i18n/localization.js';
@@ -833,12 +834,19 @@ test('language at batch level and OCR at file level', async () => {
             batch_id: 'batch-1', file_urls: ['https://upload.example/paper'],
         } });
     } });
-    await client.submit({
-        apiKey: 'fixture', fileData: Uint8Array.of(1), fileName: 'paper.pdf', dataID: 'abc',
-        parseOptions: { endpoint: 'cloud', modelVersion: 'pipeline', isOCR: false, language: 'japan' },
-    });
-    assert.deepEqual(body, {
-        files: [{ name: 'paper.pdf', data_id: 'abc', is_ocr: false }],
-        model_version: 'pipeline', enable_formula: true, enable_table: true, language: 'japan',
-    });
+    for (const modelVersion of ['vlm', 'pipeline']) {
+        for (const language of MINERU_LANGUAGES) {
+            for (const isOCR of [true, false]) {
+                await client.submit({
+                    apiKey: 'fixture', fileData: Uint8Array.of(1), fileName: 'paper.pdf', dataID: 'abc',
+                    parseOptions: { endpoint: 'cloud', modelVersion, isOCR, language },
+                });
+                assert.deepEqual(body, {
+                    files: [{ name: 'paper.pdf', data_id: 'abc', is_ocr: isOCR }],
+                    model_version: modelVersion, enable_formula: true, enable_table: true,
+                    ...(language === 'ch' ? {} : { language }),
+                });
+            }
+        }
+    }
 });

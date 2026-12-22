@@ -324,7 +324,7 @@ export class MinerUDocumentExtractor {
                 cacheEnabled,
                 defaults,
                 lookup: this.captureDirect?.(defaults.endpoint),
-                change: options.mineruChange,
+                change: options.mineruChange ?? options.reparseTarget,
             };
         }
         const parserProfile = this.#parserProfile();

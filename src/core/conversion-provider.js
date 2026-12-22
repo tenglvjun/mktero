@@ -42,8 +42,13 @@ export class ConversionProviderRouter {
 
     async extract(itemID, options) {
         const provider = this.#provider();
-        if (options?.mineruChange && (provider !== MINERU_PROVIDER || options.forceRefresh || options.localOnly)) {
-            throw Object.assign(new Error('Invalid switch target'), { code: 'MINERU_SELECTION_CHANGED' });
+        if (options?.mineruChange || options?.reparseTarget) {
+            const invalidOperation = options.mineruChange
+                ? options.forceRefresh || options.reparseTarget
+                : !options.forceRefresh;
+            if (provider !== MINERU_PROVIDER || options.localOnly || invalidOperation) {
+                throw Object.assign(new Error('Invalid parsing target'), { code: 'MINERU_SELECTION_CHANGED' });
+            }
         }
         const extractor = this.providers[provider];
         options = extractor.captureOptions?.(options) ?? options;

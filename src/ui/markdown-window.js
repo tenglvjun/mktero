@@ -1,4 +1,5 @@
 import { createParsingOptionsDialog } from './mineru-options-dialog.js';
+import { localizeConversionError } from './provider-neutral-copy.js';
 import { createInlineMarkdownEditor } from '../editor/inline-markdown-editor.js';
 import { projectSourceAnnotation } from '../editor/translation-presentation.js';
 import { searchMarkdownDocument } from '../markdown/markdown-document-search.js';
@@ -5064,9 +5065,7 @@ class MarkdownTabView {
         }
         catch (error) {
             if (this.destroyed || error?.name === 'AbortError') return;
-            const message = error?.code === 'MINERU_SWITCH_BUSY' ? 'mineruOptions.busy'
-                : error?.code === 'MINERU_SELECTION_CHANGED' ? 'mineruOptions.changed' : 'mineruOptions.invalid';
-            this.setDocumentActionStatus(message, { dismissAfter: true });
+            this.setDocumentActionStatus(localizeConversionError(error, key => key), { dismissAfter: true });
         }
         finally {
             this.documentActionBusy = null;

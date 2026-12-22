@@ -160,7 +160,7 @@ A newly imported snapshot has separate correction, translation, and reading-posi
 | Markdown, figures, translations, raw MinerU results, matching saved corrections, PDF text indexes, and reading positions | Zotero PDF files, notes, annotations, and saved snapshots |
 | The deleted attachment's local highlights, highlight-group records, import selections, and readiness markers | Exported files and llm-for-zotero source caches |
 
-Ownership is registered when Mktero next reads or imports a PDF. Recognizable older parser variants are adopted then; historical data whose ownership cannot be established stays on disk. Already recorded permanent deletions follow the same cleanup policy, and startup checks reconcile missed notifications.
+Mktero registers ownership when it next reads or imports a PDF. Each attachment and PDF hash can track up to 256 resource keys, including older parser versions. If another configuration would exceed the limit, Mktero keeps the existing records and leaves the additional files on disk. Recognizable older parser variants are adopted then; historical data whose ownership cannot be established stays on disk. Already recorded permanent deletions follow the same cleanup policy, and startup checks reconcile missed notifications.
 
 Citation caches and the legacy separate translation cache keep their existing expiry and size rules.
 

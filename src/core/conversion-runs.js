@@ -18,7 +18,10 @@ export function createConversionRunRegistry({
     const pendingListeners = new Map();
 
     return {
-        begin({ itemID, owner, forceRefresh = false, operation = 'convert', localOnly = false, mineruChange } = {}) {
+        begin({
+            itemID, owner, forceRefresh = false, operation = 'convert', localOnly = false,
+            mineruChange, reparseTarget,
+        } = {}) {
             validateItemID(itemID);
             if (!['convert', 'import-llm-cache', 'switch-mineru'].includes(operation)) {
                 throw new TypeError('An explicit conversion operation is required');
@@ -82,6 +85,7 @@ export function createConversionRunRegistry({
                     operation,
                     localOnly,
                     ...(switching ? { mineruChange } : {}),
+                    ...(reparseTarget ? { reparseTarget } : {}),
                     onProgress(progress, state) {
                         if (entry.settled || entry.controller.signal.aborted) return;
                         const nextState = state || {};

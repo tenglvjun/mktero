@@ -17,6 +17,7 @@ import { createMinerUResultKey } from '../src/cache/mineru-result-store.js';
 import { ownedCacheResources } from '../src/cache/cache-owned-resources.js';
 import { readDiagnosticEnvironment } from '../src/platform/zotero-diagnostic-snapshot.js';
 
+const now = () => 1_700_000_000_000;
 const PDF = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]);
 const defer = () => {
     let resolve;
@@ -53,7 +54,7 @@ async function fixture(t) {
         stat: async file => ({ type: 'regular', size: (await stat(file)).size }),
     };
     const pathUtils = { join: path.join, filename: path.basename };
-    const createStore = () => new MinerUPendingTaskStore({ rootPath, ioUtils, pathUtils });
+    const createStore = () => new MinerUPendingTaskStore({ rootPath, ioUtils, pathUtils, now });
     const cache = {
         get: async key => state.markdown.get(key) || null,
         put: async (key, value) => { state.markdown.set(key, value); },
@@ -95,7 +96,7 @@ async function fixture(t) {
     });
     const build = () => {
         const conversion = new MinerUConversion({
-            client, pendingTasks: createStore(), cache, resultStore,
+            client, pendingTasks: createStore(), cache, resultStore, now,
             prepareResult: value => value,
             createResultKey: (fileData, { requestProfile }) => createMinerUResultKey({ fileData, provider: 'mineru', requestProfile }),
         });
@@ -233,7 +234,7 @@ test('an old on-disk task without model metadata resumes as VLM without a new up
     await mkdir(path.join(rootPath, 'tasks'), { recursive: true });
     await writeFile(path.join(rootPath, 'tasks', `${keys.vlm.markdown}.json`), JSON.stringify({
         schemaVersion: 1, conversionKey: keys.vlm.markdown,
-        batchID: 'legacy-batch', dataID: 'legacy-data', uploadedAt: Date.now(),
+        batchID: 'legacy-batch', dataID: 'legacy-data', uploadedAt: now(),
     }));
     const result = await build().extract(42);
     assert.equal(result.resumedTask, true);
@@ -291,7 +292,7 @@ test('an interrupted Japanese batch survives a default-language open', async t =
 test('a pending batch for a different language is protected on both open and forced refresh', async t => {
     const { state, build, createStore, keys } = await fixture(t);
     const pending = {
-        batchID: 'japanese-batch', dataID: 'example', uploadedAt: Date.now(), modelVersion: 'vlm',
+        batchID: 'japanese-batch', dataID: 'example', uploadedAt: now(), modelVersion: 'vlm',
         parseOptions: { endpoint: 'cloud', modelVersion: 'vlm', isOCR: true, language: 'japan' },
     };
     const store = createStore();
@@ -300,5 +301,25 @@ test('a pending batch for a different language is protected on both open and for
         await assert.rejects(build().extract(42, { forceRefresh }), { code: 'MINERU_PENDING_OPTIONS_MISMATCH' });
         assert.deepEqual(await store.get(keys.vlm.markdown), pending);
     }
+    assert.equal(state.uploads, 0);
+});
+
+test('conflicting model fields in a retained task block retries without destroying the task', async t => {
+    const { state, keys, build, rootPath, createStore } = await fixture(t);
+    const key = keys.vlm.markdown;
+    const file = path.join(rootPath, 'tasks', key + '.json');
+    const record = JSON.stringify({
+        schemaVersion: 1, conversionKey: key, batchID: 'conflict', dataID: 'example',
+        modelVersion: 'vlm', uploadedAt: now(),
+        parseOptions: { endpoint: 'cloud', modelVersion: 'pipeline', language: 'japan', isOCR: false },
+    });
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, record);
+    await createStore().prune();
+    for (const forceRefresh of [false, true]) {
+        await assert.rejects(build().extract(42, { forceRefresh }), { code: 'MINERU_PENDING_OPTIONS_MISMATCH' });
+        assert.equal(await readFile(file, 'utf8'), record);
+    }
+    assert.deepEqual(state.submissions, []);
     assert.equal(state.uploads, 0);
 });

@@ -708,3 +708,41 @@ test('only the chosen parse variant contributes a new document, revision and ZIP
     assert.equal(next.length, baseline.length + 3);
     assert.equal(next.length <= 256, true);
 });
+
+test('two libraries retain independent parse choices and share content until the last owner disappears', async t => {
+    const f = await runtimeFixture(t);
+    const pdf = path.join(f.dir, 'other-library.pdf');
+    await fs.writeFile(pdf, DATA);
+    const other = {
+        id: 2, libraryID: 2, key: 'PDF1',
+        isPDFAttachment: () => true, getFilePathAsync: async () => pdf,
+    };
+    f.zotero.Libraries.getAll = () => [{ libraryID: 1 }, { libraryID: 2 }];
+    f.items.push(other);
+    const id = item => ({ libraryID: item.libraryID, attachmentKey: item.key, sourceHash: HASH });
+    const profile = directMinerUProfile({ endpoint: 'local', ocrMode: 'txt' });
+    const second = directMinerUProfile({ endpoint: 'local', ocrMode: 'ocr' });
+    for (const [item, choice] of [[f.item, profile], [other, second]]) {
+        await f.importIndex.commitDirect(id(item), {
+            endpoint: 'local', next: choice.options, expected: null, expectedImport: null,
+        });
+        await f.adapter.rememberPDF(item, DATA, null, choice);
+    }
+    const key = await createMarkdownCacheKey(DATA, { parserProfile: profile.cacheProfile });
+    await f.stores.markdown.put(key, { markdown: 'Shared variant', assets: [] });
+    const records = await f.ownership.read();
+    await f.adapter.rememberPDF(f.item, DATA, null, profile);
+    assert.deepEqual(await f.ownership.read(), records);
+    f.notify();
+    await f.run();
+    assert.equal(f.importIndex.captureDirect('local')(id(f.item)), null);
+    assert.deepEqual(f.importIndex.captureDirect('local')(id(other)), second.options);
+    assert.equal((await f.stores.markdown.get(key)).markdown, 'Shared variant');
+    f.items.length = 0;
+    f.adapter.requestCheck();
+    await f.run();
+    assert.equal(f.importIndex.captureDirect('local')(id(other)), null);
+    assert.equal(await f.stores.markdown.get(key), null);
+    assert.deepEqual(await f.ownership.read(), []);
+    assert.deepEqual(f.errors, []);
+});

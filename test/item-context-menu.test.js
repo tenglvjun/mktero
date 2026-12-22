@@ -862,3 +862,36 @@ test('hides the collection export submenu when the callback is omitted', () => {
         true
     );
 });
+
+test('per-PDF verification can reveal the export menu independently in two windows', () => {
+    const pdf = pdfItem(42);
+    let ready = false;
+    const callbacks = [];
+    function openMenu() {
+        const harness = createMenuHarness([pdf]);
+        const dispose = registerItemContextMenu({
+            zotero: { Items: { get: () => null } },
+            window: harness.window,
+            rootURI: 'resource://mktero/',
+            onOpen: assert.fail,
+            onExport: assert.fail,
+            hasMarkdown(item, { onVerified } = {}) {
+                if (!ready) callbacks.push(onVerified);
+                return ready && item === pdf;
+            },
+            onError: assert.fail,
+        });
+        showItemMenu(harness);
+        return { dispose, menu: exportSubmenu(harness).element };
+    }
+    const first = openMenu();
+    const second = openMenu();
+    assert.equal(first.menu.hidden, true);
+    assert.equal(second.menu.hidden, true);
+    first.dispose();
+    ready = true;
+    for (const refresh of callbacks) refresh();
+    assert.equal(first.menu.hidden, true);
+    assert.equal(second.menu.hidden, false);
+    second.dispose();
+});

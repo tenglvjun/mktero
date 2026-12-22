@@ -108,3 +108,18 @@ test('authoritative async reads verify the PDF even without a synchronous filesy
     f.model.dispose();
     assert.equal(f.model.cacheKeyFor(item), null);
 });
+
+test('a verified replacement file may use its direct settings even with an older import', async () => {
+    const f = fixture();
+    f.current = null;
+    const options = { allowProviderFallback: true };
+    assert.equal(f.model.cacheKeyFor(item, options), null);
+    await drain();
+    assert.equal(f.model.cacheKeyFor(item, options), undefined);
+    assert.deepEqual(await f.model.validate(item, options), { selected: false, cacheKey: null });
+    f.fileStamp = 'newest';
+    f.current = { sourceHash: A, snapshotHash: A, importedAt: 10 };
+    assert.equal(f.model.cacheKeyFor(item, options), null);
+    await drain();
+    assert.equal(f.model.cacheKeyFor(item, options), A);
+});
