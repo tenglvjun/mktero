@@ -2270,6 +2270,8 @@ test('opens annotation actions only after an intentional hover', () => {
     const editor = createInlineMarkdownEditor({
         parent: document.querySelector('#editor'),
         initialMarkdown: '',
+        getAnnotationTool: () => 'highlight',
+        createMarkdownAnnotation: async draft => draft,
     });
     editor.setDocument({
         markdown: 'Important result.',
@@ -2297,6 +2299,20 @@ test('opens annotation actions only after an intentional hover', () => {
         return timerID;
     };
     dom.window.clearTimeout = timerID => scheduled.delete(timerID);
+
+    document.elementFromPoint = () => line;
+    document.caretPositionFromPoint = () => ({ offsetNode: annotation.firstChild, offset: 0 });
+    EditorView.findFromDOM(line).coordsForChar = () => ({
+        left: 0, top: 0, right: 10, bottom: 20, width: 10, height: 20,
+    });
+    const press = new dom.window.PointerEvent('pointerdown', {
+        pointerType: 'mouse', isPrimary: true, pointerId: 1, button: 0, bubbles: true, cancelable: true,
+    });
+    line.dispatchEvent(press);
+    assert.equal(press.defaultPrevented, true);
+    annotation.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    assert.ok(![...scheduled.values()].some(timer => timer.delay === 220));
+    editor.cancelAnnotationGesture();
 
     annotation.dispatchEvent(new dom.window.MouseEvent('mouseover', {
         bubbles: true,

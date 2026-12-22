@@ -928,11 +928,22 @@ export class MarkdownTabPresenter {
         }
     }
 
-    syncContextPanes() {
+    syncTabWindows(event) {
         for (const window of [...this.contextPanes.keys()]) {
             try {
-                if (window.closed === true) this.releaseContextPane(window);
-                else this.syncContextPane(window);
+                if (window.closed === true) {
+                    this.releaseContextPane(window);
+                    continue;
+                }
+                this.syncContextPane(window);
+                if (event !== 'select') continue;
+                const selected = window.Zotero_Tabs?.selectedID;
+                if (selected == null) continue;
+                for (const entry of this.presentations.values()) {
+                    if (entry.owner === window && !entry.closed && entry.tabID !== selected) {
+                        entry.view.cancelAnnotationGesture?.();
+                    }
+                }
             }
             catch {
                 this.releaseContextPane(window);
@@ -950,7 +961,7 @@ export class MarkdownTabPresenter {
                 notify: (event, type) => {
                     if (type !== 'tab') return;
                     if (!['select', 'add', 'close'].includes(event)) return;
-                    this.syncContextPanes();
+                    this.syncTabWindows(event);
                 },
             }, ['tab'], 'mktero-context-pane');
         }

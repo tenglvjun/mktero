@@ -256,7 +256,7 @@ function caretFrom(root, event) {
     }
 }
 
-function elementAtPointer(view, event) {
+export function elementAtPointer(view, event) {
     if (!hasPointer(event)) return null;
     for (const root of pointerRoots(view, event)) {
         if (typeof root?.elementFromPoint !== 'function') continue;

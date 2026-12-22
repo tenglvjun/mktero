@@ -46,6 +46,13 @@ const SELECTION_TRANSLATION_ERROR_KEYS = new Map([
     ['AI_RESPONSE_TOO_LARGE', 'ai.responseTooLarge'],
 ]);
 
+export function selectionAnnotationDraft(selection, type = 'highlight') {
+    return {
+        ...selection, source: 'markdown', type, comment: '',
+        color: ZOTERO_ANNOTATION_COLORS[0].value,
+    };
+}
+
 export function createAnnotationPopup(parent, {
     localization = createLocalization(),
     createMarkdownAnnotation,
@@ -307,10 +314,7 @@ export function createAnnotationPopup(parent, {
     }) => {
         const { document, close, reposition } = context;
         popupGeneration++;
-        const annotation = selection && {
-            ...selection, source: 'markdown', type: 'highlight', comment: '',
-            color: ZOTERO_ANNOTATION_COLORS[0].value,
-        };
+        const annotation = selection && selectionAnnotationDraft(selection);
         let cancelTranslation;
         const content = createMarkdownSelectionActions(document, annotation, t, {
             selectionContext,
@@ -1421,7 +1425,7 @@ function isFatalSelectionTranslationError(error) {
     return SELECTION_TRANSLATION_ERROR_KEYS.has(error?.code);
 }
 
-function annotationErrorKey(error, fallbackKey) {
+export function annotationErrorKey(error, fallbackKey) {
     return SELECTION_TRANSLATION_ERROR_KEYS.get(error?.code)
         || ANNOTATION_ERROR_KEYS.get(error?.code)
         || fallbackKey;

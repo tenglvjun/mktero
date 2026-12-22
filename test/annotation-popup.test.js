@@ -1,7 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { createAnnotationPopup } from '../src/editor/annotation-popup.js';
+import { createAnnotationPopup, selectionAnnotationDraft } from '../src/editor/annotation-popup.js';
+
+test('builds a yellow annotation from the resolved source selection', () => {
+    const selection = { text: 'data', ranges: [{ from: 3, to: 7 }] };
+    assert.equal(selectionAnnotationDraft(selection).type, 'highlight');
+    assert.deepEqual(selectionAnnotationDraft(selection, 'underline'), {
+        ...selection, source: 'markdown', type: 'underline', comment: '', color: '#ffd400',
+    });
+    assert.equal(selection.type, undefined);
+});
 
 function deferred() {
     let resolve;

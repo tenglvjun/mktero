@@ -6,7 +6,13 @@ Create annotations from Markdown, write Zotero notes beside the paper, and corre
 
 ## Annotate from Markdown
 
-Existing Zotero text highlights and underlines load when a document opens. To add an annotation:
+Existing Zotero text highlights and underlines load when a document opens.
+
+To mark several passages, choose `Highlight tool` or `Underline tool` in the top toolbar. Drag across original body text or a heading with a finger, pen, or mouse. Each time you release, Mktero saves a yellow annotation. Swipe in either margin to scroll. Choose the active tool again or press Esc to exit. The tool applies only to the current tab.
+
+In `Bilingual` view, keep each drag within one original passage. To annotate translated text, select it and check the matching original in the popup.
+
+You can also create and edit annotations through the selection popup.
 
 1. Drag across a heading or body text, including text immediately below a figure or display formula. A drag can start on a citation, figure/table reference, or footnote mark; clicking without dragging still opens that reference.
 2. Click the `Add highlight` icon (an A on a colored background) or the `Add underline` icon (an A with a line beneath it) to save a yellow mark. The same popup now starts with color circles for either type of annotation. Choose a circle to change the color, or click `Add comment` to write a comment. To write a comment straight from the selection, click `Add comment` before choosing a type. Saving that comment creates a yellow highlight. When the local PDF text index finds a reliable match, Mktero saves the mark as a Zotero PDF annotation of the same type.

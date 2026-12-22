@@ -43,6 +43,134 @@ function selectAndHighlight(document, ownerWindow, target, eventTarget = null) {
     return actions;
 }
 
+function toolEditor(t, options = {}) {
+    const dom = new JSDOM('<div id="editor"></div>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    const parent = document.querySelector('#editor');
+    const saves = [];
+    const timers = new Map();
+    let timerID = 0;
+    const schedule = dom.window.setTimeout.bind(dom.window);
+    const clearTimer = dom.window.clearTimeout.bind(dom.window);
+    dom.window.setTimeout = (fn, delay, ...args) => {
+        if (delay !== 250) return schedule(fn, delay, ...args);
+        timers.set(--timerID, () => fn(...args));
+        return timerID;
+    };
+    dom.window.clearTimeout = id => {
+        if (!timers.delete(id)) clearTimer(id);
+    };
+    let translations = 0;
+    const editor = createInlineMarkdownEditor({
+        parent, initialMarkdown: 'alpha beta gamma',
+        getAnnotationTool: () => 'highlight',
+        shouldAutoTranslateSelection: () => true,
+        translateSelection: async () => { translations++; return { text: 'test' }; },
+        createMarkdownAnnotation: async (draft, context) => {
+            saves.push({ draft, context });
+            return { ...draft, id: 'mktero-test' };
+        },
+        ...options,
+    });
+    t.after(() => { editor.destroy(); dom.window.close(); });
+    const content = parent.querySelector('.cm-content');
+    const view = EditorView.findFromDOM(content);
+    const node = textNodeContaining(content, 'alpha beta');
+    const line = node.parentElement.closest('.cm-line');
+    const rect = { left: 0, right: 160, top: 0, bottom: 24, width: 160, height: 24 };
+    for (const element of [line, content, view.scrollDOM]) element.getBoundingClientRect = () => rect;
+    document.elementFromPoint = () => line;
+    document.caretPositionFromPoint = x => ({ offsetNode: node, offset: Math.round(x / 10) });
+    view.posAndSideAtCoords = ({ x }) => ({ pos: Math.round(x / 10), assoc: 0 });
+    view.coordsForChar = pos => ({ ...rect, left: pos * 10, right: pos * 10 + 10, width: 10 });
+
+    function send(type, x) {
+        line.dispatchEvent(new dom.window.PointerEvent(type, {
+            bubbles: true, cancelable: true, isPrimary: true, pointerType: 'touch',
+            pointerId: 3, clientX: x, clientY: 12, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+        }));
+    }
+    function drag() {
+        send('pointerdown', 60);
+        send('pointermove', 80);
+        send('pointerup', 100);
+        line.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true, clientX: 100, clientY: 12 }));
+    }
+    return { editor, parent, view, saves, timers, send, drag, translations: () => translations };
+}
+
+test('a tool drag creates one annotation without starting selection translation', async t => {
+    const { editor, parent, saves, timers, drag, translations } = toolEditor(t);
+    drag();
+    await Promise.resolve();
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].draft.text, 'beta');
+    assert.equal(saves[0].draft.type, 'highlight');
+    assert.deepEqual(saves[0].draft.ranges, [{ from: 6, to: 10 }]);
+    assert.equal(saves[0].context.side, 'source');
+    assert.equal(parent.querySelector('.mktero-markdown-selection-actions'), null);
+    for (const run of [...timers.values()]) run();
+    await Promise.resolve();
+    assert.equal(translations(), 0);
+    assert.equal(editor.getMarkdown(), 'alpha beta gamma');
+});
+
+test('a failed tool save leaves the next drag available', async t => {
+    const errors = [];
+    let attempts = 0;
+    const { drag } = toolEditor(t, {
+        onAnnotationActionError: key => errors.push(key),
+        createMarkdownAnnotation: async draft => {
+            if (++attempts === 1) throw new Error('failed');
+            return draft;
+        },
+    });
+    drag();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors, ['annotation.createFailed']);
+    drag();
+    assert.equal(attempts, 2);
+});
+
+test('a delayed tool save cannot clear a newer keyboard selection', async t => {
+    const pending = Promise.withResolvers();
+    const { view, drag } = toolEditor(t, { createMarkdownAnnotation: () => pending.promise });
+    drag();
+    view.dispatch({ selection: { anchor: 11, head: 16 }, userEvent: 'select.keyboard' });
+    pending.resolve({ id: 'first' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to), 'gamma');
+});
+
+test('a delayed tool failure preserves a new native selection before CodeMirror observes it', async t => {
+    const pending = Promise.withResolvers();
+    const { parent, drag } = toolEditor(t, { createMarkdownAnnotation: () => pending.promise });
+    drag();
+    const node = textNodeContaining(parent, 'alpha beta');
+    const selection = parent.ownerDocument.getSelection();
+    selection.setBaseAndExtent(node, 11, node, 16);
+    pending.reject(new Error('delayed failure'));
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(selection.toString(), 'gamma');
+});
+
+test('changing the original ranges cancels a drag, refreshing the overlay keeps it', t => {
+    const { editor, send, saves } = toolEditor(t);
+    const model = { markdown: 'alpha beta gamma', translationView: 'compare',
+        sourceActionRanges: [{ from: 0, to: 10 }], sourceMarkdown: 'alpha beta' };
+    editor.setDocument(model);
+    send('pointerdown', 60);
+    editor.setDocument({ ...model, sourceActionRanges: [{ from: 0, to: 11 }] });
+    send('pointerup', 100);
+    assert.equal(saves.length, 0);
+    send('pointerdown', 60);
+    editor.setDocument({ ...model, sourceActionRanges: [{ from: 0, to: 11 }],
+        annotationOverlay: { matched: [], unmatched: [] } });
+    send('pointerup', 100);
+    assert.equal(saves.length, 1);
+});
+
 test('creates a local highlight from a whole heading line without Markdown marks', async () => {
     const markdown = '### 3.1 Execution State and Schema Authoring\n\nBody paragraph.';
     const created = [];

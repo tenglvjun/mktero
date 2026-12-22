@@ -139,6 +139,47 @@ function createPresenter(mainWindow, harness, zoteroOverrides = {}) {
     });
 }
 
+test('the tab notifier cancels only background gestures, even when another window is gone', () => {
+    const previous = createMainWindow();
+    const win = createMainWindow();
+    let activeWindow = previous;
+    const harness = createViewHarness();
+    let observer;
+    const unregistered = [];
+    const presenter = createPresenter(win, harness, {
+        getMainWindow: () => activeWindow,
+        Notifier: {
+            registerObserver(value, types) {
+                if (types.includes('tab')) observer = value;
+                return 1;
+            },
+            unregisterObserver: id => unregistered.push(id),
+        },
+    });
+    try {
+        presenter.open(21);
+        activeWindow = win;
+        presenter.open(42);
+        presenter.open(84);
+        const cancelled = [];
+        harness.views.forEach((view, index) => {
+            view.cancelAnnotationGesture = () => cancelled.push(index);
+        });
+        win.Zotero_Tabs.selectedID = 'tab-2';
+        previous.Zotero_Tabs.selectedID = 'tab-1';
+        observer.notify('select', 'tab');
+        assert.deepEqual(cancelled, [1]);
+        Object.defineProperty(previous.Zotero_Tabs, 'selectedID', {
+            get() { throw new Error('unloaded window'); },
+        });
+        win.Zotero_Tabs.selectedID = 'tab-1';
+        observer.notify('select', 'tab');
+        assert.deepEqual(cancelled, [1, 2]);
+    }
+    finally { presenter.dispose(); }
+    assert.deepEqual(unregistered, [1]);
+});
+
 test('focuses the reader when its Zotero tab is selected', () => {
     const mainWindow = createMainWindow();
     const harness = createViewHarness();

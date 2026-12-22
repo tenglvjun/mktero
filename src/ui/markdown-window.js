@@ -524,6 +524,9 @@ class MarkdownTabView {
         this.activeAnnotationID = null;
         this.annotationSelectionGeneration = 0;
         this.annotationCreationGeneration = 0;
+        this.annotationTool = null;
+        this.annotationToolIdentity = null;
+        this.tableCorrectionActive = false;
         this.renderedCacheKey = '';
         this.didRestorePersistedPosition = false;
         this.readingPositionTimer = null;
@@ -666,6 +669,8 @@ class MarkdownTabView {
                 this.resolveRestoredFigureURL(figure)
             ),
             openLink: href => this.openLink(href),
+            getAnnotationTool: () => this.annotationTool && this.isMarkdownTabForeground()
+                ? this.annotationTool : null,
             createMarkdownAnnotation: (annotation, selectionContext) => (
                 this.createMarkdownAnnotation(annotation, selectionContext)
             ),
@@ -773,7 +778,12 @@ class MarkdownTabView {
                 this.restoreCorrection(blockID)
             ),
             onCorrectionError: error => this.reportCorrectionError(error),
+            onTableCorrectionActivityChange: active => {
+                this.tableCorrectionActive = active;
+                this.syncAnnotationTools(this.model);
+            },
             onActiveCorrectionChange: active => {
+                this.syncAnnotationTools(this.model);
                 if (active || !this.deferredRenderModel) return;
                 const model = this.deferredRenderModel;
                 this.deferredRenderModel = null;
@@ -1328,6 +1338,7 @@ class MarkdownTabView {
         if (this.destroyed || !this.elements?.actionStatus) return;
         this.setDocumentActionStatus(messageKey || 'annotation.actionFailed', {
             dismissAfter: true,
+            toolHint: Boolean(this.annotationTool),
         });
     }
 
@@ -1436,17 +1447,26 @@ class MarkdownTabView {
         if (typeof this.model.onCreateMarkdownAnnotation !== 'function') {
             throw new Error('Markdown annotation creation is unavailable');
         }
-        const itemID = this.model.itemID;
+        const { itemID, sourceItemID, documentID } = this.model;
+        const sameSource = () => !this.destroyed && this.model.itemID === itemID
+            && this.model.sourceItemID === sourceItemID && this.model.documentID === documentID;
         const creation = ++this.annotationCreationGeneration;
         const selection = this.annotationSelectionGeneration;
         const createAnnotation = this.model.onCreateMarkdownAnnotation;
         const feedback = selectionContext?.rangesAreSource === true
             ? { itemID, localID: null, key: null, skipped: selectionContext.skippedBlockCount || 0 } : null;
-        if (feedback || this.translatedAnnotationFeedback) this.clearDocumentActionStatus();
+        if (feedback || this.translatedAnnotationFeedback || this.elements.actionStatus.hasAttribute('data-tool-hint')) {
+            this.clearDocumentActionStatus();
+        }
         this.translatedAnnotationFeedback = feedback;
         let saved;
         try {
             const draft = await this.prepareMarkdownAnnotationDraft(annotation, selectionContext);
+            // A saved note can switch PDFs while the draft is being located.
+            if (!sameSource()) {
+                if (this.translatedAnnotationFeedback === feedback) this.translatedAnnotationFeedback = null;
+                return;
+            }
             saved = await createAnnotation(draft);
             if (feedback) feedback.matched = draft.ranges.length;
         }
@@ -1454,7 +1474,7 @@ class MarkdownTabView {
             if (this.translatedAnnotationFeedback === feedback) this.translatedAnnotationFeedback = null;
             throw error;
         }
-        if (this.destroyed || this.model.itemID !== itemID) return saved;
+        if (!sameSource()) return saved;
         if (feedback) feedback.localID = saved.id;
         const selectSaved = creation === this.annotationCreationGeneration
             && selection === this.annotationSelectionGeneration;
@@ -2461,6 +2481,8 @@ class MarkdownTabView {
             reportProblem: documentActions.reportProblem,
             reportProblemLabel: documentActions.reportProblemLabel,
             readerControls: documentActions.readerControls,
+            annotationTools: documentActions.annotationTools,
+            annotationButtons: documentActions.annotationButtons,
             readerFontSize: documentActions.readerFontSize,
             readerFontSizeLabel: documentActions.readerFontSizeLabel,
             readerFontDecrease: documentActions.readerFontDecrease,
@@ -3042,6 +3064,22 @@ class MarkdownTabView {
             citationGraphButton,
             settingsButton
         );
+        const annotationTools = this.createElement('div', {
+            class: 'markdown-annotation-tools', role: 'group',
+        });
+        const annotationButtons = [];
+        for (const [type, key, icon] of [
+            ['highlight', 'annotation.toolHighlight', LUCIDE_ICONS.annotationHighlight],
+            ['underline', 'annotation.toolUnderline', LUCIDE_ICONS.annotationUnderline],
+        ]) {
+            const button = this.createElement('button', {
+                type: 'button', class: 'markdown-annotation-tool',
+                'data-annotation-tool-button': type, 'aria-pressed': 'false',
+            });
+            button.appendChild(createLucideIcon(this.document, icon, { size: 16 }));
+            annotationTools.appendChild(button);
+            annotationButtons.push({ button, key });
+        }
         // A divider between the view settings and the reading tools.
         const readerControlsDivider = this.createElement('span', {
             class: 'markdown-toolbar-divider',
@@ -3052,7 +3090,8 @@ class MarkdownTabView {
             typography,
             focusToggle,
             readerControlsDivider,
-            documentSearchControls.documentSearchToggle
+            documentSearchControls.documentSearchToggle,
+            annotationTools
         );
         const correctionToggle = this.createElement('button', {
             id: 'mktero-correction-toggle',
@@ -3623,6 +3662,8 @@ class MarkdownTabView {
             githubReposButton,
             githubReposMenu,
             readerControls,
+            annotationTools,
+            annotationButtons,
             readerFontSize,
             readerFontSizeLabel,
             readerFontDecrease,
@@ -3752,6 +3793,13 @@ class MarkdownTabView {
     }
 
     bindActions() {
+        for (const { button } of this.elements.annotationButtons) {
+            this.listen(button, 'click', () => {
+                if (button.disabled || this.elements.annotationTools.hidden) return;
+                const next = button.dataset.annotationToolButton;
+                this.setAnnotationTool(this.annotationTool === next ? null : next);
+            });
+        }
         this.listen(this.elements.navigationBack, 'click', () => {
             this.editor.goNavigationBack?.();
         });
@@ -4067,6 +4115,21 @@ class MarkdownTabView {
         this.listen(this.elements.readerFontOptions, 'keydown', event => {
             this.handleReaderFontOptionKeydown(event);
         });
+        const exitAnnotationTool = event => {
+            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing
+                || !this.annotationTool || this.printPreview || this.hasOpenReaderMenu()
+                || this.documentSearchOpen || !this.isMarkdownTabForeground()
+                || this.shortcutBlockedByForeignFocus(event)
+                || this.elements.editorHost.querySelector('[aria-modal="true"]')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.setAnnotationTool(null);
+        };
+        // The selection popup handles Escape at the document first. Capture
+        // inside the editor before CodeMirror consumes it to collapse a range.
+        this.listen(this.elements.editorHost, 'keydown', event => {
+            if (event.target.closest?.('.cm-content')) exitAnnotationTool(event);
+        }, true);
         this.listen(this.ownerWindow, 'keydown', event => {
             if (event.key === 'Escape' && this.translationLanguagesOpen) {
                 event.preventDefault();
@@ -4112,6 +4175,10 @@ class MarkdownTabView {
             if (event.key === 'Escape' && this.documentSearchOpen) {
                 event.preventDefault();
                 this.closeDocumentSearch();
+                return;
+            }
+            if (event.key === 'Escape' && this.annotationTool) {
+                exitAnnotationTool(event);
                 return;
             }
             if (event.key === 'Escape'
@@ -5131,10 +5198,11 @@ class MarkdownTabView {
         }
     }
 
-    setDocumentActionStatus(key, { dismissAfter = false, translatedAnnotation = null } = {}) {
+    setDocumentActionStatus(key, { dismissAfter = false, translatedAnnotation = null, toolHint = false } = {}) {
         this.clearDocumentActionStatus();
         this.translatedAnnotationFeedback = translatedAnnotation;
-        if (translatedAnnotation) this.elements.actionStatus.setAttribute('data-annotation-feedback', 'true');
+        if (translatedAnnotation || toolHint) this.elements.actionStatus.setAttribute('data-annotation-feedback', 'true');
+        if (toolHint) this.elements.actionStatus.setAttribute('data-tool-hint', key);
         const status = this.t(key);
         this.elements.actionStatus.textContent = translatedAnnotation?.skipped
             ? this.t('annotation.translatedPartialSave', {
@@ -5733,6 +5801,7 @@ class MarkdownTabView {
         }
         if (!this.elements?.actionStatus) return;
         this.elements.actionStatus.removeAttribute('data-annotation-feedback');
+        this.elements.actionStatus.removeAttribute('data-tool-hint');
         this.elements.actionStatus.textContent = '';
         this.elements.actionStatus.hidden = true;
     }
@@ -5846,6 +5915,7 @@ class MarkdownTabView {
     handleTabSelection(selected) {
         if (this.destroyed) return;
         if (!selected) {
+            this.cancelAnnotationGesture();
             this.printPreview?.close({ restoreFocus: false });
             this.cancelReadingSurfaceFocus();
             return;
@@ -6554,6 +6624,14 @@ class MarkdownTabView {
     }
 
     syncStaticLocalization() {
+        this.elements.annotationTools.setAttribute('aria-label', this.t('annotation.toolGroup'));
+        for (const { button, key } of this.elements.annotationButtons) {
+            button.setAttribute('aria-label', this.t(key));
+            button.setAttribute('title', this.t(key));
+            button.setAttribute('aria-description', this.t('annotation.toolHint'));
+        }
+        const hint = this.elements.actionStatus.getAttribute('data-tool-hint');
+        if (hint) this.elements.actionStatus.textContent = this.t(hint);
         this.host.setAttribute('aria-label', this.t('viewer.label'));
         this.elements.progressHeadingLabel.textContent = this.t('loading.progress');
         this.elements.editorSection.setAttribute(
@@ -6920,7 +6998,48 @@ class MarkdownTabView {
         this.syncSidePanelControlLabels('notes');
     }
 
+    cancelAnnotationGesture() {
+        this.editor?.cancelAnnotationGesture?.();
+    }
+
+    setAnnotationTool(next) {
+        if (next === this.annotationTool) return;
+        this.cancelAnnotationGesture();
+        this.annotationTool = next;
+        const { editorHost, annotationButtons, actionStatus } = this.elements;
+        if (next) editorHost.dataset.annotationTool = next;
+        else editorHost.removeAttribute('data-annotation-tool');
+        for (const { button } of annotationButtons) {
+            button.setAttribute('aria-pressed', String(button.dataset.annotationToolButton === next));
+        }
+        if (next && actionStatus.hidden && !this.translatedAnnotationFeedback) {
+            this.setDocumentActionStatus('annotation.toolHint', { dismissAfter: true, toolHint: true });
+        }
+        else if (!next && actionStatus.hasAttribute('data-tool-hint')) {
+            this.clearDocumentActionStatus();
+        }
+    }
+
+    syncAnnotationTools(model) {
+        const mode = hasAvailableTranslation(model) ? model.translationView || 'original' : 'original';
+        const identity = [model.documentID, model.itemID, model.sourceItemID, model.cacheKey, mode];
+        const changed = this.annotationToolIdentity
+            && !sameIdentityList(this.annotationToolIdentity, identity);
+        this.annotationToolIdentity = identity;
+        const available = model.status === 'ready' && model.renderMode !== 'html'
+            && model.translationView !== 'translated' && !model.correctionMode
+            && typeof model.onCreateMarkdownAnnotation === 'function';
+        const editing = this.tableCorrectionActive || this.editor?.hasActiveCorrection?.();
+        if (!available || changed || editing) this.setAnnotationTool(null);
+        this.elements.annotationTools.hidden = !available;
+        this.elements.editorActions.classList.toggle('has-annotation-tools', available);
+        for (const { button } of this.elements.annotationButtons) {
+            button.disabled = !available || Boolean(editing);
+        }
+    }
+
     syncDocumentActions(model, loadingView) {
+        this.syncAnnotationTools(model);
         const reparseAvailable = typeof model.onReparse === 'function';
         const figureRestorationPending = model.figureRestoration?.status === 'pending';
         // Output actions stay visible while figures are being restored, and
@@ -8781,10 +8900,10 @@ class MarkdownTabView {
         const signature = readingPositionSignature(anchor);
         if (signature === this.lastPersistedReadingSignature) return;
         this.lastPersistedReadingSignature = signature;
-        // The save is debounced, so the model can still hold an older target.
-        // Keep it on the reader's live position: a later re-render that
-        // restores the saved position must not pull the view backwards.
+        // This anchor describes the live viewport. Restoring it on the next
+        // annotation refresh would snap the current line to the top.
         this.model.restoreReadingOffset = anchor.offset;
+        this.didRestorePersistedPosition = true;
         try {
             const result = this.model.onReadingPositionChange(anchor);
             if (result && typeof result.catch === 'function') {
