@@ -1353,11 +1353,17 @@ globalThis.startup = async function startup({ id, rootURI }) {
         () => syncReadingActivityReporter(readingActivityOptions)
     );
     registerReaderToolbarAction();
-    registerMainWindowContextMenu(Zotero.getMainWindow?.());
-    registerDiagnosticMenu(Zotero.getMainWindow?.());
+    for (const window of mainWindows()) {
+        registerMainWindowContextMenu(window);
+        registerDiagnosticMenu(window);
+    }
 
     debugMktero('Mktero: started');
 };
+
+function mainWindows() {
+    return Zotero.getMainWindows?.() || [Zotero.getMainWindow?.()].filter(Boolean);
+}
 
 function mainWindowWorker() {
     const win = Zotero.getMainWindow();
@@ -2422,9 +2428,7 @@ function ensureConversionProgress() {
 }
 
 function installProgressButtons() {
-    const windows = Zotero.getMainWindows?.()
-        || [Zotero.getMainWindow?.()].filter(Boolean);
-    for (const window of windows) installProgressButton(window);
+    for (const window of mainWindows()) installProgressButton(window);
 }
 
 function installProgressButton(window) {
@@ -2468,9 +2472,7 @@ function ensureObsidianExportProgress() {
 }
 
 function installObsidianExportProgressButtons() {
-    const windows = Zotero.getMainWindows?.()
-        || [Zotero.getMainWindow?.()].filter(Boolean);
-    for (const window of windows) installObsidianExportProgressButton(window);
+    for (const window of mainWindows()) installObsidianExportProgressButton(window);
 }
 
 function installObsidianExportProgressButton(window) {
@@ -2521,9 +2523,7 @@ function ensureDocumentExportProgress() {
 }
 
 function installDocumentExportProgressButtons() {
-    const windows = Zotero.getMainWindows?.()
-        || [Zotero.getMainWindow?.()].filter(Boolean);
-    for (const window of windows) installDocumentExportProgressButton(window);
+    for (const window of mainWindows()) installDocumentExportProgressButton(window);
 }
 
 function installDocumentExportProgressButton(window) {
