@@ -55,13 +55,22 @@ export function selectedDiagnosticItemID({
     sourceItemForTab = () => null,
 }) {
     try {
-        const tabID = window?.Zotero_Tabs?.selectedID;
-        if (tabID && tabID !== LIBRARY_TAB_ID) {
-            const tabItemID = validItemID(sourceItemForTab(tabID))
+        if (window?.closed) return null;
+        const tabs = window?.Zotero_Tabs;
+        const tabID = tabs?.selectedID;
+        const selectedIsLibrary = tabs?.selectedIsLibrary;
+        if (selectedIsLibrary != null && !tabID) return null;
+        const isLibrary = selectedIsLibrary ?? (tabID === LIBRARY_TAB_ID);
+        if (tabID && !isLibrary) {
+            return validItemID(sourceItemForTab(tabID))
                 ?? validItemID(zotero?.Reader?.getByTabID?.(tabID)?.itemID);
-            return tabItemID;
         }
-        const pane = window?.ZoteroPane || zotero?.getActiveZoteroPane?.();
+        const pane = window ? window.ZoteroPane : zotero?.getActiveZoteroPane?.();
+        if (selectedIsLibrary) {
+            // Zotero 11 can still expose the previous view while a tab loads.
+            const view = pane?.libraryView;
+            if (!view?.loaded || view.tabID !== tabID) return null;
+        }
         const selected = pane?.getSelectedItems?.() || [];
         if (selected.length !== 1) return null;
         return pdfItemID(zotero, selected[0]);
