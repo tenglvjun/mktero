@@ -202,7 +202,13 @@ QQ is a group: scan the code, or search `616518076` in QQ.
 If Mktero makes reading papers easier for you, consider buying me a coffee.
 Your support helps with ongoing development, maintenance, and hosting costs.
 
+### Support via Ko-fi
+
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/tenglvjun)
+
+### Support via WeChat Pay
+
+<img src="./docs/assets/wechat-pay.jpg" width="180" alt="WeChat Pay QR code to support Mktero">
 
 ## License
 
