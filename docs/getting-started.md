@@ -7,7 +7,7 @@ paper. Read [Privacy and data handling](./privacy.md) before processing sensitiv
 
 ## Requirements
 
-- **Zotero:** desktop `7.0` through `10.0.*`.
+- **Zotero:** desktop `7.0` through `11.*`.
 - **PDF:** a downloaded attachment available as a local file.
 - **Account:** a Mktero account for the default hosted conversion. It does not
   require a MinerU or Mistral key.
@@ -25,8 +25,12 @@ Other locales fall back to English.
 1. Download the latest `mktero-<version>.xpi` from
    [GitHub Releases](https://github.com/tenglvjun/mktero/releases/latest).
 2. In Zotero, open `Tools -> Plugins`.
-3. Open the gear menu and choose `Install Add-on From File...`.
+3. Open the gear menu and choose `Install Plugin From File…`.
 4. Select the XPI and follow Zotero's prompts.
+
+If Mktero is marked incompatible after upgrading to Zotero 11, download the
+latest compatible XPI. In `Tools → Plugins`, open the gear menu, choose
+`Install Plugin From File…`, and select the XPI to update Mktero. Reopen your PDF.
 
 Formal GitHub releases receive automatic updates through Zotero. Drafts and
 prereleases are not offered as automatic updates.

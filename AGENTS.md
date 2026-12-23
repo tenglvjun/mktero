@@ -4,7 +4,7 @@ This file applies to the entire repository.
 
 ## Project overview
 
-Mktero is a restartless Zotero extension for Zotero 7 through 10. It reads a
+Mktero is a restartless Zotero extension for Zotero 7 through 11. It reads a
 local PDF attachment, sends it to the selected OCR provider (MinerU or Mistral
 OCR) when needed, and opens the resulting Markdown, figures, citations,
 annotations, and optional AI translation in a session-only, reading-first
@@ -122,7 +122,7 @@ documentation-only. Report any command that could not be run.
 - The viewer lives in a shadow root and mixes Zotero XUL containers with HTML.
   Create HTML elements with the XHTML namespace and test against Zotero-like
   DOM behavior.
-- Keep the reader toolbar compatible with Zotero 7 through 10, including the
+- Keep the reader toolbar compatible with Zotero 7 through 11, including the
   Zotero 9.0 listener cleanup workaround.
 
 ## Annotations and Zotero notes

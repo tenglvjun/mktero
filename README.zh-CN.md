@@ -1,7 +1,7 @@
 # <img src="./ui/icons/mktero.svg" width="40" align="top" alt=""> Mktero
 
 [![最新版本](https://img.shields.io/github/v/release/tenglvjun/mktero?label=)](https://github.com/tenglvjun/mktero/releases/latest)
-[![Zotero 7–10](https://img.shields.io/badge/Zotero-7%E2%80%9310-cc2936.svg)](https://www.zotero.org/)
+[![Zotero 7–11](https://img.shields.io/badge/Zotero-7%E2%80%9311-cc2936.svg)](https://www.zotero.org/)
 [![测试](https://github.com/tenglvjun/mktero/actions/workflows/test.yml/badge.svg)](https://github.com/tenglvjun/mktero/actions/workflows/test.yml)
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 
@@ -25,7 +25,7 @@ Mktero 是一款开源 Zotero 插件，让你**用 Markdown 阅读 PDF**。
 ## 快速开始
 
 1. 从 [GitHub Releases](https://github.com/tenglvjun/mktero/releases/latest) 下载最新的 `mktero-<version>.xpi`。
-2. 在 Zotero 桌面版（7 至 10）中打开 `工具 → 插件`，从齿轮菜单选择 `Install Add-on From File...`，再选中下载的 XPI 文件。
+2. 在 Zotero 桌面版（7 至 11）中打开 `工具 → 插件`，从齿轮菜单选择 `从文件安装插件…`，再选中下载的 XPI 文件。
 3. 打开 `设置 → Mktero → 转换`。登录或注册账号即可使用 Mktero 托管转换，无需单独申请 OCR 密钥。也可以选择 MinerU 云端、自部署 MinerU 或 Mistral OCR。[转换服务设置](./docs/conversion.zh-CN.md#选择转换服务)
 4. 右键单击已下载的 PDF 附件，选择 `使用 Mktero 阅读 Markdown`，或在 PDF 阅读器工具栏点击 Mktero 图标。
 

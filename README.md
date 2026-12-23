@@ -1,7 +1,7 @@
 # <img src="./ui/icons/mktero.svg" width="40" align="top" alt=""> Mktero
 
 [![Latest release](https://img.shields.io/github/v/release/tenglvjun/mktero?label=)](https://github.com/tenglvjun/mktero/releases/latest)
-[![Zotero 7–10](https://img.shields.io/badge/Zotero-7%E2%80%9310-cc2936.svg)](https://www.zotero.org/)
+[![Zotero 7–11](https://img.shields.io/badge/Zotero-7%E2%80%9311-cc2936.svg)](https://www.zotero.org/)
 [![Test](https://github.com/tenglvjun/mktero/actions/workflows/test.yml/badge.svg)](https://github.com/tenglvjun/mktero/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 
@@ -25,7 +25,7 @@ It reflows multi-column papers into a single column and links passages, equation
 ## Quick start
 
 1. Download `mktero-<version>.xpi` from the [latest release](https://github.com/tenglvjun/mktero/releases/latest).
-2. In Zotero Desktop 7–10, open `Tools → Plugins`. From the gear menu, choose `Install Add-on From File...` and select the XPI.
+2. In Zotero Desktop 7–11, open `Tools → Plugins`. From the gear menu, choose `Install Plugin From File…` and select the XPI.
 3. In `Settings → Mktero → Conversion`, sign in or register for Mktero's hosted service (no separate OCR key needed). You can also choose MinerU cloud, self-hosted MinerU, or Mistral OCR. [Converter setup](./docs/conversion.md#choose-a-converter)
 4. Right-click a downloaded PDF attachment and choose `Read as Markdown with Mktero`, or click the Mktero icon in the PDF reader toolbar.
 
