@@ -348,6 +348,7 @@ export class MarkdownTranslationService {
         onSnapshot,
         onCheckpoint,
         priorityOffset,
+        isCurrent,
         timers = this.timers,
         alignmentBlockID,
         scope,
@@ -392,7 +393,8 @@ export class MarkdownTranslationService {
         const translatableBlocks = blocks.filter(block => block.translatable);
         const allowedIDs = scope === undefined ? null
             : scopedBlockIDs(blocks, scope, normalizedDocumentKey, source);
-        if (allowedIDs && (!allowedIDs.size || retryBlockIDs !== null)) {
+        const viewport = scope?.type === 'viewport';
+        if (allowedIDs && (!allowedIDs.size || retryBlockIDs !== null || viewport && forceRetranslate)) {
             throw aiError('The requested section is unavailable', 'AI_INVALID_REQUEST');
         }
         validateDocumentTranslationInput(translatableBlocks, allowedIDs);
@@ -443,12 +445,13 @@ export class MarkdownTranslationService {
                 translatableBlocks,
                 allowedIDs,
                 baseline,
+                skipFailures: viewport,
                 retryBlockIDs: visibleTranslationChanged ? null : retryBlockIDs,
                 forceRetranslate,
             });
             const { requestBlocks, requestedIDs, retainedCompletedBlocks } = plan;
             const progress = (stage, counts) => {
-                if (!allowedIDs || counts?.completed === undefined) return reportProgress(stage, counts);
+                if (viewport || !allowedIDs || counts?.completed === undefined) return reportProgress(stage, counts);
                 reportProgress(stage, {
                     ...counts,
                     scopeCompleted: allowedIDs.size - requestedIDs.size + counts.completed - retainedCompletedBlocks,
@@ -468,7 +471,15 @@ export class MarkdownTranslationService {
                 requestBlocks
             );
             const batches = sections.flatMap(createUnitTranslationBatches);
+            if (viewport) {
+                // The reader orders IDs visible first, then below and above. Keep
+                // source order inside each actual token-bounded batch.
+                const rank = new Map([...allowedIDs].map((id, index) => [id, index]));
+                const priority = batch => Math.min(...batch.translatableBlocks.map(block => rank.get(block.id)));
+                batches.sort((a, b) => priority(a) - priority(b));
+            }
             prioritizeReadingBatch(batches, priorityOffset);
+            if (viewport) batches.splice(2);
             const identity = {
                 translationKey,
                 documentKey: normalizedDocumentKey,
@@ -520,7 +531,7 @@ export class MarkdownTranslationService {
                     ...timers,
                     now: this.now,
                     signal,
-                    total: requestedIDs.size,
+                    total: batches.reduce((sum, batch) => sum + batch.translatableBlocks.length, 0),
                     publish: (translations, failures) => {
                         const { value } = buildResult(translations, failures);
                         if (!value.partial || !value.completedBlocks) return null;
@@ -535,7 +546,7 @@ export class MarkdownTranslationService {
             let requested;
             try {
                 requested = await requestDocumentTranslationBatches({
-                    aiGateway: this.aiGateway,
+                    aiGateway: viewport && isCurrent ? currentViewportGateway(this.aiGateway, isCurrent) : this.aiGateway,
                     settings,
                     batches,
                     sessionId: this.createSessionId(),
@@ -1019,6 +1030,19 @@ function collectUnitResponse(blocks, plans, entries, response, targetLanguage) {
         }
     }
     return { translations, failures };
+}
+
+// Cache lookup, per-key serialization and validation retries can all outlive
+// the user's position. Check again at dispatch, including SDK fallbacks.
+function currentViewportGateway(gateway, isCurrent) {
+    const send = method => request => {
+        if (!isCurrent()) throw Object.assign(new Error('The reading position changed'), { name: 'AbortError' });
+        return gateway[method]({ ...request, isCurrent });
+    };
+    return {
+        generateText: send('generateText'),
+        streamText: gateway.streamText && send('streamText'),
+    };
 }
 
 function prioritizeReadingBatch(batches, offset) {
@@ -2158,6 +2182,7 @@ function createDocumentTranslationRequestPlan({
     translatableBlocks,
     allowedIDs,
     baseline,
+    skipFailures,
     retryBlockIDs,
     forceRetranslate,
 }) {
@@ -2167,10 +2192,11 @@ function createDocumentTranslationRequestPlan({
         baseline
     );
     const completed = completedTranslations(baseline);
+    const failed = skipFailures && new Set(baseline?.failedBlocks?.map(block => block.id));
     const requestedIDs = new Set(explicitRetryIDs || []);
     if (!explicitRetryIDs) {
         for (const { id } of translatableBlocks) {
-            if (allowedIDs && !allowedIDs.has(id)) continue;
+            if (allowedIDs && !allowedIDs.has(id) || failed && failed.has(id)) continue;
             if (forceRetranslate || !completed.has(id)) requestedIDs.add(id);
         }
     }

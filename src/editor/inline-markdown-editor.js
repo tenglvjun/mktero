@@ -2590,6 +2590,26 @@ export function createInlineMarkdownEditor({
                 until: 0,
             });
         },
+        measureReadingWindow() {
+            if (destroyed || !view.scrollDOM.isConnected || view.scrollDOM.ownerDocument.hidden) return null;
+            const { scrollTop, clientHeight: height } = view.scrollDOM;
+            const padding = view.documentPadding;
+            const top = scrollTop - padding.top;
+            const limit = view.contentHeight - padding.top - padding.bottom;
+            if (!(height > 0 && limit > 0) || !Number.isFinite(top)) return null;
+            function range(start, end) {
+                const lo = Math.max(0, start);
+                const hi = Math.min(limit, end);
+                if (hi <= lo) return null;
+                return {
+                    from: view.lineBlockAtHeight(lo).from,
+                    to: view.lineBlockAtHeight(Math.max(lo, hi - 1)).to,
+                };
+            }
+            const visible = range(top, top + height);
+            if (!visible) return null;
+            return { visible, below: range(top + height, top + 2 * height), above: range(top - height / 2, top) };
+        },
         readingViewportAnchor(offset) {
             if (!view.scrollDOM.clientHeight || offset < 0 || offset > view.state.doc.length) return undefined;
             const block = view.lineBlockAt(offset);

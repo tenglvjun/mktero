@@ -27,7 +27,12 @@ function invalidScope() {
 
 export function validateTranslationScope(scope, documentKey, markdown) {
     if (!documentKey || !markdown || !scope || scope.documentKey !== documentKey || scope.sourceMarkdown !== markdown
-        || scope.type !== 'section') throw invalidScope();
+        || !['section', 'viewport'].includes(scope.type)) throw invalidScope();
+    if (scope.type === 'viewport') {
+        const ids = scope.blockIDs;
+        if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) throw invalidScope();
+        return;
+    }
     const { from, to } = scope;
     if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)
         || from < 0 || from >= to || to > markdown.length) throw invalidScope();
@@ -35,6 +40,13 @@ export function validateTranslationScope(scope, documentKey, markdown) {
 
 export function scopedBlockIDs(blocks, scope, documentKey, markdown) {
     validateTranslationScope(scope, documentKey, markdown);
+    if (scope.type === 'viewport') {
+        const allowed = new Set(blocks.filter(block => block.translatable).map(block => block.id));
+        for (const id of scope.blockIDs) {
+            if (!allowed.has(id)) throw invalidScope();
+        }
+        return new Set(scope.blockIDs);
+    }
     const { from, to } = scope;
     const ids = new Set();
     for (const block of blocks) {
@@ -88,4 +100,56 @@ export function indexTranslationSections(headings, length, blocks, completedIDs)
         });
     }
     return sections;
+}
+
+export function blocksInView(ranges, view, windowRange) {
+    if (!Number.isSafeInteger(windowRange?.from) || !Number.isSafeInteger(windowRange.to)
+        || windowRange.from < 0 || windowRange.from >= windowRange.to) return [];
+    const overlaps = (from, to) => Number.isSafeInteger(from) && Number.isSafeInteger(to)
+        && from >= 0 && from < to && from < windowRange.to && to > windowRange.from;
+    const ids = new Set();
+    for (const block of ranges) {
+        if (view === 'original' && overlaps(block.sourceFrom, block.sourceTo)
+            || view === 'translated' && overlaps(block.translatedFrom, block.translatedTo)
+            || view === 'compare' && (overlaps(block.comparisonSourceFrom, block.comparisonSourceTo)
+                || overlaps(block.comparisonTranslationFrom, block.comparisonTranslationTo))) {
+            ids.add(block.id);
+        }
+    }
+    return [...ids];
+}
+
+export function viewportCandidates({ blocks, ranges, view, window, completed, failures, frozen }) {
+    const positions = view === 'original'
+        ? blocks.map(({ id, from, to }) => ({ id, sourceFrom: from, sourceTo: to }))
+        : ranges || [];
+    const groups = new Map();
+    for (const block of blocks) {
+        if (!block.translatable) continue;
+        const group = groups.get(block.continuesFrom) || [];
+        group.push(block.id);
+        groups.set(block.id, group);
+    }
+    const selected = new Set();
+    function include(ids, limit) {
+        for (const id of ids) {
+            const group = groups.get(id);
+            if (!group || selected.has(id)) continue;
+            if (group.length > limit) break;
+            for (const member of group) selected.add(member);
+            limit -= group.length;
+        }
+    }
+    const failed = new Set((failures || []).map(block => block.id));
+    const remaining = frozen && new Set(frozen);
+    const needed = id => !completed.has(id) && !failed.has(id) && (!remaining || remaining.has(id));
+    include(blocksInView(positions, view, window.visible), MAX_DOCUMENT_TRANSLATION_BLOCKS);
+    const visibleIDs = [...selected].filter(needed);
+    // Choose neighbours before removing cache hits. Revisiting this position must
+    // never reach progressively farther into the document.
+    if (!frozen) {
+        include(blocksInView(positions, view, window.below), Math.min(2, MAX_DOCUMENT_TRANSLATION_BLOCKS - selected.size));
+        include(blocksInView(positions, view, window.above).reverse(), Math.min(2, MAX_DOCUMENT_TRANSLATION_BLOCKS - selected.size));
+    }
+    return { visibleIDs, blockIDs: [...selected].filter(needed) };
 }

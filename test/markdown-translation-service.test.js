@@ -4017,3 +4017,50 @@ test('a late batch after cancellation cannot replace a second reader’s complet
     assert.equal(cached.partial, false);
     assert.match(cached.translatedMarkdown, /新 9/);
 });
+
+test('viewport ids cannot expand into a document request', async () => {
+    const { service, sent } = scopeFixture();
+    const markdown = 'First.\n\nSecond.\n\nThird.';
+    const documentKey = 'd'.repeat(64);
+    const id = collectMarkdownTranslationBlocks(markdown)[1].id;
+    const scope = { type: 'viewport', documentKey, sourceMarkdown: markdown, blockIDs: [id] };
+    const options = { markdown, documentKey, scope };
+    await service.translateDocument(options);
+    await service.translateDocument(options);
+    for (const blockIDs of [[], [id, id], [id, 'unknown']]) {
+        await assert.rejects(service.translateDocument({ ...options, scope: { ...scope, blockIDs } }),
+            { code: 'AI_INVALID_REQUEST' });
+    }
+    assert.deepEqual(sent.map(item => item.sourceMarkdown), ['Second.']);
+});
+
+test('viewport cannot force a retry or resend historical failures', async () => {
+    const { service } = scopeFixture();
+    const doc = batchDocument(3);
+    const blocks = collectMarkdownTranslationBlocks(doc.markdown);
+    const scope = { type: 'viewport', documentKey: doc.documentKey, sourceMarkdown: doc.markdown,
+        blockIDs: [blocks[0].id] };
+    await assert.rejects(service.translateDocument({ ...doc, scope, forceRetranslate: true }), { code: 'AI_INVALID_REQUEST' });
+    service.aiGateway.generateText = async () => ({ text: '[]' });
+    const partial = await service.translateDocument({ ...doc, scope });
+    assert.equal(partial.failedBlocks.length, 1);
+    service.aiGateway.generateText = assert.fail;
+    assert.equal((await service.translateDocument({ ...doc, scope })).completedBlocks, 0);
+});
+
+test('viewport caps real batches at two, prioritizes visible passages and leaves the rest pending', async () => {
+    const { service, sent } = scopeFixture();
+    const doc = batchDocument(28);
+    const blockIDs = collectMarkdownTranslationBlocks(doc.markdown).map(b => b.id);
+    blockIDs.unshift(...blockIDs.splice(16));
+    const scope = { type: 'viewport', documentKey: doc.documentKey, sourceMarkdown: doc.markdown, blockIDs };
+    const priorityOffset = doc.markdown.indexOf('Paragraph 27.');
+    const result = await service.translateDocument({ ...doc, scope, priorityOffset });
+    assert.equal(sent.length, 12);
+    assert.equal(sent[0].sourceMarkdown, 'Paragraph 24.');
+    assert.equal(result.completedBlocks, 12);
+    assert.deepEqual(result.untranslatedBlockIDs, scope.blockIDs.slice(12));
+    assert.deepEqual(result.failedBlocks, []);
+    await assert.rejects(service.translateDocument({ ...doc, scope, isCurrent: () => false }), { name: 'AbortError' });
+    assert.equal(sent.length, 12);
+});

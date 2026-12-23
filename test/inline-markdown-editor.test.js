@@ -14896,3 +14896,23 @@ test('reading selection protects a drag, native range and open actions until dis
     assert.equal(editor.hasReadingSelection(), false);
     assert.ok(changes > previous);
 });
+
+test('measures viewport bands inside document padding, excluding the render buffer', t => {
+    const dom = new JSDOM('<div id="editor"></div>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    const editor = createInlineMarkdownEditor({ parent: document.querySelector('#editor'), initialMarkdown: 'Text.' });
+    t.after(() => dom.window.close());
+    t.after(() => editor.destroy());
+    const view = EditorView.findFromDOM(document.querySelector('.cm-editor'));
+    assert.equal(editor.measureReadingWindow(), null);
+    Object.defineProperty(view.scrollDOM, 'clientHeight', { value: 100 });
+    Object.defineProperty(view, 'contentHeight', { value: 400 });
+    Object.defineProperty(view, 'documentPadding', { value: { top: 48, bottom: 52 } });
+    view.lineBlockAtHeight = height => ({ from: height, to: height + 1 });
+    view.scrollDOM.scrollTop = 168;
+    assert.deepEqual(editor.measureReadingWindow(), {
+        visible: { from: 120, to: 220 }, above: { from: 70, to: 120 }, below: { from: 220, to: 300 },
+    });
+    document.querySelector('#editor').remove();
+    assert.equal(editor.measureReadingWindow(), null);
+});

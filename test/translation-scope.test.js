@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { PAPER_MARKDOWN, PAPER_TITLE } from '../preview/fixture/paper.js';
 import { extractAlignedMarkdownOutline } from '../src/markdown/markdown-outline.js';
 import { collectMarkdownTranslationBlocks } from '../src/markdown/markdown-translation-blocks.js';
-import { indexTranslationSections, sectionRange, scopedBlockIDs } from '../src/markdown/translation-scope.js';
+import {
+    blocksInView, indexTranslationSections, sectionRange, scopedBlockIDs, viewportCandidates,
+} from '../src/markdown/translation-scope.js';
 
 test('section coverage uses the reader outline and original block ids', () => {
     const markdown = PAPER_MARKDOWN;
@@ -72,4 +74,35 @@ test('repeated titles retain their own ranges while chrome, code and references 
     assert.equal(child.to, source.indexOf('## References'));
     assert.equal(byOffset.has(child.to), false);
     assert.equal(byOffset.get(source.indexOf('## Acknowledgements')).total, 2);
+});
+
+test('a viewport spanning both sides of one pair produces one source id', () => {
+    const ranges = [{ id: 'a', sourceFrom: 0, sourceTo: 5, translatedFrom: 0, translatedTo: 7,
+        comparisonSourceFrom: 0, comparisonSourceTo: 5,
+        comparisonTranslationFrom: 7, comparisonTranslationTo: 14 },
+    { id: 'b', sourceFrom: 7, sourceTo: 12, translatedFrom: 9, translatedTo: 14,
+        comparisonSourceFrom: 16, comparisonSourceTo: 21 }];
+    assert.deepEqual(blocksInView(ranges, 'compare', { from: 3, to: 16 }), ['a']);
+    assert.deepEqual(blocksInView(ranges, 'compare', { from: 8, to: 13 }), ['a']);
+    assert.deepEqual(blocksInView(ranges, 'translated', { from: 9, to: 12 }), ['b']);
+    assert.deepEqual(blocksInView(ranges, 'original', { from: 7, to: 9 }), ['b']);
+});
+
+test('nearby blocks stay bounded on a revisit and equation continuations travel together', () => {
+    const blocks = Array.from({ length: 10 }, (_, i) => ({
+        id: String(i), from: 10 * i, to: 10 * i + 8, translatable: true,
+    }));
+    blocks[4].continuesFrom = '3';
+    blocks[5].continuesFrom = '4';
+    const options = {
+        blocks, view: 'original', completed: new Set(), failures: [{ id: '6' }],
+        window: { visible: { from: 42, to: 48 }, above: { from: 0, to: 42 }, below: { from: 48, to: 100 } },
+    };
+    const result = viewportCandidates(options);
+    assert.deepEqual(result.visibleIDs, ['3', '4', '5']);
+    assert.deepEqual(result.blockIDs, ['3', '4', '5', '7', '2', '1']);
+    assert.deepEqual(viewportCandidates({ ...options, completed: new Set(result.blockIDs) }).blockIDs, []);
+    options.window.visible = { from: 50, to: 100 };
+    assert.deepEqual(viewportCandidates({ ...options, frozen: result.visibleIDs }).blockIDs, ['3', '4', '5']);
+    assert.deepEqual(viewportCandidates({ ...options, frozen: ['0'] }).blockIDs, []);
 });
