@@ -175,28 +175,30 @@ class ZoteroContextPane {
         this.style = document.createElementNS(XHTML_NAMESPACE, 'style');
         this.style.id = STYLE_ID;
         const root = `:root[${MKTERO_TAB_SELECTED_ATTRIBUTE}]`;
+        // Zotero 11 toggles a boolean attribute. Earlier versions write true or false.
+        const collapsed = ':is([collapsed="true"], [collapsed=""])';
         // Native library item panes keep a 37px icon rail when collapsed.
         // The reader's outer XUL box otherwise collapses the rail as well.
         this.style.textContent = `
-${root} #zotero-context-pane[collapsed="true"] {
+${root} #zotero-context-pane${collapsed} {
     visibility: visible;
 }
-${root} #zotero-context-pane:not(.stacked)[collapsed="true"] {
+${root} #zotero-context-pane:not(.stacked)${collapsed} {
     min-width: 37px;
     max-width: 37px;
     width: 37px !important;
     flex: 0 0 37px;
 }
-${root} #zotero-context-pane:not(.stacked)[collapsed="true"] > vbox {
+${root} #zotero-context-pane:not(.stacked)${collapsed} > vbox {
     display: none;
 }
-${root} #zotero-context-pane.stacked[collapsed="true"] #zotero-context-pane-inner {
+${root} #zotero-context-pane.stacked${collapsed} #zotero-context-pane-inner {
     visibility: visible;
     min-height: 37px;
     max-height: 37px;
     height: 37px !important;
 }
-${root} #zotero-context-pane-inner[collapsed="true"] > #zotero-context-pane-deck {
+${root} #zotero-context-pane-inner${collapsed} > #zotero-context-pane-deck {
     display: none;
 }
 ` + [PENDING_ATTRIBUTE, UNAVAILABLE_ATTRIBUTE, FOCUS_ATTRIBUTE]
@@ -310,7 +312,8 @@ ${root} #zotero-context-pane-inner[collapsed="true"] > #zotero-context-pane-deck
         // The library select handler has already hidden the reader pane. Its
         // splitter state still belongs to the next native reader, but setting
         // collapsed through the controller must not expose it in the library.
-        if (this.window?.Zotero_Tabs?.selectedType === 'library') {
+        const tabs = this.window?.Zotero_Tabs;
+        if (tabs?.selectedIsLibrary ?? (tabs?.selectedType === 'library')) {
             for (const id of ['zotero-context-pane', 'zotero-context-pane-inner']) {
                 this.document?.getElementById?.(id)?.setAttribute('collapsed', 'true');
             }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { parseHTML } from 'linkedom';
 import { createZoteroContextPane } from '../src/ui/zotero-context-pane.js';
 
@@ -295,6 +296,48 @@ test('can retry a failed context without revealing an unrelated source', async (
     await h.manager.update(a);
     assert.equal(h.contexts.get(a.tabID).itemID, 42);
     assert.equal(h.document.documentElement.hasAttribute('mktero-context-pane-unavailable'), false);
+    h.manager.dispose();
+});
+
+test('keeps the native rail accessible for both collapsed attribute formats', t => {
+    const { window } = new JSDOM(
+        '<div id="zotero-context-pane"><vbox id="zotero-context-pane-inner">'
+        + '<div id="zotero-context-pane-deck"></div></vbox></div>'
+    );
+    const manager = createZoteroContextPane({ window, zotero: {} });
+    t.after(() => {
+        manager.dispose();
+        window.close();
+    });
+    const doc = window.document;
+    doc.documentElement.setAttribute('mktero-tab-selected', '');
+    const outer = doc.getElementById('zotero-context-pane');
+    const inner = doc.getElementById('zotero-context-pane-inner');
+    const deck = doc.getElementById('zotero-context-pane-deck');
+    for (const value of ['true', 'false', '', null]) {
+        for (const node of [outer, inner]) {
+            if (value === null) node.removeAttribute('collapsed');
+            else node.setAttribute('collapsed', value);
+        }
+        const collapsed = value === '' || value === 'true';
+        outer.classList.remove('stacked');
+        assert.equal(window.getComputedStyle(outer).width === '37px', collapsed);
+        assert.equal(window.getComputedStyle(inner).display === 'none', collapsed);
+        outer.classList.add('stacked');
+        assert.equal(window.getComputedStyle(inner).height === '37px', collapsed);
+        assert.equal(window.getComputedStyle(deck).display === 'none', collapsed);
+    }
+});
+
+test('hides native reader controls when returning to a loading library tab', async () => {
+    const h = harness();
+    await h.select(h.presentation('mktero-b'));
+    Object.assign(h.window.Zotero_Tabs, {
+        selectedID: 'tab-B', selectedIsLibrary: true, selectedType: 'library-unloaded',
+    });
+    await h.manager.select(null);
+    assert.equal(h.sidenav.hidden, true);
+    assert.equal(h.controller.splitter.getAttribute('state'), 'open');
     h.manager.dispose();
 });
 
