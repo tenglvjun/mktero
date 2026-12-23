@@ -52,7 +52,8 @@ Correction mode edits or removes only existing Markdown blocks:
 
 ## Translation
 
-- Document translation, each selected section (including subsections), and Zotero translation attachments support up to 2,000 translatable blocks each. In documents with 2,001–5,000 blocks, choose smaller sections. Their translations are local only. For larger documents or sections without reliable boundaries, use selection translation.
+- Document translation, each selected section (including subsections), and Zotero translation attachments support up to 2,000 translatable blocks each. In documents with 2,001–5,000 translatable blocks, choose smaller sections or enable `Translate as I read`. These translations stay local. For larger documents, use selection translation.
+- `Translate as I read` requires a visible reader and a measurable reading area. Each round sends up to two batches, prioritizing visible blocks. A large table or list can extend beyond the screen. Use a manual request to retry failures.
 - After the first verified batch, Mktero refreshes the text at most twice a second and saves progress at most once every two seconds. It saves the final result when the task finishes. If you cancel or close Zotero, any passages completed since the last save may need to be translated again.
 - The local cache limit is 16 MiB per translation. If the record exceeds that limit or saving fails, the new result is available in the current tab. Opening the article again may require another request.
 - AI translation is an optional cached reading layer. It does not modify source Markdown or get included in snapshots.

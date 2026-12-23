@@ -115,9 +115,17 @@ Use `Cancel` to stop. You can keep reading the latest visible translation in thi
 
 Choose `Translated` beside a heading to read the saved translation or explicitly retranslate the section. The toolbar menu also offers `Retranslate document`. Retranslation sends the chosen range to your provider again and may incur charges. While a completed translation is being redone, you can read the previous version. Cancelling or a failed retry keeps that version available.
 
-The language menu opens existing translations and section progress locally. Choosing `Translate document into` a new language starts a full translation. When a section covers all translatable blocks, the action is labeled `Translate document`. If the outline lacks reliable boundaries, use selection or document translation.
+The language menu opens existing translations and section progress locally. Choosing `Translate document into` a new language starts a full translation. When a section covers all translatable blocks, the action is labeled `Translate document`. You can use selection, document or as-you-read translation even without an outline.
 
 Mktero groups the article into bounded Markdown batches, protects formulas, citations, links, code, images, and structural placeholders, and runs at most five requests concurrently. A reference list is left untranslated from its heading until the next heading of the same or a higher level, so back matter a journal sets after the references, such as Acknowledgements, Author contributions, or Data availability, is still translated. Cache and correction rules are in [translation details](#translate-with-ai-1).
+
+### Translate as I read
+
+Open the translation menu in the toolbar and turn on `Translate as I read` for this tab. It starts off each time you open a paper. With no translation yet, the first verified result opens in `Bilingual`. You can keep reading in `Bilingual` or `Translation`.
+
+After you pause for 600 ms, Mktero sends visible untranslated blocks to your AI provider first. It may include up to two blocks in the next screen and two in the half screen above. These requests may incur charges. A table or list counts as one whole block. The reader keeps sentences that span a display equation together. Each round uses at most two batches. If more visible text remains, another round can finish it while you stay there. To retry a failed passage, request its section or finish the document manually.
+
+Moving to another tab or window pauses new requests. Return to resume. To stop, turn the option off in the same menu or choose `Original`. Starting a manual section or document translation, changing language or provider settings, editing a correction, reparsing or closing the tab also turns it off. You can reuse saved progress the next time you open the paper.
 
 ### Sync completed translations
 
