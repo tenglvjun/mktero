@@ -36,7 +36,9 @@ test('builds reproducible release assets and Zotero update metadata', async () =
     const secondXPI = await readFile(path.join(projectRoot, 'build', xpiName));
     const digest = createHash('sha256').update(firstXPI).digest('hex');
     const packageEntries = unzipSync(firstXPI);
+    const packagedManifest = JSON.parse(strFromU8(packageEntries['manifest.json']));
 
+    assert.deepEqual(packagedManifest, manifest);
     assert.deepEqual(secondXPI, firstXPI);
     assert.equal(checksum, `${digest}  ${xpiName}\n`);
     const packageNames = Object.keys(packageEntries).sort();
