@@ -6,10 +6,10 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { clickControl, collectDiagnostics, runSmoke } from './sidebar-zotero/smoke.mjs';
+import { clickControl, collectDiagnostics, runSmoke, sendMouseEvent } from './sidebar-zotero/smoke.mjs';
 import { fixturePrefs, prepareFixtures } from './research-note-zotero/fixtures.mjs';
 import {
-    isolatedEnvironment, launchPhase, sandboxPolicy, verifySandbox,
+    isolatedEnvironment, launchPhase, sandboxPolicy, testGraphicsPrefs, verifySandbox,
 } from './research-note-zotero/isolation.mjs';
 
 const productID = 'mktero@tenglvjun.github.io';
@@ -77,6 +77,7 @@ try {
                     const config = ${JSON.stringify(config)};
                     Zotero.Debug.setStore(true);
                     const smoke = ${runSmoke.toString()};
+                    const sendMouseEvent = ${sendMouseEvent.toString()};
                     const click = ${clickControl.toString()};
                     const diagnose = ${collectDiagnostics.toString()};
                     let result;
@@ -105,11 +106,12 @@ try {
             'manifest.json': strToU8(JSON.stringify({
                 manifest_version: 2, name: 'Mktero Sidebar Smoke Driver', version: '1.0.0',
                 applications: { zotero: { id: helperID, update_url: 'https://sidebar.invalid/updates.json',
-                    strict_min_version: '7.0', strict_max_version: '10.0.*' } },
+                    strict_min_version: '7.0', strict_max_version: '11.*' } },
             })),
             'bootstrap.js': strToU8(bootstrap),
         }));
         const prefs = {
+            ...testGraphicsPrefs,
             ...fixturePrefs,
             // Keep this test about the right-hand content areas; a narrow
             // desktop must not auto-collapse notes because of the outline.

@@ -6,6 +6,11 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export const zoteroApp = path.resolve(process.env.MKTERO_TEST_ZOTERO_APP || '/Applications/Zotero.app');
+// Some Gecko GPU processes cannot start inside the outer macOS test sandbox.
+export const testGraphicsPrefs = process.env.MKTERO_TEST_SOFTWARE_RENDERING === '1' ? {
+    'layers.gpu-process.enabled': false,
+    'layers.acceleration.disabled': true,
+} : {};
 const sandbox = '/usr/bin/sandbox-exec';
 const perl = '/usr/bin/perl5.34';
 
@@ -88,8 +93,10 @@ export async function readOptional(file) {
 
 export async function launchPhase({ policy, env, profile, run, phase, resultPath, stagePath }) {
     const log = await open(path.join(run, `phase-${phase}.process.log`), 'w');
+    // Installing bundled translators uses the macOS system temp directory,
+    // outside this sandbox. Its error dialog blocks the offline reader tests.
     const child = spawn(sandbox, ['-p', policy, zoteroApp + '/Contents/MacOS/zotero',
-        '-no-remote', '-profile', profile, '-offline'], {
+        '-no-remote', '-profile', profile, '-offline', '-skip-bundled-files'], {
         cwd: run, env, stdio: ['ignore', log.fd, log.fd],
     });
     let done = false;

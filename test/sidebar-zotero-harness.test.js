@@ -10,18 +10,22 @@ import { strToU8, zipSync } from 'fflate';
 import { JSDOM } from 'jsdom';
 import { createMarkdownCacheKey, MarkdownCache } from '../src/cache/markdown-cache.js';
 import { MISTRAL_PARSER_PROFILE_ID } from '../src/mistral/parser-profile.js';
-import { clickControl, collectDiagnostics, runSmoke } from '../scripts/sidebar-zotero/smoke.mjs';
+import { clickControl, collectDiagnostics, runSmoke, sendMouseEvent } from '../scripts/sidebar-zotero/smoke.mjs';
 
 const execute = promisify(execFile);
 const projectRoot = new URL('../', import.meta.url);
 
-async function helperScope({ smoke, diagnose }) {
-    const source = await readFile(new URL('../scripts/validate-sidebar-zotero.mjs', import.meta.url), 'utf8');
+async function helperScope({ smoke, diagnose, driver = 'sidebar' }) {
+    const source = await readFile(new URL(
+        `../scripts/validate-${driver}-zotero.mjs`, import.meta.url
+    ), 'utf8');
     const template = /const bootstrap = (`[\s\S]*?`);/u.exec(source)?.[1];
     assert.ok(template, 'Missing helper bootstrap template');
     const config = { phase: 1, profile: '/isolated/profile', data: '/isolated/data',
         resultPath: '/isolated/result', stagePath: '/isolated/stage' };
-    const bootstrap = runInNewContext(template, { config, runSmoke: smoke, clickControl, collectDiagnostics: diagnose });
+    const bootstrap = runInNewContext(template, {
+        config, runSmoke: smoke, clickControl, sendMouseEvent, collectDiagnostics: diagnose,
+    });
     const writes = new Map();
     const loggedErrors = [];
     const quitRequested = Promise.withResolvers();
@@ -29,6 +33,7 @@ async function helperScope({ smoke, diagnose }) {
     const context = {
         productStarted: gate.promise,
         IOUtils: {
+            readJSON: async () => ({ phase: config.phase }),
             readUTF8: async () => 'fixture stage',
             writeUTF8: async (file, value) => { writes.set(file, value); },
         },
@@ -68,7 +73,7 @@ for (const kind of ['element', 'shadow', 'fallback']) {
             contains: target => target === child,
         };
         const queryScope = { querySelector(selector) { assert.equal(selector, '#target'); return node; } };
-        const click = runInNewContext(`(${clickControl.toString()})`);
+        const click = runInNewContext(`(${clickControl.toString()})`, { sendMouseEvent });
         const result = await click(queryScope, '#target', 'fixture button', {
             wait: async predicate => { const value = predicate(); assert.ok(value); return value; },
             visible: target => target === node, check: assert.ok,
@@ -85,6 +90,13 @@ for (const kind of ['element', 'shadow', 'fallback']) {
         assert.equal(listeners.size, 0, 'Click recorder must be removed');
     });
 }
+
+test('Zotero 11 selection drag holds the primary mouse button while moving', () => {
+    const calls = [];
+    const win = { synthesizeMouseEvent: (...args) => calls.push(args) };
+    sendMouseEvent(win, 'mousemove', 11, 12);
+    assert.deepEqual(calls, [['mousemove', 11, 12, { buttons: 1, clickCount: 0 }]]);
+});
 
 for (const shadow of [false, true]) {
     test(`serialized click driver counts a ${shadow ? 'shadow' : 'native'} button click stopped by a product capture listener`, async () => {
@@ -107,13 +119,14 @@ for (const shadow of [false, true]) {
             event.preventDefault();
         }, true);
         node.addEventListener('click', () => targetClicks++);
-        window.windowUtils = { sendMouseEvent(type) {
+        window.synthesizeMouseEvent = (type, x, y) => {
+            assert.deepEqual([x, y], [25, 40]);
             if (type === 'mouseup') node.dispatchEvent(new window.MouseEvent('click', {
                 bubbles: true, composed: true, cancelable: true, button: 0, detail: 1,
             }));
-        } };
+        };
         try {
-            const click = runInNewContext(`(${clickControl.toString()})`);
+            const click = runInNewContext(`(${clickControl.toString()})`, { sendMouseEvent });
             assert.equal(await click(root, 'button', 'captured section', {
                 wait: async predicate => predicate(), visible: target => target === node,
                 check: assert.ok, window,
@@ -132,7 +145,7 @@ test('serialized click driver rejects a covered native control before dispatchin
         getRootNode: () => ({ elementFromPoint: () => ({}) }),
         contains: () => false,
     };
-    const click = runInNewContext(`(${clickControl.toString()})`);
+    const click = runInNewContext(`(${clickControl.toString()})`, { sendMouseEvent });
     let dispatched = false;
     await assert.rejects(click({ querySelector: () => node }, '#target', 'covered control', {
         wait: async predicate => predicate(), visible: () => true, check: assert.ok,
@@ -141,8 +154,9 @@ test('serialized click driver rejects a covered native control before dispatchin
     assert.equal(dispatched, false);
 });
 
-test('helper startup releases sequential plugin loading before the smoke waits for product controls', { timeout: 2000 }, async () => {
+async function checkHelperStartup(name) {
     const driver = await helperScope({
+        driver: name,
         smoke: async function () { await productStarted; return { menuReady: true }; },
         diagnose: async function () { return {}; },
     });
@@ -158,7 +172,12 @@ test('helper startup releases sequential plugin loading before the smoke waits f
     assert.equal(result.value.menuReady, true);
     assert.equal(result.quitRequested, 'eAttemptQuit');
     assert.deepEqual(driver.loggedErrors, []);
-});
+}
+
+for (const name of ['sidebar', 'research-note', 'annotation-persistence']) {
+    test(`${name} helper lets Zotero load the product before waiting for its controls`,
+        { timeout: 2000 }, () => checkHelperStartup(name));
+}
 
 for (const diagnosticFailure of [false, true]) {
     test(`helper records the original failure and requests normal exit when diagnostics ${diagnosticFailure ? 'fail' : 'succeed'}`, { timeout: 2000 }, async () => {

@@ -1,6 +1,6 @@
 // Serialized into the driver XPI. Use only Zotero/Gecko APIs here: the
 // installed product is exercised through its menu and rendered controls.
-export async function runSmoke(config) {
+export async function runSmoke(config, sendMouseEvent) {
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const writeJSON = (file, value) => IOUtils.writeUTF8(file, JSON.stringify(value, null, 2), { tmpPath: file + '.tmp' });
     const stage = value => IOUtils.writeUTF8(config.stagePath, value, { tmpPath: config.stagePath + '.tmp' });
@@ -347,7 +347,7 @@ export async function runSmoke(config) {
     async function openPDF(fixture) {
         await stage(`opening saved PDF ${fixture.label} via product item menu`);
         await wait(() => win.ZoteroPane.collectionsView, 'Zotero collections tree');
-        win.Zotero_Tabs.select('zotero-pane');
+        if (!win.Zotero_Tabs.selectLibraryTab) win.Zotero_Tabs.select('zotero-pane');
         await win.ZoteroPane.selectItem(fixture.id, { inLibraryRoot: true });
         check(win.ZoteroPane.getSelectedItems().map(item => item.id).join() === String(fixture.id), 'Wrong PDF selected');
         menu.parentNode.dispatchEvent(new win.Event('popupshowing', { bubbles: true }));
@@ -357,7 +357,7 @@ export async function runSmoke(config) {
             .find(shadow => shadow?.querySelector('.cm-content')?.textContent.includes(fixture.markdown)),
         `${fixture.label} original Markdown from offline cache`);
         const reader = { root, tab: win.Zotero_Tabs.selectedID, label: fixture.label };
-        check(reader.tab && reader.tab !== 'zotero-pane', 'Product reader tab did not open');
+        check(win.Zotero_Tabs.selectedType === 'mktero', 'Product reader tab did not open');
         readers.push(reader);
         for (const name of ['notes', 'outline']) {
             const selector = `#mktero-${name}-toggle`;
@@ -392,8 +392,8 @@ export async function runSmoke(config) {
         const record = () => clicks++;
         node.addEventListener('click', record);
         try {
-            win.windowUtils.sendMouseEvent('mousedown', x, y, 0, 1, 0);
-            win.windowUtils.sendMouseEvent('mouseup', x, y, 0, 1, 0);
+            sendMouseEvent(win, 'mousedown', x, y);
+            sendMouseEvent(win, 'mouseup', x, y);
             check(clicks === 1, `Expected one native click on ${label}; received ${clicks}`);
         }
         finally { node.removeEventListener('click', record); }
@@ -692,6 +692,7 @@ export async function runSmoke(config) {
         }
         checks.push({ check: 'rereading-flashes-exact-excerpts-in-open-markdown-tabs', passed: true });
         if (afterRestart) {
+            await stage('reopening a saved excerpt from cached Markdown');
             const first = state.pdfs[0];
             const original = readers.find(candidate => candidate.label === first.label);
             win.Zotero_Tabs.close(original.tab);
@@ -702,11 +703,13 @@ export async function runSmoke(config) {
             const cachedTab = win.Zotero_Tabs.selectedID;
             await selectReader(reader);
             checks.push({ check: 'restart-rereading-opens-markdown-directly-from-local-cache', passed: true });
+            await stage('opening the original PDF after removing cached Markdown');
             win.Zotero_Tabs.close(cachedTab);
             await IOUtils.remove(PathUtils.join(config.profile, 'mktero-cache', 'v1', 'entries', first.cacheKey),
                 { recursive: true });
             await click(reader.root, sourceButton(rowIndex), 'open original PDF after removing Markdown cache');
             await waitForSourcePDF(first, excerpts[0].pageIndex);
+            await stage('returning to the research note from the PDF reader');
             check(![...doc.querySelectorAll('.mktero-tab-host')].some(host => (
                 host.shadowRoot?.querySelector('.cm-content')?.textContent.includes(first.markdown)
             )), 'Cache miss unexpectedly opened a Markdown tab');

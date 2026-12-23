@@ -1,7 +1,7 @@
 // Serialized into a separate driver add-on. All tested mutations are native
 // clicks on the installed product. Zotero APIs below only import fixtures and
 // read back persisted fields; no synchronization or persistence API is stubbed.
-export async function runSmoke(config) {
+export async function runSmoke(config, sendMouseEvent) {
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const writeJSON = (file, value) => IOUtils.writeUTF8(file, JSON.stringify(value, null, 2), { tmpPath: file + '.tmp' });
     const stage = value => IOUtils.writeUTF8(config.stagePath, value, { tmpPath: config.stagePath + '.tmp' });
@@ -387,7 +387,7 @@ export async function runSmoke(config) {
     }
     async function openPDF(fixture) {
         await stage(`${fixture.label}: opening cached Markdown from product item menu`);
-        win.Zotero_Tabs.select('zotero-pane');
+        if (!win.Zotero_Tabs.selectLibraryTab) win.Zotero_Tabs.select('zotero-pane');
         await win.ZoteroPane.selectItem(fixture.id, { inLibraryRoot: true });
         check(win.ZoteroPane.getSelectedItems().map(item => item.id).join() === String(fixture.id), 'Wrong PDF selected');
         menu.parentNode.dispatchEvent(new win.Event('popupshowing', { bubbles: true }));
@@ -397,7 +397,7 @@ export async function runSmoke(config) {
             .find(shadow => readerMatchesFixture(shadow, fixture)),
         `${fixture.label} original cached Markdown`);
         const reader = { root, tab: win.Zotero_Tabs.selectedID, fixture, closed: false };
-        check(reader.tab !== 'zotero-pane', 'No product reader tab');
+        check(win.Zotero_Tabs.selectedType === 'mktero', 'No product reader tab');
         readers.push(reader);
         const toggle = root.querySelector('#mktero-outline-toggle');
         if (toggle?.getAttribute('aria-expanded') === 'false') await click(root, '#mktero-outline-toggle', 'open outline column');
@@ -434,8 +434,8 @@ export async function runSmoke(config) {
         const observe = () => count++;
         node.addEventListener('click', observe);
         try {
-            win.windowUtils.sendMouseEvent('mousedown', x, y, 0, 1, 0);
-            win.windowUtils.sendMouseEvent('mouseup', x, y, 0, 1, 0);
+            sendMouseEvent(win, 'mousedown', x, y);
+            sendMouseEvent(win, 'mouseup', x, y);
             check(count === 1, `${label}: expected one native click, got ${count}`);
         }
         finally { node.removeEventListener('click', observe); }
@@ -475,12 +475,12 @@ export async function runSmoke(config) {
         await click(reader.root, '.mktero-annotation-note-save', 'Save comment');
     }
     async function nativeDrag(from, to) {
-        win.windowUtils.sendMouseEvent('mousedown', from.x, from.y, 0, 1, 0);
+        sendMouseEvent(win, 'mousedown', from.x, from.y);
         for (let i = 1; i <= 12; i++) {
-            win.windowUtils.sendMouseEvent('mousemove', from.x + (to.x - from.x) * i / 12, from.y + (to.y - from.y) * i / 12, 0, 0, 0);
+            sendMouseEvent(win, 'mousemove', from.x + (to.x - from.x) * i / 12, from.y + (to.y - from.y) * i / 12);
             await pause(15);
         }
-        win.windowUtils.sendMouseEvent('mouseup', to.x, to.y, 0, 1, 0);
+        sendMouseEvent(win, 'mouseup', to.x, to.y);
     }
     function normalize(value) { return String(value || '').replace(/\s+/gu, ' ').trim(); }
     async function selectCaption(reader, fixture) {
