@@ -691,9 +691,10 @@ class MarkdownTabView {
         this.viewportTranslation = createViewportTranslation({
             setTimer: (fn, delay) => this.ownerWindow.setTimeout(fn, delay),
             clearTimer: id => this.ownerWindow.clearTimeout(id),
-            read: frozen => this.readTranslationViewport(frozen),
+            read: remainingVisibleIDs => this.readTranslationViewport(remainingVisibleIDs),
             run: (request, isCurrent) => this.translateViewport(request, isCurrent),
             onError: error => {
+                this.closeSectionMenu();
                 this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
                 this.reportTranslationError(error);
             },
@@ -863,7 +864,8 @@ class MarkdownTabView {
     render(model = this.model) {
         this.model = model;
         if (this.viewportTranslation.enabled && (model.status !== 'ready' || model.correctionMode
-            || this.readerSections?.source !== model.markdown || this.readerSections.documentKey !== model.cacheKey
+            || this.readerSections?.source !== model.markdown || this.readerSections?.documentKey !== model.cacheKey
+            || model.translationView === 'original' && this.renderedTranslationView !== 'original'
             || this.followLanguage !== (model.translationTargetLanguage || model.translationConfiguredTargetLanguage))) {
             this.stopViewportTranslation();
         }
@@ -4042,7 +4044,9 @@ class MarkdownTabView {
             this.closeSectionMenu(true);
             if (action === 'follow') this.toggleViewportTranslation();
             else if (action === 'document') this.runDocumentTranslationAction();
-            else if (action === 'finish') this.runDocumentTranslationAction(this.model.translationView === 'translated' ? 'translated' : 'compare');
+            else if (action === 'finish') {
+                this.runDocumentTranslationAction(this.model.translationView === 'translated' ? 'translated' : 'compare');
+            }
             else if (action === 'document-again') this.runDocumentRetranslationAction();
             else this.runSectionTranslation(section, action);
         });
@@ -4914,6 +4918,7 @@ class MarkdownTabView {
         const queue = this.viewportTranslation;
         if (queue.enabled) {
             queue.setEnabled(false);
+            this.closeSectionMenu();
             this.pausedReading = null;
             if (queue.running) this.model.onCancelDocumentTranslation?.();
             this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
@@ -4976,15 +4981,27 @@ class MarkdownTabView {
 
     resumeReadingMeasurement() {
         if (!this.pausedReading || this.destroyed || this.editor.hasReadingSelection?.()) return;
-        this.viewportTranslation.moved(this.pausedReading.frozen);
+        this.viewportTranslation.moved(this.pausedReading.remainingVisibleIDs);
         this.pausedReading = null;
     }
 
-    readTranslationViewport(frozen) {
+    readingOverlayOpen() {
+        return this.printPreview || this.hasOpenReaderMenu() || this.documentActionBusy
+            || this.elements.editorHost.querySelector('[role="dialog"]')
+            || [...this.elements.view.querySelectorAll('[aria-modal="true"]')].some(dialog => !dialog.closest('[hidden]'));
+    }
+
+    readTranslationViewport(remainingVisibleIDs) {
         this.pausedReading = null;
         if (!this.canFollowReading() || this.model.translationStatus === 'loading') return null;
         if (this.editor.hasReadingSelection?.() || this.deferredTranslationView) {
-            this.pausedReading = { frozen };
+            this.pausedReading = { remainingVisibleIDs };
+            return null;
+        }
+        if (this.readingOverlayOpen()) {
+            // Dialogs can close without a scroll or selection event. Keep only
+            // this intent and wait for an unobstructed reading surface.
+            this.viewportTranslation.moved(remainingVisibleIDs);
             return null;
         }
         const window = this.editor.measureReadingWindow();
@@ -4992,7 +5009,7 @@ class MarkdownTabView {
         const { blocks, completed, source, documentKey } = this.readerSections;
         const { visibleIDs, blockIDs } = viewportCandidates({
             blocks, completed, failures: this.model.translationFailedBlocks,
-            ranges: this.renderedTranslationBlockRanges, view: this.renderedTranslationView, window, frozen,
+            ranges: this.renderedTranslationBlockRanges, view: this.renderedTranslationView, window, remainingVisibleIDs,
         });
         if (!blockIDs.length) return null;
         return {
@@ -5006,8 +5023,14 @@ class MarkdownTabView {
 
     async translateViewport({ visibleIDs, ...request }, isCurrent) {
         const result = await this.model.onTranslateRange({
-            ...request, isCurrent: () => isCurrent() && !this.editor.hasReadingSelection?.(),
+            ...request,
+            isCurrent: () => isCurrent() && !this.editor.hasReadingSelection?.() && !this.readingOverlayOpen(),
         });
+        const requested = new Set(request.scope.blockIDs);
+        if (result?.failedBlocks?.some(block => requested.has(block.id))) {
+            this.stopViewportTranslation();
+            return;
+        }
         if (!result?.untranslatedBlockIDs?.length) return;
         const waiting = new Set(result.untranslatedBlockIDs);
         const remaining = visibleIDs.filter(id => waiting.has(id));
@@ -5028,7 +5051,7 @@ class MarkdownTabView {
         const index = this.readerSections;
         if (!section || index?.sections.get(section.from) !== section
             || index.source !== model.markdown || index.documentKey !== model.cacheKey
-            || this.elements.sectionToggle.disabled || model.translationStatus === 'loading' && !this.viewportTranslation.enabled
+            || this.elements.sectionToggle.disabled
             || typeof model.onTranslateRange !== 'function') return;
         const item = this.outlineHeadingItems().find(item => item.sourceOffset === section.from);
         if (!item) return;
@@ -5099,7 +5122,6 @@ class MarkdownTabView {
     runDocumentRetranslationAction() {
         if (this.elements.retranslateDocument.disabled
             || this.documentActionBusy
-            || this.model.translationStatus === 'loading' && !this.viewportTranslation.enabled
             || typeof this.model.onTranslateDocument !== 'function') {
             return;
         }
@@ -8029,7 +8051,8 @@ class MarkdownTabView {
             status = this.t('ai.translationPartialCompact', { failed });
         }
         else if (this.readerSections?.total > MAX_DOCUMENT_TRANSLATION_BLOCKS) {
-            status = this.t(this.readerSections.sections.size ? 'ai.localSections' : 'ai.translationTooLarge');
+            status = this.t(this.canFollowReading() || this.readerSections.sections.size
+                ? 'ai.localSections' : 'ai.translationTooLarge');
         }
         else if (this.readerSections?.sections.size && !outdatedLanguage && translationReady && total > 1) {
             status = this.t('ai.documentCoverage', { completed, total });
@@ -9905,8 +9928,10 @@ function computeReaderSections(cache, model) {
         for (const id of missing) completed.delete(id);
         const sections = outdated ? new Map()
             : indexTranslationSections(headings, source.length, blocks, completed);
-        return { source, documentKey: model.cacheKey, headings, sections, total: blocks.length,
-            blocks, completed, outdated };
+        return {
+            source, documentKey: model.cacheKey, headings, sections, total: blocks.length,
+            blocks, completed, outdated,
+        };
     });
 }
 

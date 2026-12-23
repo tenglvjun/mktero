@@ -3633,9 +3633,8 @@ async function translateDocument(documentID, {
         runtime.presenter.update(presentation, documentTranslationChanges(
             result,
             {
-                translationView: translationRequest.view
-                    || presentation.model.translationView
-                    || 'original',
+                translationView: viewport && !result.completedBlocks ? 'original'
+                    : translationRequest.view || presentation.model.translationView || 'original',
                 configuredTargetLanguage:
                     presentation.model.translationConfiguredTargetLanguage,
                 ...languageState,
@@ -4232,7 +4231,13 @@ async function publishMinerUSwitch(itemID, result, change, signal) {
 
 async function requestItemReparse(itemID, entryPoint, check) {
     const presentation = runtime.presenter?.get(itemID);
-    presentation?.view.stopViewportTranslation?.();
+    const cacheKey = presentation?.model.cacheKey;
+    const stopping = presentation?.view.stopViewportTranslation?.();
+    if (stopping) {
+        await stopping;
+        if (presentation.closed || runtime.presenter?.get(itemID) !== presentation
+            || presentation.model.cacheKey !== cacheKey) return false;
+    }
     let target;
     if (check) {
         try { target = await check(); }
@@ -4412,18 +4417,16 @@ function updateOpenDocumentTranslationLanguage(targetLanguage) {
 
 async function selectTranslationLanguage(documentID, targetLanguage) {
     const presentation = runtime.presenter?.get(documentID);
-    const stopping = presentation?.view.stopViewportTranslation?.();
-    if (stopping) await stopping;
-    if (!presentation || runtime.presenter?.get(documentID) !== presentation
-        || !isSupportedAITargetLanguage(targetLanguage)
-        || presentation.model.translationStatus === 'loading') {
-        return false;
-    }
+    if (!presentation || !isSupportedAITargetLanguage(targetLanguage)) return false;
     const current = presentation.model;
     if (hasCurrentTranslationProfile(current) && current.translationTargetLanguage === targetLanguage
         && (current.translationStatus === 'ready' || current.translationUntranslatedBlockIDs?.length)) {
         return setTranslationView(documentID, 'translated');
     }
+    const stopping = presentation.view.stopViewportTranslation?.();
+    if (stopping) await stopping;
+    if (runtime.presenter?.get(documentID) !== presentation || presentation.closed
+        || presentation.model.translationStatus === 'loading') return false;
     const selection = {};
     presentation.translationLanguageSelection = selection;
     const { cacheKey, markdown } = presentation.model;

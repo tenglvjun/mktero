@@ -9,17 +9,17 @@ export function createViewportTranslation({ read, run, onError, setTimer, clearT
     let running = null;
     let pending = false;
 
-    function schedule(frozen) {
+    function schedule(remainingVisibleIDs) {
         generation++;
         pending = false;
         if (timer !== null) clearTimer(timer);
         timer = null;
         if (!enabled || !active || disposed) return;
         const position = generation;
-        timer = setTimer(() => dispatch(position, frozen), DWELL_MS);
+        timer = setTimer(() => dispatch(position, remainingVisibleIDs), DWELL_MS);
     }
 
-    async function dispatch(position, frozen) {
+    async function dispatch(position, remainingVisibleIDs) {
         if (position !== generation) return;
         timer = null;
         if (running) {
@@ -28,7 +28,7 @@ export function createViewportTranslation({ read, run, onError, setTimer, clearT
         }
         const isCurrent = () => generation === position;
         try {
-            const request = read(frozen);
+            const request = read(remainingVisibleIDs);
             if (!request || !isCurrent()) return;
             running = run(request, isCurrent);
             const remaining = await running;
@@ -50,7 +50,7 @@ export function createViewportTranslation({ read, run, onError, setTimer, clearT
     return {
         get enabled() { return enabled; },
         get running() { return running; },
-        moved(frozen) { schedule(frozen); },
+        moved(remainingVisibleIDs) { schedule(remainingVisibleIDs); },
         setEnabled(value) {
             if (disposed || enabled === Boolean(value)) return;
             enabled = Boolean(value);

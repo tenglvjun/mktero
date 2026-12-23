@@ -197,10 +197,25 @@ export function observeAIProviderSettings(zotero, onChange) {
         AI_PROVIDER_PREF, AI_PROTOCOL_PREF, AI_API_BASE_PREF, AI_API_KEY_PREF,
         AI_MODEL_PREF, AI_REASONING_PREF, AI_REQUEST_TIMEOUT_PREF, AI_STREAMING_PREF,
     ];
-    const observers = keys.map(key => zotero.Prefs.registerObserver(key, () => onChange(), true));
-    return () => {
-        for (const observer of observers) zotero.Prefs.unregisterObserver?.(observer);
-    };
+    const observers = [];
+    function dispose() {
+        for (const observer of observers.splice(0)) {
+            try {
+                zotero.Prefs.unregisterObserver?.(observer);
+            }
+            catch {
+                // Continue releasing observers when a window is already gone.
+            }
+        }
+    }
+    try {
+        for (const key of keys) observers.push(zotero.Prefs.registerObserver(key, () => onChange(), true));
+    }
+    catch (error) {
+        dispose();
+        throw error;
+    }
+    return dispose;
 }
 
 export function observeAITargetLanguage(zotero, onChange) {

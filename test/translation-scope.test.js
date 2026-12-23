@@ -99,10 +99,29 @@ test('nearby blocks stay bounded on a revisit and equation continuations travel 
         window: { visible: { from: 42, to: 48 }, above: { from: 0, to: 42 }, below: { from: 48, to: 100 } },
     };
     const result = viewportCandidates(options);
-    assert.deepEqual(result.visibleIDs, ['3', '4', '5']);
-    assert.deepEqual(result.blockIDs, ['3', '4', '5', '7', '2', '1']);
+    assert.deepEqual(result.visibleIDs, ['4']);
+    assert.deepEqual(result.blockIDs, ['3', '4', '5', '2']);
     assert.deepEqual(viewportCandidates({ ...options, completed: new Set(result.blockIDs) }).blockIDs, []);
     options.window.visible = { from: 50, to: 100 };
-    assert.deepEqual(viewportCandidates({ ...options, frozen: result.visibleIDs }).blockIDs, ['3', '4', '5']);
-    assert.deepEqual(viewportCandidates({ ...options, frozen: ['0'] }).blockIDs, []);
+    assert.deepEqual(viewportCandidates({ ...options, remainingVisibleIDs: result.visibleIDs }).blockIDs, []);
+    assert.deepEqual(viewportCandidates({ ...options, remainingVisibleIDs: ['0'] }).blockIDs, []);
+});
+
+test('a long equation chain cannot pull remote text into a paid viewport', () => {
+    const source = ['Consider this formula', ...Array.from({ length: 30 }, (_, i) => 'where we use expression ' + i)]
+        .join('\n\n$$\nx=2\n$$\n\n');
+    const blocks = collectMarkdownTranslationBlocks(source).filter(block => block.translatable);
+    assert.equal(blocks.length, 31);
+    const window = { visible: blocks[0], below: blocks[1] };
+    assert.deepEqual(viewportCandidates({ blocks, view: 'original', window, completed: new Set() }).blockIDs, []);
+});
+
+test('returning to a completed screen cannot send dropped prefetch or newly exposed content', () => {
+    const blocks = collectMarkdownTranslationBlocks('# One\n\n# Two\n\n# Three');
+    const window = { visible: blocks[0], below: { from: blocks[1].from, to: blocks[2].to } };
+    const completed = new Set(blocks.slice(0, 2).map(block => block.id));
+    const options = { blocks, window, view: 'original', completed };
+    assert.deepEqual(viewportCandidates(options).blockIDs, []);
+    window.visible = { from: 0, to: blocks[2].to };
+    assert.deepEqual(viewportCandidates({ ...options, remainingVisibleIDs: [blocks[0].id] }).blockIDs, []);
 });

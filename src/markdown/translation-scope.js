@@ -119,7 +119,7 @@ export function blocksInView(ranges, view, windowRange) {
     return [...ids];
 }
 
-export function viewportCandidates({ blocks, ranges, view, window, completed, failures, frozen }) {
+export function viewportCandidates({ blocks, ranges, view, window, completed, failures, remainingVisibleIDs }) {
     const positions = view === 'original'
         ? blocks.map(({ id, from, to }) => ({ id, sourceFrom: from, sourceTo: to }))
         : ranges || [];
@@ -130,26 +130,29 @@ export function viewportCandidates({ blocks, ranges, view, window, completed, fa
         group.push(block.id);
         groups.set(block.id, group);
     }
-    const selected = new Set();
-    function include(ids, limit) {
-        for (const id of ids) {
-            const group = groups.get(id);
-            if (!group || selected.has(id)) continue;
-            if (group.length > limit) break;
-            for (const member of group) selected.add(member);
-            limit -= group.length;
-        }
+    const visible = new Set(blocksInView(positions, view, window.visible));
+    const candidates = new Set(visible);
+    // Bound each band before grouping or checking the cache. Neither a chain of
+    // equations nor revisiting the same passage can widen the reading window.
+    if (!remainingVisibleIDs) {
+        const nearby = ids => ids.filter(id => !visible.has(id) && groups.has(id)).slice(0, 2);
+        for (const id of nearby(blocksInView(positions, view, window.below))) candidates.add(id);
+        for (const id of nearby(blocksInView(positions, view, window.above).reverse())) candidates.add(id);
     }
     const failed = new Set((failures || []).map(block => block.id));
-    const remaining = frozen && new Set(frozen);
-    const needed = id => !completed.has(id) && !failed.has(id) && (!remaining || remaining.has(id));
-    include(blocksInView(positions, view, window.visible), MAX_DOCUMENT_TRANSLATION_BLOCKS);
-    const visibleIDs = [...selected].filter(needed);
-    // Choose neighbours before removing cache hits. Revisiting this position must
-    // never reach progressively farther into the document.
-    if (!frozen) {
-        include(blocksInView(positions, view, window.below), Math.min(2, MAX_DOCUMENT_TRANSLATION_BLOCKS - selected.size));
-        include(blocksInView(positions, view, window.above).reverse(), Math.min(2, MAX_DOCUMENT_TRANSLATION_BLOCKS - selected.size));
+    const remaining = remainingVisibleIDs && new Set(remainingVisibleIDs);
+    const selected = new Set();
+    const visited = new Set();
+    for (const id of candidates) {
+        const group = groups.get(id);
+        if (!group || visited.has(group)) continue;
+        visited.add(group);
+        const needed = group.filter(member => !completed.has(member));
+        if (needed.some(member => !candidates.has(member) || failed.has(member)
+            || remaining && !remaining.has(member))) continue;
+        if (selected.size + needed.length > MAX_DOCUMENT_TRANSLATION_BLOCKS) break;
+        for (const member of needed) selected.add(member);
     }
-    return { visibleIDs, blockIDs: [...selected].filter(needed) };
+    const visibleIDs = [...selected].filter(id => visible.has(id));
+    return { visibleIDs, blockIDs: visibleIDs.length ? [...selected] : [] };
 }

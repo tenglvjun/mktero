@@ -13906,3 +13906,55 @@ test('following a reader requires opt-in, a foreground tab and a deliberate read
     t.mock.timers.tick(800);
     assert.equal(calls.length, 2);
 });
+
+test('a reading dialog pauses follow requests and an invalid batch stops them', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const markdown = 'First.\n\nSecond.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    let calls = 0;
+    const model = createModel({
+        status: 'ready', markdown, cacheKey: 'e'.repeat(64), sourceKind: 'markdown',
+        onTranslateDocument: assert.fail,
+        onTranslateRange() {
+            calls++;
+            return { failedBlocks: [{ id: blocks[0].id }], untranslatedBlockIDs: [blocks[1].id], completedBlocks: 0 };
+        },
+    });
+    const { view, shadow } = createView(model, {}, { editorFactory: options => ({
+        ...createTestInlineEditor(options),
+        measureReadingWindow: () => ({ visible: { from: 0, to: markdown.length } }),
+    }) });
+    t.after(() => view.destroy());
+    view.handleTabSelection(true);
+    view.elements.sectionToggle.click();
+    shadow.querySelector('[data-section-action="follow"]').click();
+    view.openShortcutsPanel();
+    t.mock.timers.tick(600);
+    assert.equal(calls, 0);
+    view.closeShortcutsPanel();
+    await Promise.resolve();
+    t.mock.timers.tick(600);
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(600);
+    assert.equal(calls, 1);
+    view.elements.sectionToggle.click();
+    assert.equal(shadow.querySelector('[data-section-action="follow"]').getAttribute('aria-checked'), 'false');
+});
+
+test('a long paper without headings still offers local as-you-read translation', t => {
+    const markdown = Array.from({ length: 2001 }, (_, index) => 'Paragraph ' + index + '.').join('\n\n');
+    const model = createModel({
+        status: 'ready', markdown, cacheKey: 'b'.repeat(64), sourceKind: 'markdown',
+        onTranslateDocument: assert.fail, onTranslateRange: assert.fail,
+    });
+    const { view, shadow } = createView(model, {}, { editorFactory: options => ({
+        ...createTestInlineEditor(options), measureReadingWindow: () => null,
+    }) });
+    t.after(() => view.destroy());
+    assert.match(view.elements.translationStatus.textContent, /saved locally/);
+    assert.equal(view.elements.translateDocument.hidden, true);
+    view.elements.sectionToggle.click();
+    assert.ok(shadow.querySelector('[data-section-action="follow"]'));
+    assert.equal(shadow.querySelector('[data-section-action="document"]'), null);
+});

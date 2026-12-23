@@ -1591,14 +1591,31 @@ test('uses the language menu without changing the default translation language',
             id: entry.id,
             units: entry.units.map(unit => ({ id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Viewport', '区域') })),
         })));
+        const nativeTimer = win.setTimeout.bind(win);
+        const nativeClear = win.clearTimeout.bind(win);
+        let dwell;
+        t.mock.method(win, 'setTimeout', (fn, ms, ...args) => {
+            if (ms !== 600) return nativeTimer(fn, ms, ...args);
+            dwell = fn;
+            return fn;
+        });
+        t.mock.method(win, 'clearTimeout', id => {
+            if (id === dwell) dwell = null;
+            else nativeClear(id);
+        });
         let visible = { from: 0, to: 11 };
         view.editor.measureReadingWindow = () => ({ visible });
         providerReplies.push(reply);
         toggle().click();
-        await waitFor(() => model.translationView === 'compare', { attempts: 200 });
+        await dwell();
+        assert.equal(model.translationView, 'compare');
         assert.equal(model.translationCompletedBlocks, 1);
         assert.equal(providerRequests.length, first + 1);
-        visible = { from: model.comparisonMarkdown.indexOf('Viewport 6.'), to: model.comparisonMarkdown.length };
+        await model.onSelectTranslationLanguage(model.translationTargetLanguage);
+        assert.equal(model.translationView, 'translated');
+        assert.equal(toggle().getAttribute('aria-checked'), 'true');
+        root.querySelector('#mktero-translation-scope').click();
+        visible = { from: model.translatedMarkdown.indexOf('Viewport 6.'), to: model.translatedMarkdown.length };
         const scroller = root.querySelector('.cm-scroller');
         // JSDOM has no layout. Simulate a scrollable surface for CodeMirror.
         let scrollTop = 0;
@@ -1606,16 +1623,24 @@ test('uses the language menu without changing the default translation language',
         scroller.dispatchEvent(new win.WheelEvent('wheel', { deltaY: 30 }));
         scrollTop = 300;
         scroller.dispatchEvent(new win.Event('scroll'));
-        const pending = await waitFor(() => providerRequests[first + 1], { attempts: 200 });
+        const inFlight = dwell();
+        const pending = await waitFor(() => providerRequests[first + 1]);
         assert.equal(JSON.parse(pending.body.messages.at(-1).content).length, 2);
         providerReplies.push(reply);
         await model.onTranslateDocument();
+        await inFlight;
         assert.equal(pending.signal.aborted, true);
         assert.equal(model.translationCompletedBlocks, 8);
         assert.equal(providerRequests.length, first + 3);
         assert.equal(toggle().getAttribute('aria-checked'), 'false');
         root.querySelector('[data-section-action="follow"]').click();
+        root.querySelector('[data-translation-view="original"]').click();
+        assert.equal(model.translationView, 'original');
+        assert.equal(toggle().getAttribute('aria-checked'), 'false');
+        root.querySelector('[data-section-action="follow"]').click();
+        assert.equal(toggle().getAttribute('aria-checked'), 'true');
         preferenceObservers.get('extensions.mktero.aiModel').callback('other');
+        assert.equal(root.querySelector('#mktero-section-menu').hidden, true);
         assert.equal(toggle().getAttribute('aria-checked'), 'false');
         root.querySelector('[data-section-action="follow"]').click();
         mainWindow.Zotero_Tabs.close('tab-12');
