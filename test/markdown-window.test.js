@@ -13752,18 +13752,25 @@ test('toolbar scope and completed section menu use original offsets in a transla
     action.previousElementSibling.click();
     assert.equal(calls.length, 0);
     view.elements.sectionToggle.click();
-    shadow.querySelector('[data-section-action="translate"]').click();
+    const current = shadow.querySelector('[data-section-action="translate"]');
+    assert.equal(current.textContent, 'Translate this section · 2 blocks left');
+    assert.equal(current.getAttribute('title'), 'Second');
+    current.click();
     assert.equal(calls[0].scope.from, start);
     assert.equal(calls[0].translationView, 'translated');
     shadow.querySelector('[data-translate-section="0"]').click();
-    shadow.querySelector('[data-section-action="again"]').click();
+    const again = shadow.querySelector('[data-section-action="again"]');
+    assert.equal(again.getAttribute('title'), 'First');
+    again.click();
     assert.equal(calls[1].scope.to, start);
     assert.equal(calls[1].forceRetranslate, true);
     view.render({
         ...model, translationCachedLanguages: ['ja-JP'],
         translationUntranslatedBlockIDs: [], translationFailedBlocks: [{ id: blocks.at(-1).id }],
     });
-    assert.equal(view.elements.translateDocument.hidden, false);
+    assert.equal(view.elements.translateDocument.hidden, true);
+    view.elements.sectionToggle.click();
+    assert.equal(shadow.querySelector('[data-section-action="document"]').textContent, 'Retry incomplete translation');
     view.render({ ...model, translationStatus: 'loading', translationScopeCompleted: 1, translationScopeTotal: 2 });
     assert.match(view.elements.translationStatus.textContent, /Section 1\/2/);
     assert.equal(shadow.querySelector('[data-translate-section="0"]').disabled, true);
@@ -13864,9 +13871,17 @@ test('following a reader requires opt-in, a foreground tab and a deliberate read
     scroll(10);
     t.mock.timers.tick(800);
     assert.equal(calls.length, 0);
+    const { sectionToggle, translateDocument } = view.elements;
+    assert.equal(translateDocument.hidden, true);
+    assert.equal(sectionToggle.hidden, false);
+    assert.equal(sectionToggle.querySelectorAll('svg').length, 2);
     const toggle = menu();
     assert.equal(toggle.getAttribute('aria-checked'), 'false');
-    assert.match(toggle.textContent, /charges/);
+    assert.match(toggle.textContent, /May incur charges/);
+    assert.doesNotMatch(toggle.textContent, /nearby/);
+    assert.match(toggle.getAttribute('title'), /nearby.*AI provider/);
+    assert.equal(toggle.getAttribute('aria-description'), toggle.getAttribute('title'));
+    assert.equal(shadow.querySelector('[data-section-action="document"]').textContent, 'Translate document');
     toggle.click();
     t.mock.timers.tick(599);
     position = 1;

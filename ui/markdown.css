@@ -2767,8 +2767,7 @@ main {
     transition: transform 140ms ease;
 }
 
-.markdown-translation-view-button[aria-expanded='true']
-    .markdown-translation-language-chevron {
+[aria-expanded='true'] > .markdown-translation-language-chevron {
     transform: rotate(180deg);
 }
 
@@ -2789,7 +2788,13 @@ main {
     transform: translateX(-50%);
 }
 
-.markdown-section-toggle { width: 22px; }
+.markdown-section-toggle {
+    display: inline-flex;
+    width: 42px;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+}
 
 .markdown-section-toggle.is-following {
     color: var(--accent-strong);
@@ -2797,8 +2802,9 @@ main {
 }
 
 .markdown-section-menu {
-    width: min(280px, 95%);
-    max-width: 95%;
+    width: max-content;
+    min-width: min(192px, 95%);
+    max-width: min(280px, 95%);
     max-height: 50vh;
     overflow-y: auto;
     transform: none;
@@ -2812,16 +2818,29 @@ main {
 }
 
 .markdown-section-menu [data-section-action='follow'] {
-    display: grid;
-    grid-template-columns: 14px minmax(0, 1fr);
-    gap: 3px 7px;
+    display: flex;
+    gap: 8px;
 }
 
 .markdown-section-menu small {
-    grid-column: 2;
+    margin-inline-start: auto;
     font-size: 11px;
     font-weight: 400;
     color: var(--muted);
+}
+
+.markdown-section-follow-check {
+    flex: none;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: transparent;
+    background: var(--surface-raised);
+}
+
+[aria-checked='true'] > .markdown-section-follow-check {
+    border-color: var(--accent);
+    color: var(--accent-contrast);
+    background: var(--accent);
 }
 
 .markdown-translation-language-options[hidden] {
@@ -3305,6 +3324,7 @@ main {
 .markdown-toolbar-export-toggle[aria-expanded='true'],
 .markdown-focus-toggle[aria-pressed='true'],
 .markdown-typography-toggle[aria-expanded='true'],
+.markdown-section-toggle[aria-expanded='true'],
 .markdown-github-repos-toggle[aria-expanded='true'] {
     border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
     background: color-mix(in srgb, var(--accent) 10%, transparent);

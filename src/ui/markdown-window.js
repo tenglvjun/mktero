@@ -3378,7 +3378,13 @@ class MarkdownTabView {
             'aria-controls': 'mktero-section-menu',
             'aria-expanded': 'false',
         });
-        sectionToggle.appendChild(createLucideIcon(this.document, LUCIDE_ICONS.chevronDown, { size: 14 }));
+        appendChildren(
+            sectionToggle,
+            createLucideIcon(this.document, LUCIDE_ICONS.languages, { size: 16 }),
+            createLucideIcon(this.document, LUCIDE_ICONS.chevronDown, {
+                className: 'markdown-translation-language-chevron', size: 12,
+            })
+        );
         const sectionMenu = this.createElement('div', {
             id: 'mktero-section-menu', class: 'markdown-translation-language-options markdown-section-menu', role: 'menu',
         });
@@ -4834,34 +4840,39 @@ class MarkdownTabView {
         this.setDocumentActionsOpen(false);
         this.setReaderFontOptionsOpen(false);
         const section = this.readerSections?.sections.get(offset);
-        const add = (action, label) => {
+        const add = (action, label, title) => {
             sectionMenu.appendChild(this.createElement('button', {
                 class: 'markdown-translation-language-option', type: 'button',
                 role: 'menuitem', tabindex: '-1', 'data-section-action': action,
+                ...(title ? { title, 'aria-description': title } : {}),
             }, label));
         };
         sectionMenu.replaceChildren();
         if (section && section.completed === section.total) {
-            add('show', this.t('ai.showSection', { section: section.title }));
+            add('show', this.t('ai.showCurrentSection'), section.title);
             if (!section.fullDocument) {
-                add('again', this.t('ai.retranslateSection', { section: section.title }));
+                add('again', this.t('ai.retranslateSection'), section.title);
             }
         }
         else if (section && !section.fullDocument) {
-            add('translate', sectionActionLabel(section, this.t, true));
+            add('translate', sectionActionLabel(section, this.t, true), section.title);
         }
         if (anchor === sectionToggle && this.canFollowReading()) {
+            const hint = this.t('ai.followReadingHint');
             const follow = this.createElement('button', {
                 class: 'markdown-translation-language-option', type: 'button',
                 role: 'menuitemcheckbox', tabindex: '-1', 'data-section-action': 'follow',
                 'aria-checked': String(this.viewportTranslation.enabled),
+                'aria-description': hint,
+                title: hint,
             });
-            appendChildren(follow,
-                createLucideIcon(this.document, LUCIDE_ICONS.check, {
-                    size: 14, className: 'markdown-translation-language-option-check',
-                }),
+            appendChildren(
+                follow,
                 this.createElement('span', {}, this.t('ai.followReading')),
-                this.createElement('small', {}, this.t('ai.followReadingHint'))
+                this.createElement('small', {}, this.t('ai.followReadingCost')),
+                createLucideIcon(this.document, LUCIDE_ICONS.check, {
+                    size: 14, className: 'markdown-section-follow-check',
+                })
             );
             sectionMenu.appendChild(follow);
         }
@@ -4873,7 +4884,7 @@ class MarkdownTabView {
                     }));
                 }
             }
-            else if (!translateDocument.hidden) add('document', translateDocument.getAttribute('title'));
+            else if (!translateDocument.disabled) add('document', translateDocument.getAttribute('title'));
             if (!retranslateDocument.hidden) add('document-again', this.t('ai.retranslateDocument'));
         }
         if (!sectionMenu.firstElementChild) return;
@@ -7638,12 +7649,13 @@ class MarkdownTabView {
         this.elements.translationViewLabel.hidden = !translationReady;
         this.elements.translationView.hidden = !translationReady;
         this.elements.translationFailureNavigation.hidden = !model.translationFailedBlocks?.length;
-        this.elements.translateDocument.hidden = fullTooLarge && !translating
+        const documentActionHidden = fullTooLarge && !translating
             || completeTranslationReady && !partial && !hasWaiting && !model.translationScopeTotal
             || translationReady && !partial && !translating;
         this.elements.retranslateDocument.hidden = !translationReady || fullTooLarge;
         const sectionToggle = this.elements.sectionToggle;
         sectionToggle.hidden = !sectionMode || translating && !following;
+        this.elements.translateDocument.hidden = !sectionToggle.hidden || documentActionHidden;
         sectionToggle.classList.toggle('is-following', following);
         sectionToggle.disabled = sectionToggle.hidden || !translationAvailable
             || loadingView.visible || Boolean(this.documentActionBusy);
@@ -7662,7 +7674,7 @@ class MarkdownTabView {
             || translating && !following
             || loadingView.visible
             || Boolean(this.documentActionBusy);
-        this.elements.translateDocument.disabled = !translationAvailable || fullTooLarge && !translating
+        this.elements.translateDocument.disabled = !translationAvailable || documentActionHidden
             || loadingView.visible
             || (Boolean(this.documentActionBusy)
                 && model.translationStatus !== 'loading');
@@ -9939,7 +9951,9 @@ function sectionActionLabel(section, t, current = false) {
     const params = { section: section.title, count: section.total - section.completed };
     if (section.completed === section.total) return t('ai.showSection', params);
     if (section.fullDocument) return t(section.completed ? 'ai.finishDocument' : 'ai.translateDocument', params);
-    const action = section.completed ? 'ai.continueSection' : current ? 'ai.currentSection' : 'ai.translateSection';
+    const action = current
+        ? (section.completed ? 'ai.continueCurrentSection' : 'ai.currentSection')
+        : (section.completed ? 'ai.continueSection' : 'ai.translateSection');
     return t(action, params) + (section.hasChildren ? t('ai.sectionTree') : '') + t('ai.sectionRemaining', params);
 }
 

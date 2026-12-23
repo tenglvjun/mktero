@@ -1420,10 +1420,9 @@ test('uses the language menu without changing the default translation language',
         assert.equal(readerPresentation.model.translationStatus, 'partial');
         assert.deepEqual(requests, [3, 3]);
         let finish = second.querySelector('#mktero-translate-document');
-        assert.match(finish.title, /18 blocks left/);
         saves.mock.resetCalls();
         providerReplies.push(reply);
-        finish.click();
+        startTranslation(second, /18 blocks left/);
         const running = readerPresentation.model;
         await waitFor(() => running.translationStatus === 'loading'
             && running.translationUntranslatedBlockIDs.length === 10);
@@ -1448,9 +1447,8 @@ test('uses the language menu without changing the default translation language',
         second = await open('tab-8');
         await coverage(second, 14);
         finish = second.querySelector('#mktero-translate-document');
-        assert.match(finish.title, /10 blocks left/);
         providerReplies.push(reply, reply);
-        finish.click();
+        startTranslation(second, /10 blocks left/);
         await coverage(second, 24);
         assert.equal(readerPresentation.model.translationStatus, 'ready');
         assert.equal(requests.slice(2).reduce((sum, size) => sum + size, 0), 18);
@@ -1466,7 +1464,8 @@ test('uses the language menu without changing the default translation language',
             },
         });
         assert.equal(model.translationTargetLanguage, 'ja-JP');
-        assert.equal(finish.hidden, false);
+        assert.equal(finish.hidden, true);
+        assert.equal(second.querySelector('#mktero-translation-scope').hidden, false);
         const count = providerRequests.length;
         await model.onSelectTranslationLanguage('ko-KR');
         assert.equal(model.translationStatus, 'ready');
@@ -1968,10 +1967,14 @@ async function putOutdatedTranslation(cache, documentKey, source, targetLanguage
     });
 }
 
-function startTranslation(shadow) {
-    const trigger = shadow.querySelector('#mktero-translate-document');
-    assert.ok(trigger);
+function startTranslation(shadow, expected = /Translate document/) {
+    const trigger = shadow.querySelector('#mktero-translation-scope');
+    assert.equal(trigger.hidden, false);
+    assert.equal(shadow.querySelector('#mktero-translate-document').hidden, true);
     trigger.click();
+    const action = shadow.querySelector('[data-section-action="document"]');
+    assert.match(action.textContent, expected);
+    action.click();
 }
 
 async function waitFor(read, { attempts = 100 } = {}) {

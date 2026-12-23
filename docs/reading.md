@@ -105,7 +105,7 @@ Click the gear on the right side of the toolbar to open the Mktero pane in Zoter
 ### Translate a section or the article
 
 1. Configure and enable AI translation in [Mktero settings](./configuration.md).
-2. In the outline, hover over a heading or focus it with the keyboard. Choose `Translate` beside it. Clicking the heading itself jumps to the section. With the outline closed, use the translation menu in the toolbar to translate the current section.
+2. In the outline, hover over a heading or focus it with the keyboard. Choose `Translate` beside it. Clicking the heading itself jumps to the section. Click the translation icon or its arrow in the toolbar to open the menu. Choose `Translate this section` or `Translate document`. Hover over a section action to see the heading.
 3. The selected range includes the heading, its text and its subsections up to the next heading at the same or a higher level. The first translation opens in `Bilingual`. Untranslated passages appear once in the original language, including in `Translation`.
 4. Choose `Continue` on a parent section to translate its remaining blocks, or `Finish document translation` for the rest of the article. With the same source and AI settings, both skip successful blocks. The toolbar counts translated blocks across the whole document. Failure navigation covers only failed requests.
 
