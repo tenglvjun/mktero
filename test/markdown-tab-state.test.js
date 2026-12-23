@@ -212,6 +212,7 @@ test('uses the normal empty and error states without a previous result', () => {
         correctionCount: 0,
         hasCorrections: false,
         correctionMode: false,
+        restoreReadingMode: null,
         translationView: 'original',
         translationStatus: 'none',
         translationProgress: 0,
@@ -231,6 +232,9 @@ test('uses the normal empty and error states without a previous result', () => {
         translationBlocks: [],
         translationSourceBlocks: [],
         translationFailedBlocks: [],
+        translationUntranslatedBlockIDs: [],
+        translationScopeCompleted: 0,
+        translationScopeTotal: 0,
         translationBlockRanges: [],
         translatedMarkdown: '',
         comparisonMarkdown: '',
@@ -261,6 +265,7 @@ test('clears figures when a successful reparse has no assets', () => {
         markdown: '# Reparsed',
         sourceKind: 'markdown',
     }), {
+        restoreReadingOffset: null,
         assets: [],
         assetBasePath: '',
         cacheKey: null,
@@ -276,6 +281,7 @@ test('clears figures when a successful reparse has no assets', () => {
         correctionCount: 0,
         hasCorrections: false,
         correctionMode: false,
+        restoreReadingMode: null,
         translationView: 'original',
         translationStatus: 'none',
         translationProgress: 0,
@@ -295,6 +301,9 @@ test('clears figures when a successful reparse has no assets', () => {
         translationBlocks: [],
         translationSourceBlocks: [],
         translationFailedBlocks: [],
+        translationUntranslatedBlockIDs: [],
+        translationScopeCompleted: 0,
+        translationScopeTotal: 0,
         translationBlockRanges: [],
         translatedMarkdown: '',
         comparisonMarkdown: '',
@@ -388,4 +397,13 @@ test('localizes reparse loading and failure states', () => {
         ).warningAction,
         'open-settings'
     );
+});
+
+test('reparse snapshots retain untranslated IDs independently of failures', () => {
+    const before = snapshotReadyResult({
+        status: 'ready', translationStatus: 'partial',
+        translationFailedBlocks: [], translationUntranslatedBlockIDs: ['b'],
+    });
+    assert.deepEqual(createConversionReadyChanges(before).translationUntranslatedBlockIDs, ['b']);
+    assert.deepEqual(createConversionLoadingChanges().translationUntranslatedBlockIDs, []);
 });

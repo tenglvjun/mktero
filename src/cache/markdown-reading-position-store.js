@@ -1,3 +1,5 @@
+import { isSupportedAITargetLanguage } from '../config/ai-preferences.js';
+
 const STORE_SCHEMA_VERSION = 1;
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_ENTRY_BYTES = 8 * 1024;
@@ -48,14 +50,16 @@ export class MarkdownReadingPositionStore {
         return this.#withOperation(() => this.#load(sourceHash, cacheKey));
     }
 
-    save(sourceHash, { cacheKey, anchor } = {}) {
+    save(sourceHash, { cacheKey, anchor, readingMode } = {}) {
         validateHash(sourceHash, 'source hash');
         validateHash(cacheKey, 'cache key');
         const normalizedAnchor = normalizeAnchor(anchor);
+        const mode = normalizeReadingMode(readingMode);
         return this.#withOperation(() => this.#save(
             sourceHash,
             cacheKey,
-            normalizedAnchor
+            normalizedAnchor,
+            mode
         ));
     }
 
@@ -83,19 +87,22 @@ export class MarkdownReadingPositionStore {
             await this.io.remove(filePath, { ignoreAbsent: true });
             return null;
         }
+        const readingMode = normalizeReadingMode(record.readingMode);
         return {
             sourceHash,
             cacheKey: record.cacheKey,
             anchor: normalizeAnchor(record.anchor),
+            ...(readingMode ? { readingMode } : {}),
         };
     }
 
-    async #save(sourceHash, cacheKey, anchor) {
+    async #save(sourceHash, cacheKey, anchor, readingMode) {
         const record = {
             schemaVersion: STORE_SCHEMA_VERSION,
             sourceHash,
             cacheKey,
             anchor,
+            ...(readingMode ? { readingMode } : {}),
             updatedAt: this.now(),
         };
         const serialized = JSON.stringify(record);
@@ -189,6 +196,13 @@ function validateRecord(record, sourceHash) {
         throw new Error('Invalid Markdown reading-position store');
     }
     normalizeAnchor(record.anchor);
+}
+
+function normalizeReadingMode(value) {
+    if (!['original', 'translated', 'compare'].includes(value?.view)) return null;
+    if (typeof value.targetLanguage !== 'string') return null;
+    const targetLanguage = value.targetLanguage.trim();
+    return isSupportedAITargetLanguage(targetLanguage) ? { view: value.view, targetLanguage } : null;
 }
 
 function normalizeAnchor(anchor) {

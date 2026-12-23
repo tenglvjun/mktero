@@ -27,7 +27,7 @@ function withinSource(ranges, anchor, head) {
 }
 
 export function createAnnotationToolController({
-    view, getTool, getSourceRanges, onStart, onCommit, onInvalidRange,
+    view, getTool, getSourceRanges, onStart, onStop, onCommit, onInvalidRange,
 }) {
     const content = view.contentDOM;
     const doc = content.ownerDocument;
@@ -112,6 +112,7 @@ export function createAnnotationToolController({
         catch {
             // The tab or the pointer can already be gone during teardown.
         }
+        onStop?.();
         return current;
     }
 

@@ -21,6 +21,7 @@ import { JSDOM } from 'jsdom';
 import { EditorView } from '@codemirror/view';
 import { pdfjsBuiltinPolyfillPlugin } from '../scripts/pdfjs-builtin-polyfill.mjs';
 import {
+    MarkdownCache,
     createMinerUCacheKey,
     createZoteroMarkdownCache,
     sha256Hex,
@@ -760,7 +761,7 @@ test('translates in a main window opened after the startup window closed', {
 });
 
 test('uses the language menu without changing the default translation language', {
-    timeout: 10_000,
+    timeout: 30_000,
 }, async t => {
     const previousGlobals = captureGlobals([
         'Zotero',
@@ -892,7 +893,7 @@ test('uses the language menu without changing the default translation language',
                     index: 0,
                     message: {
                         role: 'assistant',
-                        content: reply(request.body),
+                        content: await reply(request.body),
                     },
                     finish_reason: 'stop',
                 }],
@@ -967,6 +968,7 @@ test('uses the language menu without changing the default translation language',
         }
         return result;
     });
+    const saves = t.mock.method(MarkdownCache.prototype, 'putTranslation');
     await import('../src/bootstrap.js?translation-language-cache-regression');
     await globalThis.startup({
         id: 'mktero@tenglvjun.github.io',
@@ -988,6 +990,10 @@ test('uses the language menu without changing the default translation language',
     const status = shadow.querySelector('.markdown-translation-status');
     const koreanHint = 'Outdated Korean translation. Translate again to read it.';
     await waitFor(() => translatedMode.textContent === 'Simplified Chinese');
+    await assert.rejects(async () => readerPresentation.model.onTranslateRange({
+        scope: { type: 'section', sourceMarkdown: 'stale', documentKey: cacheKey, from: 0, to: 2 },
+    }), { code: 'AI_INVALID_REQUEST' });
+    assert.equal(providerRequests.length, 0);
     assert.equal(status.textContent, koreanHint);
     assert.equal(status.hidden, false);
     assert.doesNotMatch(shadow.textContent, /Outdated fixture text/);
@@ -1065,8 +1071,11 @@ test('uses the language menu without changing the default translation language',
     const secondTranslatedMode = secondShadow.querySelector(
         '[data-translation-view="translated"]'
     );
-    await waitFor(() => secondTranslatedMode.textContent
-        === 'Simplified Chinese');
+    // Both Zotero items point at the same PDF and conversion. The second window
+    // opens at the latest choice, even before the first window's scroll timer.
+    await waitFor(() => !secondTranslatedMode.disabled);
+    assert.equal(secondTranslatedMode.textContent, 'Japanese');
+    assert.equal(secondTranslatedMode.getAttribute('aria-checked'), 'true');
     assert.deepEqual(readerOpenCounts.map(counts => counts.translations), [0, 0]);
     secondTranslatedMode.click();
     secondShadow.querySelector(
@@ -1156,8 +1165,9 @@ test('uses the language menu without changing the default translation language',
 
     const invalidReply = headingTranslationReply('<script>invalid</script>');
     providerReplies.push(invalidReply, invalidReply, invalidReply);
-    translatedMode.click();
-    shadow.querySelector('#mktero-retranslate-document').click();
+    shadow.querySelector('#mktero-translation-scope').click();
+    shadow.querySelector('[data-section-action="document-again"]').click();
+    shadow.querySelector('[data-confirmation-action="confirm"]').click();
     await waitFor(() => providerRequests.length === 6);
     await waitFor(() => languageOptions().every(option => !option.disabled));
     assert.equal(translatedMode.textContent, 'Korean');
@@ -1264,6 +1274,10 @@ test('uses the language menu without changing the default translation language',
             const restoreTranslate = restoredShadow.querySelector(
                 '#mktero-translate-document'
             );
+            await waitFor(() => !restoredShadow.querySelector('[data-translation-view="translated"]').disabled);
+            assert.equal(readerPresentation.model.translationView, 'translated');
+            assert.match(restoredShadow.querySelector('.cm-content').textContent, /수정된 논문/);
+            restoredShadow.querySelector('[data-translation-view="original"]').click();
             await waitFor(() => restoredShadow.querySelector(
                 '.cm-content'
             ).textContent.includes('Study'));
@@ -1363,11 +1377,403 @@ test('uses the language menu without changing the default translation language',
         const localShadow = (await waitFor(() => mainWindow.tabRoot('tab-5'))).shadowRoot;
         const localMode = localShadow.querySelector('[data-translation-view="translated"]');
         await waitFor(() => !localMode.disabled);
+        assert.equal(readerPresentation.model.translationTargetLanguage, 'ja-JP');
+        assert.equal(readerPresentation.model.translationView, 'translated');
+        assert.equal(localMode.getAttribute('aria-checked'), 'true');
+        await waitFor(() => localShadow.querySelector('.cm-content').textContent.includes('同期済みの論文'));
+        assert.equal(localShadow.querySelector('.markdown-translation-toast').hidden, true);
+        assert.equal(providerRequests.length, 7);
         localMode.click();
         localShadow.querySelector('[data-translation-language="zh-CN"]').click();
         await waitFor(() => localShadow.querySelector('.cm-content').textContent.includes('论文'));
         assert.doesNotMatch(localShadow.querySelector('.cm-content').textContent, /同步新版/);
         assert.equal(providerRequests.length, 7);
+    });
+
+    await t.test('translates a child section, resumes a parent and finishes after reopening', async () => {
+        mainWindow.Zotero_Tabs.close('tab-5');
+        const { PAPER_MARKDOWN: source } = await import('../preview/fixture/paper.js');
+        await cache.put(cacheKey, { markdown: source, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        const requests = [];
+        const reply = body => {
+            const entries = JSON.parse(body.messages.at(-1).content);
+            requests.push(entries.length);
+            return JSON.stringify(entries.map(entry => entry.units ? {
+                id: entry.id,
+                units: entry.units.map(unit => ({
+                    id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Method', '方法'),
+                })),
+            } : { id: entry.id, translatedMarkdown: entry.sourceMarkdown }));
+        };
+        const open = async id => {
+            toolbarButtons[0].click();
+            const root = (await waitFor(() => mainWindow.tabRoot(id))).shadowRoot;
+            await waitFor(() => root.querySelector('[data-translate-section]'));
+            return root;
+        };
+        const section = (root, title) => root.querySelector('[data-translate-section="' + source.indexOf(title) + '"]');
+        const coverage = (root, count) => waitFor(() => readerPresentation.model.translationStatus !== 'loading'
+            && root.querySelector('#mktero-translation-scope').title.includes(count + '/24'));
+        const toast = root => root.querySelector('.markdown-translation-toast');
+        const first = await open('tab-6');
+        providerReplies.push(reply, reply);
+        section(first, '### 2.1').click();
+        await coverage(first, 3);
+        assert.equal(toast(first).hidden, false);
+        assert.equal(toast(first).textContent, 'Section translated');
+        assert.equal(first.querySelector('.markdown-translation-context').hidden, true);
+        assert.equal(readerPresentation.model.translationView, 'compare');
+        assert.equal(readerPresentation.model.translationFailedBlocks.length, 0);
+        assert.equal(readerPresentation.model.translationUntranslatedBlockIDs.length, 21);
+        assert.equal(section(first, '## 2. Method').dataset.state, 'partial');
+        section(first, '## 2. Method').click();
+        await coverage(first, 6);
+        assert.deepEqual(requests, [3, 3]);
+        first.querySelector('#mktero-translation-scope').click();
+        first.querySelector('[data-section-action="follow"]').click();
+        mainWindow.Zotero_Tabs.close('tab-6');
+        let second = await open('tab-7');
+        await coverage(second, 6);
+        assert.equal(readerPresentation.model.translationView, 'compare');
+        second.querySelector('#mktero-translation-scope').click();
+        assert.equal(second.querySelector('[data-section-action="follow"]').getAttribute('aria-checked'), 'false');
+        second.querySelector('#mktero-translation-scope').click();
+        assert.equal(toast(second).hidden, true);
+        section(second, '## 2. Method').click();
+        second.querySelector('[data-section-action="show"]').click();
+        assert.equal(readerPresentation.model.translationView, 'compare');
+        assert.equal(readerPresentation.model.translationStatus, 'partial');
+        assert.deepEqual(requests, [3, 3]);
+        let finish = second.querySelector('#mktero-translate-document');
+        saves.mock.resetCalls();
+        providerReplies.push(reply);
+        startTranslation(second, /18 blocks left/);
+        const running = readerPresentation.model;
+        await waitFor(() => running.translationStatus === 'loading'
+            && running.translationUntranslatedBlockIDs.length === 10);
+        assert.equal(running.translationView, 'compare');
+        assert.equal(running.translationCompletedBlocks, 14);
+        assert.equal(finish.hidden, false);
+        assert.equal(second.querySelector('.markdown-translation-failure-navigation').hidden, true);
+        second.querySelector('[data-translation-view="translated"]').click();
+        assert.equal(running.translationView, 'translated');
+        second.querySelector('[data-translation-view="original"]').click();
+        // The fixture cache and the plugin have separate I/O queues. Read the
+        // checkpoint only once the plugin has committed its metadata.
+        const checkpoint = await waitFor(() => saves.mock.calls[0]);
+        await checkpoint.result;
+        assert.equal((await cache.getTranslationByLanguage(cacheKey, 'ko-KR')).untranslatedBlockIDs.length, 10);
+        finish.click();
+        await coverage(second, 14);
+        assert.equal(toast(second).hidden, true);
+        assert.equal(running.translationView, 'original');
+        assert.equal(running.translationStatus, 'partial');
+        assert.equal(running.translationError, '');
+        mainWindow.Zotero_Tabs.close('tab-7');
+        second = await open('tab-8');
+        await coverage(second, 14);
+        assert.equal(readerPresentation.model.translationView, 'original');
+        finish = second.querySelector('#mktero-translate-document');
+        providerReplies.push(reply, reply);
+        startTranslation(second, /10 blocks left/);
+        await coverage(second, 24);
+        assert.equal(toast(second).hidden, false);
+        assert.equal(toast(second).textContent, 'Document translated');
+        assert.equal(second.querySelector('.markdown-translation-context').hidden, true);
+        assert.equal(readerPresentation.model.translationStatus, 'ready');
+        second.querySelector('#mktero-translation-scope').click();
+        assert.match(second.querySelector('#mktero-section-menu').textContent, /Document translated · Korean/);
+        assert.equal(second.querySelectorAll('[data-section-action]').length, 1);
+        second.querySelector('#mktero-translation-scope').click();
+        assert.equal(requests.slice(2).reduce((sum, size) => sum + size, 0), 18);
+        assert.equal((await cache.getTranslationByLanguage(cacheKey, 'ko-KR')).partial, false);
+
+        providerReplies.push(reply);
+        const { model } = readerPresentation;
+        await model.onTranslateRange({
+            targetLanguage: 'ja-JP',
+            scope: {
+                type: 'section', sourceMarkdown: source, documentKey: cacheKey,
+                from: source.indexOf('### 2.1'), to: source.indexOf('### 2.2'),
+            },
+        });
+        assert.equal(model.translationTargetLanguage, 'ja-JP');
+        assert.equal(finish.hidden, true);
+        assert.equal(second.querySelector('#mktero-translation-scope').hidden, false);
+        const count = providerRequests.length;
+        await model.onSelectTranslationLanguage('ko-KR');
+        assert.equal(model.translationStatus, 'ready');
+        await model.onSelectTranslationLanguage('ja-JP');
+        assert.equal(model.translationStatus, 'partial');
+        assert.equal(model.translationCompletedBlocks, 3);
+        assert.equal(providerRequests.length, count);
+
+        section(second, '## 2. Method').click();
+        const pending = await waitFor(() => providerRequests[count]);
+        assert.equal(finish.hidden, false);
+        finish.click();
+        await waitFor(() => pending.signal.aborted && model.translationStatus === 'partial');
+        assert.equal(model.translationCompletedBlocks, 3);
+        assert.equal(model.translationScopeTotal, 0);
+        assert.equal(model.translationView, 'translated');
+
+        await model.onSelectTranslationLanguage('ko-KR');
+        const previous = model.translatedMarkdown;
+        preferences.set('extensions.mktero.aiModel', 'new-model');
+        providerReplies.push(...Array(16).fill(() => '[]'));
+        section(second, '### 2.1').click();
+        second.querySelector('[data-section-action="again"]').click();
+        second.querySelector('[data-confirmation-action="confirm"]').click();
+        await waitFor(() => model.translationStatus === 'loading');
+        second.querySelector('[data-translation-view="original"]').click();
+        await waitFor(() => model.translationStatus === 'ready' && model.translationError);
+        assert.equal(toast(second).hidden, true);
+        assert.equal(model.translationView, 'original');
+        assert.equal(model.translatedMarkdown, previous);
+        assert.equal(model.translationCompletedBlocks, 24);
+        assert.match(model.translationError, /Previous translations were kept/);
+    });
+
+    await t.test('a first translation opens at the current passage and respects a manual view change', async () => {
+        mainWindow.Zotero_Tabs.close('tab-8');
+        const markdown = Array.from({ length: 10 }, (_, i) => 'Passage ' + i + '.').join('\n\n');
+        await cache.put(cacheKey, { markdown, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        toolbarButtons[0].click();
+        const root = (await waitFor(() => mainWindow.tabRoot('tab-9'))).shadowRoot;
+        await waitFor(() => readerPresentation.model.markdown === markdown);
+        const { model, view } = readerPresentation;
+        view.syncActiveNavigation(markdown.indexOf('Passage 9.'));
+        const gate = Promise.withResolvers();
+        const reply = body => JSON.stringify(JSON.parse(body.messages.at(-1).content).map(entry => ({
+            id: entry.id,
+            units: entry.units.map(unit => ({
+                id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Passage', '段落'),
+            })),
+        })));
+        providerReplies.length = 0;
+        providerReplies.push(reply, async body => {
+            await gate.promise;
+            return reply(body);
+        });
+        const task = model.onTranslateDocument();
+        try {
+            await waitFor(() => model.translationView === 'compare');
+            assert.equal(model.translationStatus, 'loading');
+            assert.equal(model.translationCompletedBlocks, 2);
+            assert.match(root.querySelector('.cm-content').textContent, /段落 9/);
+            root.querySelector('[data-translation-view="original"]').click();
+        }
+        finally {
+            gate.resolve();
+            await task;
+        }
+        assert.equal(model.translationStatus, 'ready');
+        assert.equal(model.translationView, 'original');
+        assert.equal(model.translationCompletedBlocks, 10);
+        assert.doesNotMatch(root.querySelector('.cm-content').textContent, /段落/);
+
+        mainWindow.Zotero_Tabs.close('tab-9');
+        const longer = Array.from({ length: 18 }, (_, i) => 'Passage number ' + i + '.').join('\n\n');
+        await cache.put(cacheKey, { markdown: longer, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        toolbarButtons[0].click();
+        await waitFor(() => readerPresentation.model.markdown === longer);
+        const background = readerPresentation.model;
+        const tail = Promise.withResolvers();
+        providerReplies.push(reply, reply, async body => {
+            await tail.promise;
+            return reply(body);
+        });
+        const translating = background.onTranslateDocument();
+        activeMainWindow = secondMainWindow;
+        try {
+            await waitFor(() => background.translationCompletedBlocks === 16);
+            secondMainWindow.document.defaultView.close();
+            activeMainWindow = mainWindow;
+            await waitFor(() => background.translationUntranslatedBlockIDs.length === 2, { attempts: 300 });
+            assert.equal(background.translationStatus, 'loading');
+            assert.match(background.translatedMarkdown, /段落 number 15/);
+        }
+        finally {
+            activeMainWindow = mainWindow;
+            tail.resolve();
+            await translating;
+        }
+        mainWindow.Zotero_Tabs.close('tab-10');
+        const short = 'Passage 10.';
+        await cache.put(cacheKey, { markdown: short, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        toolbarButtons[0].click();
+        await waitFor(() => readerPresentation.model.markdown === short);
+        providerReplies.push(reply);
+        await readerPresentation.model.onTranslateDocument();
+        assert.equal(readerPresentation.model.translationView, 'compare');
+    });
+
+    await t.test('follow reading stops on takeover, provider changes and closing a tab', async () => {
+        mainWindow.Zotero_Tabs.close('tab-11');
+        const markdown = Array.from({ length: 8 }, (_, i) => 'Viewport ' + i + '.').join('\n\n');
+        await cache.put(cacheKey, { markdown, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        toolbarButtons[0].click();
+        const root = (await waitFor(() => mainWindow.tabRoot('tab-12'))).shadowRoot;
+        await waitFor(() => readerPresentation.model.markdown === markdown);
+        const { model, view } = readerPresentation;
+        const win = mainWindow.document.defaultView;
+        win.dispatchEvent(new win.Event('focus'));
+        const toggle = () => {
+            root.querySelector('#mktero-translation-scope').click();
+            return root.querySelector('[data-section-action="follow"]');
+        };
+        const first = providerRequests.length;
+        const reply = body => JSON.stringify(JSON.parse(body.messages.at(-1).content).map(entry => ({
+            id: entry.id,
+            units: entry.units.map(unit => ({ id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Viewport', '区域') })),
+        })));
+        const nativeTimer = win.setTimeout.bind(win);
+        const nativeClear = win.clearTimeout.bind(win);
+        let dwell;
+        t.mock.method(win, 'setTimeout', (fn, ms, ...args) => {
+            if (ms !== 600) return nativeTimer(fn, ms, ...args);
+            dwell = fn;
+            return fn;
+        });
+        t.mock.method(win, 'clearTimeout', id => {
+            if (id === dwell) dwell = null;
+            else nativeClear(id);
+        });
+        let visible = { from: 0, to: 11 };
+        view.editor.measureReadingWindow = () => ({ visible });
+        const placeholders = () => [...root.querySelectorAll('.cm-content .cm-mktero-translation-pending')];
+        const gate = Promise.withResolvers();
+        providerReplies.push(async body => {
+            await gate.promise;
+            return reply(body);
+        });
+        toggle().click();
+        assert.equal(placeholders().length, 0);
+        const opening = dwell();
+        try {
+            await waitFor(() => providerRequests[first]);
+            assert.equal(placeholders().length, 1);
+            const [placeholder] = placeholders();
+            assert.equal(placeholder.previousElementSibling.textContent, 'Viewport 0.');
+            assert.equal(placeholder.textContent, 'Translating…');
+            assert.ok(placeholder.querySelector('.lucide-loader-circle'));
+            assert.equal(root.querySelector('.markdown-follow-status'), null);
+            assert.equal(view.editor.getMarkdown(), markdown);
+        }
+        finally {
+            gate.resolve();
+            await opening;
+        }
+        assert.equal(placeholders().length, 0);
+        assert.equal(root.querySelector('.cm-mktero-translation-line').textContent, '区域 0.');
+        assert.equal(root.querySelector('.markdown-translation-toast').hidden, true);
+        assert.equal(model.translationView, 'compare');
+        assert.equal(model.translationCompletedBlocks, 1);
+        assert.equal(providerRequests.length, first + 1);
+        root.querySelector('[data-translation-view="original"]').click();
+        assert.equal(model.translationView, 'original');
+        assert.equal(toggle().getAttribute('aria-checked'), 'false');
+        root.querySelector('[data-section-action="follow"]').click();
+        assert.equal(toggle().getAttribute('aria-checked'), 'true');
+        preferenceObservers.get('extensions.mktero.aiModel').callback('other');
+        assert.equal(root.querySelector('#mktero-section-menu').hidden, true);
+        assert.equal(toggle().getAttribute('aria-checked'), 'false');
+        root.querySelector('[data-section-action="follow"]').click();
+        await model.onSelectTranslationLanguage(model.translationTargetLanguage);
+        assert.equal(model.translationView, 'translated');
+        assert.equal(toggle().getAttribute('aria-checked'), 'true');
+        root.querySelector('#mktero-translation-scope').click();
+        visible = { from: model.translatedMarkdown.indexOf('Viewport 6.'), to: model.translatedMarkdown.length };
+        const scroller = root.querySelector('.cm-scroller');
+        // JSDOM has no layout. Simulate a scrollable surface for CodeMirror.
+        let scrollTop = 0;
+        Object.defineProperty(scroller, 'scrollTop', { get: () => scrollTop, set() {} });
+        scroller.dispatchEvent(new win.WheelEvent('wheel', { deltaY: 30 }));
+        scrollTop = 300;
+        scroller.dispatchEvent(new win.Event('scroll'));
+        const inFlight = dwell();
+        const pending = await waitFor(() => providerRequests[first + 1]);
+        assert.equal(JSON.parse(pending.body.messages.at(-1).content).length, 2);
+        assert.deepEqual(placeholders().map(row => row.nextElementSibling.textContent), ['Viewport 6.', 'Viewport 7.']);
+        assert.equal(view.editor.getMarkdown(), model.translatedMarkdown);
+        root.querySelector('[data-translation-view="compare"]').click();
+        assert.deepEqual(placeholders().map(row => row.previousElementSibling.textContent), ['Viewport 6.', 'Viewport 7.']);
+        assert.equal(root.querySelector('.cm-mktero-translation-line').textContent, '区域 0.');
+        await model.onSelectTranslationLanguage(model.translationTargetLanguage);
+        assert.deepEqual(placeholders().map(row => row.nextElementSibling.textContent), ['Viewport 6.', 'Viewport 7.']);
+        assert.equal(providerRequests.length, first + 2);
+        assert.equal(root.querySelector('.markdown-translation-progress').hidden, true);
+        assert.equal(root.querySelector('.markdown-translation-context').hidden, true);
+        assert.equal(root.querySelector('.markdown-translation-toast').hidden, true);
+        providerReplies.push(reply);
+        await model.onTranslateDocument();
+        await inFlight;
+        assert.equal(placeholders().length, 0);
+        assert.equal(pending.signal.aborted, true);
+        assert.equal(model.translationCompletedBlocks, 8);
+        assert.equal(providerRequests.length, first + 3);
+        assert.equal(toggle(), null);
+        assert.ok(root.querySelector('[data-section-action="document-again"]'));
+        mainWindow.Zotero_Tabs.close('tab-12');
+        toolbarButtons[0].click();
+        const reopened = (await waitFor(() => mainWindow.tabRoot('tab-13'))).shadowRoot;
+        await waitFor(() => readerPresentation.model !== model && readerPresentation.model.translationCompletedBlocks === 8);
+        assert.equal(readerPresentation.model.translationView, 'translated');
+        reopened.querySelector('#mktero-translation-scope').click();
+        assert.equal(reopened.querySelector('#mktero-section-menu').hidden, false);
+        assert.equal(reopened.querySelectorAll('[data-section-action="follow"]').length, 0);
+        assert.ok(reopened.querySelector('[data-section-action="document-again"]'));
+        assert.equal(providerRequests.length, first + 3);
+    });
+
+    await t.test('restores a translation available only as an attachment until the reader chooses another view', async () => {
+        const requestCount = providerRequests.length;
+        mainWindow.Zotero_Tabs.close('tab-13');
+        await cache.put(cacheKey, { markdown, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        await cache.deleteTranslation(cacheKey);
+        await putCachedTranslation(cache, cacheKey, markdown, {
+            targetLanguage: 'zh-CN', translatedMarkdown: '# 论文',
+        });
+        const open = async id => {
+            toolbarButtons[0].click();
+            const shadow = (await waitFor(() => mainWindow.tabRoot(id))).shadowRoot;
+            await waitFor(() => readerPresentation.tabID === id && readerPresentation.model.status === 'ready');
+            return shadow;
+        };
+        const original = await open('tab-14');
+        await waitFor(() => readerPresentation.model.translationCachedLanguages.includes('ja-JP'));
+        original.querySelector('[data-translation-view="translated"]').click();
+        original.querySelector('[data-translation-language="ja-JP"]').click();
+        await waitFor(() => readerPresentation.model.translationTargetLanguage === 'ja-JP');
+        original.querySelector('[data-translation-view="compare"]').click();
+        mainWindow.Zotero_Tabs.close('tab-14');
+
+        const restored = await open('tab-15');
+        await waitFor(() => readerPresentation.model.translationCachedLanguages.includes('ja-JP'));
+        assert.equal(readerPresentation.model.translationView, 'compare');
+        assert.match(restored.querySelector('.cm-content').textContent, /同期済みの論文/);
+        mainWindow.Zotero_Tabs.close('tab-15');
+
+        const delay = Promise.withResolvers();
+        const relations = globalThis.Zotero.Relations;
+        const lookup = relations.getByPredicateAndObject;
+        relations.getByPredicateAndObject = async (...args) => {
+            await delay.promise;
+            return lookup(...args);
+        };
+        const pending = await open('tab-16');
+        try {
+            assert.equal(readerPresentation.model.translationView, 'original');
+            pending.querySelector('[data-translation-view="compare"]').click();
+        }
+        finally {
+            relations.getByPredicateAndObject = lookup;
+            delay.resolve();
+        }
+        await waitFor(() => readerPresentation.model.translationCachedLanguages.includes('ja-JP'));
+        assert.equal(readerPresentation.model.translationTargetLanguage, 'zh-CN');
+        assert.match(pending.querySelector('.cm-content').textContent, /论文/);
+        assert.equal(providerRequests.length, requestCount);
     });
 
     const targetObserverID = preferenceObservers.get(
@@ -1686,10 +2092,14 @@ async function putOutdatedTranslation(cache, documentKey, source, targetLanguage
     });
 }
 
-function startTranslation(shadow) {
-    const trigger = shadow.querySelector('#mktero-translate-document');
-    assert.ok(trigger);
+function startTranslation(shadow, expected = /Translate document/) {
+    const trigger = shadow.querySelector('#mktero-translation-scope');
+    assert.equal(trigger.hidden, false);
+    assert.equal(shadow.querySelector('#mktero-translate-document').hidden, true);
     trigger.click();
+    const action = shadow.querySelector('[data-section-action="document"]');
+    assert.match(action.textContent, expected);
+    action.click();
 }
 
 async function waitFor(read, { attempts = 100 } = {}) {

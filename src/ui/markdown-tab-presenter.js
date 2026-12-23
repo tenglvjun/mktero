@@ -150,6 +150,8 @@ export class MarkdownTabPresenter {
         onRestoreCorrection,
         onRestoreAllCorrections,
         onTranslateDocument,
+        onTranslateRange,
+        onFollowReading,
         onCancelDocumentTranslation,
         onTranslateSelection,
         onCancelSelectionTranslation,
@@ -256,6 +258,12 @@ export class MarkdownTabPresenter {
             }
             if (onTranslateDocument !== undefined) {
                 existing.model.onTranslateDocument = onTranslateDocument;
+            }
+            if (onTranslateRange !== undefined) {
+                existing.model.onTranslateRange = onTranslateRange;
+            }
+            if (onFollowReading !== undefined) {
+                existing.model.onFollowReading = onFollowReading;
             }
             if (onCancelDocumentTranslation !== undefined) {
                 existing.model.onCancelDocumentTranslation
@@ -392,6 +400,8 @@ export class MarkdownTabPresenter {
                 onRestoreCorrection,
                 onRestoreAllCorrections,
                 onTranslateDocument,
+                onTranslateRange,
+                onFollowReading,
                 onCancelDocumentTranslation,
                 onTranslateSelection,
                 onCancelSelectionTranslation,
@@ -939,9 +949,9 @@ export class MarkdownTabPresenter {
                 const selected = window.Zotero_Tabs?.selectedID;
                 if (selected == null) continue;
                 for (const entry of this.presentations.values()) {
-                    if (entry.owner === window && !entry.closed && entry.tabID !== selected) {
-                        entry.view.cancelAnnotationGesture?.();
-                    }
+                    if (entry.owner !== window || entry.closed) continue;
+                    entry.view.setViewportTranslationActive?.(entry.tabID === selected);
+                    if (entry.tabID !== selected) entry.view.cancelAnnotationGesture?.();
                 }
             }
             catch {

@@ -585,6 +585,15 @@ test('marks translated block widgets with their content language', () => {
 
     editor.setDocument({
         markdown,
+        translationRanges: [{ from: translationFrom, to: markdown.length, language: 'ja-JP' }],
+        translationFailures: [{ id: 'unrequested', from: translationFrom, to: markdown.length, silent: true }],
+    });
+    assert.equal(document.querySelector('.cm-mktero-table')?.getAttribute('lang'), '');
+    assert.equal(document.querySelector('.cm-mktero-translation-failure'), null);
+    assert.equal(document.querySelector('.cm-mktero-translation-failure-block'), null);
+
+    editor.setDocument({
+        markdown,
         translationFailures: [{
             id: 'translation-table-failure',
             from: translationFrom,
@@ -909,6 +918,12 @@ test('renders only the first valid failure for a duplicate stable block ID', () 
             ?.textContent,
         'First fallback.'
     );
+    editor.setDocument({
+        markdown,
+        translationFailures: [{ id: 'source', from: 0, to: 15, silent: true }],
+    });
+    assert.equal(document.querySelector('.cm-mktero-translation-failure'), null);
+    assert.equal(document.querySelector('.cm-mktero-original-line')?.getAttribute('lang'), '');
 
     editor.destroy();
     dom.window.close();
@@ -2021,6 +2036,7 @@ test('keeps a note draft open when only the annotations refresh', async () => {
     });
     const input = openSelectionNoteDraft(dom, document);
     input.value = 'Half-typed note';
+    assert.equal(editor.hasReadingSelection(), true);
 
     // A background sync republishes the same document with a new overlay.
     editor.setDocument({
@@ -11372,6 +11388,20 @@ test('keeps the exact navigation target through scroll and later layout notifica
         assert.equal(view.scrollDOM.scrollTop, 950, 'A wheel must interrupt the programmatic reveal immediately');
         assert.equal(offsets.at(-1), 0);
 
+        view.lineBlockAt = () => ({ top: 600, bottom: 1500, from: 22, to: markdown.length });
+        Object.defineProperty(view, 'documentPadding', { value: { top: 48, bottom: 80 } });
+        view.scrollDOM.scrollTop = 1248;
+        const viewport = editor.readingViewportAnchor(target);
+        view.lineBlockAt = () => ({ top: 600, bottom: 840, from: 22, to: markdown.length });
+        editor.scrollToOffset(target, viewport);
+        notifyScroll();
+        assert.equal(view.scrollDOM.scrollTop, 808, 'Keep the same fraction of a shorter wrapped paragraph');
+        assert.equal(offsets.at(-1), target);
+        view.scrollDOM.scrollTop = 1050;
+        notifyScroll();
+        assert.equal(view.scrollDOM.scrollTop, 1050, 'A passive translation refresh must allow immediate scrolling');
+        assert.equal(offsets.at(-1), 0);
+
         view.lineBlockAt = () => ({ top: 2400, bottom: 2430, from: 22, to: markdown.length });
         editor.scrollToOffset(target, { align: 'center' });
         now = 2000;
@@ -13995,6 +14025,8 @@ test('opens the source bubble from a selectionchange without a pointer gesture',
         'Original second sentence.'
     );
 
+    document.getSelection().removeAllRanges();
+    assert.equal(editor.hasReadingSelection(), true);
     editor.destroy();
     dom.window.close();
 });
@@ -14551,8 +14583,10 @@ for (const { label, hosts } of [
     });
 }
 
-for (const { initialView, kind, hostsAt, disjoint = false } of [
+for (const { initialView, kind, hostsAt, disjoint = false, progressive = false } of [
     { initialView: 'compare', kind: 'paragraph', hostsAt: 'constructor' },
+    { initialView: 'compare', kind: 'paragraph', hostsAt: 'constructor', progressive: true },
+    { initialView: 'translated', kind: 'paragraph', hostsAt: 'constructor', progressive: true },
     { initialView: 'translated', kind: 'paragraph', hostsAt: 'constructor' },
     { initialView: 'translated', kind: 'paragraph', hostsAt: 'document' },
     { initialView: 'compare', kind: 'table cell', hostsAt: 'constructor' },
@@ -14560,7 +14594,7 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
     { initialView: 'translated', kind: 'paragraph', hostsAt: 'document', disjoint: true },
     { initialView: 'translated', kind: 'table cell', hostsAt: 'constructor', disjoint: true },
 ]) {
-    test(`returns to the partial ${kind} translation and scroll position in ${initialView} with ${hostsAt} hosts${disjoint ? ' after disjoint source flashes' : ''}`, async t => {
+    test(`returns to the partial ${kind} translation and scroll position in ${initialView} with ${hostsAt} hosts${disjoint ? ' after disjoint source flashes' : ''}${progressive ? ' after an earlier batch arrives' : ''}`, async t => {
         const table = kind === 'table cell';
         const passage = ['Original first sentence.',
             ...(disjoint ? ['Intervening original stays clear.'] : []),
@@ -14616,9 +14650,13 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
         dom.window.scrollBy = () => {};
         if (hostsAt === 'document') editor.setDocument(documentOptions(initialView, hosts));
         const target = views.blockRanges[1];
-        const view = mockTranslationViewport(document, position => (
-            position >= target.comparisonSourceFrom && position < target.comparisonSourceTo ? 300 : 460
-        ));
+        let translatedTop = 460;
+        const view = mockTranslationViewport(document, position => {
+            if (currentView === 'original') return 300;
+            if (currentView === 'compare' && position >= target.comparisonSourceFrom
+                && position < target.comparisonSourceTo) return 300;
+            return translatedTop;
+        });
         const requestMeasure = view.requestMeasure.bind(view);
         view.requestMeasure = request => {
             if (request?.read) request.write?.(request.read(view), view);
@@ -14674,6 +14712,14 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
         selection.removeAllRanges();
         document.dispatchEvent(new dom.window.Event('selectionchange'));
         await settleFrame(dom.window);
+        if (progressive) {
+            translatedTop += 80;
+            const blocks = collectMarkdownTranslationBlocks(source);
+            const translated = blocks.map((block, index) => alignedTranslationFor(block,
+                index === 0 ? ['A much longer translation of the introduction.'] : sentences));
+            Object.assign(views, createDocumentTranslationViews(source, blocks, translated));
+            if (initialView === 'compare') editor.setDocument(documentOptions('compare'));
+        }
         const back = document.querySelector('[data-action="return-to-translation"]');
         assert.ok(back);
         if (initialView === 'translated') {
@@ -14697,7 +14743,7 @@ for (const { initialView, kind, hostsAt, disjoint = false } of [
         assert.equal(editor.getMarkdown(), initialView === 'compare'
             ? views.comparisonMarkdown : views.translatedMarkdown);
         assert.deepEqual(switches, initialView === 'translated' ? ['original', 'translated'] : []);
-        assert.equal(view.scrollDOM.scrollTop, saved.scrollTop);
+        assert.equal(view.scrollDOM.scrollTop, saved.scrollTop + (progressive ? 80 : 0));
         assert.equal(view.scrollDOM.scrollLeft, saved.scrollLeft);
         assert.equal(document.activeElement, view.contentDOM);
         assert.equal(selection.rangeCount, 1);
@@ -14813,4 +14859,60 @@ test('opens preview and saves a new selection after scrolling the comparison ori
     assert.equal(created.length, 1);
     assert.deepEqual(created[0].annotation.ranges, [{ from: 0, to: source.length }]);
     assert.deepEqual(created[0].context, { side: 'source', rangesAreSource: true });
+});
+
+test('reading selection protects a drag, native range and open actions until dismissal', t => {
+    const dom = new JSDOM('<div id="editor"></div>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    let changes = 0;
+    const editor = createInlineMarkdownEditor({
+        parent: document.querySelector('#editor'), initialMarkdown: 'Selection text.',
+        createMarkdownAnnotation: assert.fail,
+        onReadingSelectionChange: () => { changes++; },
+    });
+    t.after(() => {
+        editor.destroy();
+        dom.window.close();
+    });
+    const text = textNodeContaining(document.querySelector('.cm-content'), 'Selection text.');
+    assert.equal(editor.hasReadingSelection(), false);
+    const pointer = { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
+    text.parentElement.dispatchEvent(new dom.window.PointerEvent('pointerdown', pointer));
+    assert.equal(editor.hasReadingSelection(), true);
+    dom.window.dispatchEvent(new dom.window.PointerEvent('pointerup', pointer));
+    assert.equal(editor.hasReadingSelection(), false);
+    assert.ok(changes > 0);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    document.getSelection().addRange(range);
+    assert.equal(editor.hasReadingSelection(), true);
+    text.parentElement.dispatchEvent(new dom.window.MouseEvent('mouseup', { bubbles: true }));
+    const actions = document.querySelector('.mktero-markdown-selection-actions');
+    assert.ok(actions);
+    document.getSelection().removeAllRanges();
+    assert.equal(editor.hasReadingSelection(), true);
+    const previous = changes;
+    actions.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(editor.hasReadingSelection(), false);
+    assert.ok(changes > previous);
+});
+
+test('measures viewport bands inside document padding, excluding the render buffer', t => {
+    const dom = new JSDOM('<div id="editor"></div>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    const editor = createInlineMarkdownEditor({ parent: document.querySelector('#editor'), initialMarkdown: 'Text.' });
+    t.after(() => dom.window.close());
+    t.after(() => editor.destroy());
+    const view = EditorView.findFromDOM(document.querySelector('.cm-editor'));
+    assert.equal(editor.measureReadingWindow(), null);
+    Object.defineProperty(view.scrollDOM, 'clientHeight', { value: 100 });
+    Object.defineProperty(view, 'contentHeight', { value: 400 });
+    Object.defineProperty(view, 'documentPadding', { value: { top: 48, bottom: 52 } });
+    view.lineBlockAtHeight = height => ({ from: height, to: height + 1 });
+    view.scrollDOM.scrollTop = 168;
+    assert.deepEqual(editor.measureReadingWindow(), {
+        visible: { from: 120, to: 220 }, above: { from: 70, to: 120 }, below: { from: 220, to: 300 },
+    });
+    document.querySelector('#editor').remove();
+    assert.equal(editor.measureReadingWindow(), null);
 });

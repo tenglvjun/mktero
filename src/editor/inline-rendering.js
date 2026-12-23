@@ -18,6 +18,7 @@ import {
 import { renderZoteroNoteHTML } from '../markdown/zotero-note-html-renderer.js';
 import { portableMathMarkdown } from '../markdown/portable-markdown.js';
 import { translateEnglish } from '../i18n/localization.js';
+import { createLucideIcon, LUCIDE_ICONS } from '../icons/lucide-icon.js';
 import {
     findAcademicTableGroups,
     findConsecutiveImagePacks,
@@ -298,6 +299,7 @@ export const setAnnotationOverlay = StateEffect.define();
 export const setChromeRanges = StateEffect.define();
 export const setDocumentTitle = StateEffect.define();
 export const setTranslationRanges = StateEffect.define();
+export const setTranslationPlaceholders = StateEffect.define();
 export const setTranslationFailures = StateEffect.define();
 export const setTranslationPairs = StateEffect.define();
 export const setTranslationPairHighlight = StateEffect.define();
@@ -511,6 +513,71 @@ class RenderedMarkdownWidget extends WidgetType {
             '.cm-mktero-citation, .cm-mktero-pdf-annotation'
         );
     }
+}
+
+class TranslationPlaceholder extends WidgetType {
+    constructor(id, waiting, label, compact) {
+        super();
+        this.id = id;
+        this.waiting = waiting;
+        this.label = label;
+        this.compact = compact;
+    }
+
+    eq(other) {
+        return this.id === other.id && this.waiting === other.waiting
+            && this.label === other.label && this.compact === other.compact;
+    }
+
+    toDOM(view) {
+        const document = view.dom.ownerDocument;
+        const row = createHTMLNode(document, 'div');
+        row.className = 'cm-mktero-translation-pending';
+        if (this.compact) row.classList.add('is-compact');
+        row.dataset.translationBlockId = this.id;
+        row.setAttribute('role', 'status');
+        const label = createHTMLNode(document, 'span');
+        const icon = this.waiting ? LUCIDE_ICONS.clock : LUCIDE_ICONS.loaderCircle;
+        label.append(createLucideIcon(document, icon, { size: 15 }), this.label);
+        row.appendChild(label);
+        return row;
+    }
+}
+
+// Updating a few transient widgets must not rebuild the paper's figures,
+// citations or annotations. The document and its selectable offsets stay intact.
+function translationPlaceholders(translate) {
+    return StateField.define({
+        create: () => Decoration.none,
+        update(previous, transaction) {
+            for (const effect of transaction.effects) {
+                if (!effect.is(setTranslationPlaceholders)) continue;
+                const { doc } = transaction.state;
+                const { ranges, translated } = effect.value;
+                const widgets = [];
+                for (const { id, from, to, waiting } of ranges) {
+                    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)
+                        || from < 0 || from >= to || to > doc.length) continue;
+                    const label = translate(waiting ? 'ai.followWaiting' : 'ai.followTranslating');
+                    const widget = new TranslationPlaceholder(id, waiting, label, translated);
+                    const line = doc.lineAt(translated ? from : to - 1);
+                    // Reuse the empty line above a translated-mode fallback
+                    // so the text being read stays at the same height.
+                    const gap = translated && line.number > 1 ? doc.line(line.number - 1) : null;
+                    if (gap?.length === 0) {
+                        widgets.push(Decoration.replace({ block: true, widget }).range(gap.from, gap.to));
+                    }
+                    else {
+                        widgets.push(Decoration.widget({ block: true, side: translated ? -1 : 1, widget })
+                            .range(translated ? line.from : line.to));
+                    }
+                }
+                return Decoration.set(widgets, true);
+            }
+            return transaction.docChanged ? Decoration.none : previous;
+        },
+        provide: field => EditorView.decorations.from(field),
+    });
 }
 
 class TranslationFailureWidget extends WidgetType {
@@ -1345,6 +1412,7 @@ export function createInlineRenderingExtension({
         markdownSectionField,
         EditorState.transactionExtender.of(markdownSectionTransactionExtender),
         renderingField,
+        translationPlaceholders(translate),
         ViewPlugin.define(view => {
             const hover = createReferenceHoverController(view, {
                 interactionAt: event => referenceInteraction(event, view, context),
@@ -1766,10 +1834,11 @@ function decorateTranslationFailures(state, decorations, context) {
         )).number;
         for (let lineNumber = fromLine; lineNumber <= toLine; lineNumber++) {
             decorations.push(Decoration.line({
-                class: 'cm-mktero-translation-failure-line',
+                class: failure.silent ? 'cm-mktero-original-line' : 'cm-mktero-translation-failure-line',
                 attributes: { lang: '' },
             }).range(state.doc.line(lineNumber).from));
         }
+        if (failure.silent) continue;
         decorations.push(Decoration.widget({
             block: true,
             side: -1,
@@ -1838,6 +1907,7 @@ function normalizeTranslationFailures(failures, documentLength) {
             id,
             from: failure.from,
             to: failure.to,
+            ...(failure.silent ? { silent: true } : {}),
         }];
     });
 }
@@ -4119,11 +4189,11 @@ function renderedRange(node, state, display, context) {
 }
 
 function translationPresentationForRange(context, from, to) {
-    const translationFailure = context.translationFailures.some(range => (
+    const translationFailure = context.translationFailures.find(range => (
         from >= range.from && to <= range.to
     ));
     if (translationFailure) {
-        return { language: '', sourceFallback: true };
+        return { language: '', sourceFallback: true, silent: translationFailure.silent };
     }
     const translation = context.translationRanges.find(range => (
         from >= range.from && to <= range.to

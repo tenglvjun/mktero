@@ -162,19 +162,23 @@ test('the tab notifier cancels only background gestures, even when another windo
         presenter.open(42);
         presenter.open(84);
         const cancelled = [];
+        const active = [];
         harness.views.forEach((view, index) => {
             view.cancelAnnotationGesture = () => cancelled.push(index);
+            view.setViewportTranslationActive = value => { active[index] = value; };
         });
         win.Zotero_Tabs.selectedID = 'tab-2';
         previous.Zotero_Tabs.selectedID = 'tab-1';
         observer.notify('select', 'tab');
         assert.deepEqual(cancelled, [1]);
+        assert.deepEqual(active, [true, false, true]);
         Object.defineProperty(previous.Zotero_Tabs, 'selectedID', {
             get() { throw new Error('unloaded window'); },
         });
         win.Zotero_Tabs.selectedID = 'tab-1';
         observer.notify('select', 'tab');
         assert.deepEqual(cancelled, [1, 2]);
+        assert.deepEqual(active.slice(1), [true, false]);
     }
     finally { presenter.dispose(); }
     assert.deepEqual(unregistered, [1]);
@@ -1614,4 +1618,13 @@ test('shows the context pane only after a Mktero source has been bound and clear
         document.documentElement.hasAttribute('mktero-tab-selected'),
         false
     );
+});
+
+test('only the current tab callback handles a scoped request', t => {
+    const presenter = createPresenter(createMainWindow(), createViewHarness());
+    t.after(() => presenter.dispose());
+    const first = presenter.open(42, { onTranslateRange: assert.fail });
+    const second = presenter.open(42, { onTranslateRange: () => 'current' });
+    assert.equal(first.model, second.model);
+    assert.equal(second.model.onTranslateRange(), 'current');
 });

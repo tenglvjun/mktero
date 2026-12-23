@@ -102,15 +102,36 @@ Click the gear on the right side of the toolbar to open the Mktero pane in Zoter
 
 ## Translate with AI
 
-### Translate the article
+### Translate a section or the article
 
 1. Configure and enable AI translation in [Mktero settings](./configuration.md).
-2. Choose `Translate document`. Translation starts only when requested and never rewrites the source Markdown.
-3. Switch between `Original`, `Translation`, and continuous `Bilingual` reading. Partial work can resume block by block. Inline formulas in translated figure captions render in both `Translation` and `Bilingual`.
+2. In the outline, hover over a heading or focus it with the keyboard. Choose `Translate` beside it. Clicking the heading itself jumps to the section. Click the translation icon or its arrow in the toolbar to open the menu. Choose `Translate this section` or `Translate document`. Hover over a section action to see the heading.
+3. The selected range includes the heading, its text and its subsections up to the next heading at the same or a higher level. The first translation opens in `Bilingual`. Untranslated passages appear once in the original language, including in `Translation`.
+4. Choose `Continue` on a parent section to translate its remaining blocks, or `Finish document translation` for the rest of the article. With the same source and AI settings, both skip successful blocks. Failure navigation covers only failed requests.
 
-Once a complete translation exists, the `Translation` tab opens the language menu. `Retranslate document` at the end of that menu translates the whole document again in the current language.
+The thin bar below the toolbar shows progress for the current request. Hover over `Cancel` to see the block count. When a manual section or document translation finishes, a brief message appears at the bottom of the reading pane. Hover over the translation icon to see how many blocks are translated across the document.
+
+Mktero requests the batch containing your current passage first when it needs translation. You can read each batch as soon as Mktero checks the returned IDs and Markdown. Batches can finish in any order. The reader keeps the passages in article order and respects your chosen view. While you select text, check the original or edit a comment, the progress bar keeps updating and the text waits to refresh.
+
+Use `Cancel` to stop. You can keep reading the latest visible translation in this tab. Reopening the paper loads the last progress saved on this computer. Choose `Continue` or `Finish document translation` to resume. If saving fails, the reader shows a warning and you can keep reading in the open tab.
+
+Reopening a paper restores your reading position, view and selected translation language, including partially translated papers. If the matching translation is unavailable, the paper opens in `Original`. You can switch views and read a saved translation without starting an AI request.
+
+Open the toolbar translation menu to check the progress for the selected language. Once the entire document is translated, the menu shows the language and `Retranslate document…` wherever you are in the paper. Choose `Translated` beside a heading to view or retranslate that section. The confirmation shows the language and whether the section includes subsections. Confirming sends that range to your provider again and may incur charges. You can read the previous translation while waiting or after cancellation or failure.
+
+The language menu opens existing translations and section progress locally. Choosing `Translate document into` a new language starts a full translation. When a section covers all translatable blocks, the action is labeled `Translate document`. You can use selection, document or as-you-read translation even without an outline.
 
 Mktero groups the article into bounded Markdown batches, protects formulas, citations, links, code, images, and structural placeholders, and runs at most five requests concurrently. A reference list is left untranslated from its heading until the next heading of the same or a higher level, so back matter a journal sets after the references, such as Acknowledgements, Author contributions, or Data availability, is still translated. Cache and correction rules are in [translation details](#translate-with-ai-1).
+
+### Translate as I read
+
+Open the translation menu in the toolbar and click anywhere on the `Translate as I read` row. A check mark means it is on for this tab. It starts off each time you open a paper. When the document is complete or only failed blocks remain, it turns off and the option disappears. With no translation yet, the first verified result opens in `Bilingual`. You can keep reading in `Bilingual` or `Translation`.
+
+Each pending passage has its own indicator. A clock means `Queued for translation` and a spinner means `Translating…`. In `Bilingual` view, the indicator sits in the translation block below the original and the translation fills that space when it arrives. In `Translation` view, a short indicator appears above the original so you can keep reading until the translation replaces it.
+
+After you pause for 600 ms, Mktero sends visible untranslated blocks to your AI provider first. It may include up to two blocks in the next screen and two in the half screen above. These requests may incur charges. A table or list counts as one whole block. The reader keeps sentences that span a display equation together. Each round uses at most two batches. If more visible text remains, another round can finish it while you stay there. To retry a failed passage, request its section or finish the document manually.
+
+Moving to another tab or window pauses new requests. Return to resume. To stop, turn the option off in the same menu or choose `Original`. Starting a manual section or document translation, changing language or provider settings, editing a correction, reparsing or closing the tab also turns it off. You can reuse saved progress the next time you open the paper.
 
 ### Sync completed translations
 
@@ -133,7 +154,7 @@ Each request sends only the selected text to your configured AI provider and may
 
 ### See the original behind a translation
 
-Select even one word in a reliably aligned translation to look up the **original sentence** it came from. Full-document translation (v8) assigns IDs to the source sentences before sending them in batches to your configured AI provider. Mktero checks the returned IDs and Markdown structure. This identifies the source the model was asked to translate; it does not certify that the translation is correct or establish a word-by-word match.
+Select even one word in a reliably aligned translation to look up the **original sentence** it came from. Section and document translation (v8) assigns IDs to the source sentences before sending them in batches to your configured AI provider. Mktero checks the returned IDs and Markdown structure. This identifies the source the model was asked to translate; it does not certify that the translation is correct or establish a word-by-word match.
 
 Dotted identifiers such as section numbers, model versions and decimals stay together during segmentation. When a sentence boundary is uncertain, Mktero conservatively groups the nearby sentences rather than discarding the other mappings in the block. Selecting any part of that translation shows the complete corresponding source group, labeled `Original for this selection (includes a sentence group)`. The reader does not infer a sentence match inside the group. Lists and table cells keep their own boundaries; structures that cannot be safely aligned still require whole-block access.
 

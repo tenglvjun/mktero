@@ -1,6 +1,7 @@
 import {
     createEmptyAnnotationOverlay,
 } from '../core/markdown-annotation-overlay.js';
+import { missingTranslationIDs } from '../markdown/translation-scope.js';
 import { translateEnglish } from '../i18n/localization.js';
 
 const READY_RESULT_FIELDS = [
@@ -48,6 +49,7 @@ const READY_RESULT_FIELDS = [
     'translationBlocks',
     'translationSourceBlocks',
     'translationFailedBlocks',
+    'translationUntranslatedBlockIDs',
     'translationBlockRanges',
     'translatedMarkdown',
     'comparisonMarkdown',
@@ -151,11 +153,11 @@ export function createTranslationLoadingChanges({
     const requestedIDs = new Set(
         Array.isArray(retryBlockIDs) ? retryBlockIDs.map(String) : []
     );
-    const previousFailureIDs = new Set(
-        (previousTranslation.failedBlocks || []).map(failure => failure.id)
+    const missingIDs = missingTranslationIDs(
+        previousTranslation.untranslatedBlockIDs, previousTranslation.failedBlocks
     );
     const retranslatedSuccessfulBlocks = [...requestedIDs].filter(
-        id => !previousFailureIDs.has(id)
+        id => !missingIDs.has(id)
     ).length;
     const total = Math.max(0, Number(model.translationTotalBlocks) || 0);
     const completed = forceRetranslate
@@ -176,6 +178,7 @@ export function createTranslationLoadingChanges({
 
 export function createConversionReadyChanges(result) {
     const changes = {
+        restoreReadingOffset: null,
         assets: [],
         assetBasePath: '',
         cacheKey: null,
@@ -251,6 +254,7 @@ export function createConversionFailureChanges(
 
 export function createEmptyTranslationState() {
     return {
+        restoreReadingMode: null,
         translationView: 'original',
         translationStatus: 'none',
         translationProgress: 0,
@@ -270,6 +274,9 @@ export function createEmptyTranslationState() {
         translationBlocks: [],
         translationSourceBlocks: [],
         translationFailedBlocks: [],
+        translationUntranslatedBlockIDs: [],
+        translationScopeTotal: 0,
+        translationScopeCompleted: 0,
         translationBlockRanges: [],
         translatedMarkdown: '',
         comparisonMarkdown: '',

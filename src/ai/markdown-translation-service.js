@@ -22,12 +22,17 @@ import {
 
 import { assembleAlignedBlock, createAlignmentPlan, verifyAlignedBlock } from '../markdown/translation-alignment.js';
 
+import {
+    MAX_DOCUMENT_TRANSLATION_BLOCKS,
+    MAX_SCOPED_SOURCE_BLOCKS,
+    missingTranslationIDs,
+    scopedBlockIDs,
+} from '../markdown/translation-scope.js';
 import { TRANSLATION_PROFILE_ID } from './translation-profile.js';
 
 export { TRANSLATION_PROFILE_ID };
 export const TRANSLATION_PROMPT_VERSION = 'mktero-translation-v8';
 
-const MAX_DOCUMENT_TRANSLATION_BLOCKS = 2_000;
 const MAX_TRANSLATION_IDENTIFIER_LENGTH = 512;
 const CACHE_KEY_PATTERN = /^[a-f0-9]{64}$/;
 export const MAX_TRANSLATION_CONCURRENCY = 5;
@@ -43,6 +48,24 @@ const TARGET_LANGUAGE_NAMES = Object.freeze({
 });
 
 export class MarkdownTranslationService {
+    #translationTails = new Map();
+
+    // Different Zotero attachments can share a Markdown cache entry. Serialize
+    // the read, provider call and replacement for a given translation identity.
+    async #withTranslationKey(key, signal, operation) {
+        if (!key) return operation();
+        const previous = this.#translationTails.get(key) || Promise.resolve();
+        const task = previous.catch(() => {}).then(() => {
+            throwIfDocumentAborted(signal);
+            return operation();
+        });
+        this.#translationTails.set(key, task);
+        try { return await task; }
+        finally {
+            if (this.#translationTails.get(key) === task) this.#translationTails.delete(key);
+        }
+    }
+
     constructor({
         aiGateway,
         cache = null,
@@ -50,6 +73,9 @@ export class MarkdownTranslationService {
         createCacheKey = defaultCreateCacheKey,
         createAbortController = createRuntimeAbortController,
         createSessionId = createRandomSessionId,
+        setTimer = globalThis.setTimeout,
+        clearTimer = globalThis.clearTimeout,
+        now = Date.now,
         onCacheError = () => {},
     }) {
         if (typeof aiGateway?.generateText !== 'function') {
@@ -73,6 +99,8 @@ export class MarkdownTranslationService {
         this.createCacheKey = createCacheKey;
         this.createAbortController = createAbortController;
         this.createSessionId = createSessionId;
+        this.timers = { setTimer, clearTimer };
+        this.now = now;
         this.onCacheError = onCacheError;
     }
 
@@ -152,8 +180,8 @@ export class MarkdownTranslationService {
         return {
             identity,
             encode(translation) {
-                if (!translation || translation.partial
-                    || translation.sourceMarkdown !== markdown
+                if (!translation || translation.partial || translation.untranslatedBlockIDs?.length
+                    || translation.failedBlocks?.length || translation.sourceMarkdown !== markdown
                     || translation.translationProfile !== TRANSLATION_PROFILE_ID
                     || !isSupportedAITargetLanguage(translation.targetLanguage)
                     || translation.blocks?.length !== translatable.length) return null;
@@ -290,18 +318,21 @@ export class MarkdownTranslationService {
         }
         const failedBlocks = value.failedBlocks || [];
         try {
-            await this.cache.putTranslation(documentKey, previousKey, {
-                translatedMarkdown: String(value.translatedMarkdown || ''),
-                comparisonMarkdown: String(value.comparisonMarkdown || ''),
-                blocks: value.blocks,
-                sourceBlocks,
-                settingsIdentity: value.settingsIdentity,
-                model: String(value.model || settings.model),
-                targetLanguage: settings.targetLanguage,
-                promptVersion: TRANSLATION_PROMPT_VERSION,
-                translationProfile: TRANSLATION_PROFILE_ID,
-                partial: failedBlocks.length > 0,
-                failedBlocks,
+            await this.#withTranslationKey(previousKey, null, async () => {
+                const stored = await this.cache.getTranslation?.(documentKey, previousKey);
+                if (stored) return;
+                await this.cache.putTranslation(documentKey, previousKey, {
+                    translatedMarkdown: String(value.translatedMarkdown || ''),
+                    comparisonMarkdown: String(value.comparisonMarkdown || ''),
+                    blocks: value.blocks,
+                    sourceBlocks,
+                    settingsIdentity: value.settingsIdentity,
+                    model: String(value.model || settings.model),
+                    targetLanguage: settings.targetLanguage,
+                    promptVersion: TRANSLATION_PROMPT_VERSION,
+                    translationProfile: TRANSLATION_PROFILE_ID,
+                    ...translationCoverage(sourceBlocks.length, failedBlocks, value.untranslatedBlockIDs || []),
+                });
             });
         }
         catch (error) {
@@ -314,7 +345,14 @@ export class MarkdownTranslationService {
         markdown,
         signal,
         onProgress,
+        onSnapshot,
+        onCheckpoint,
+        priorityOffset,
+        isCurrent,
+        onViewportStart,
+        timers = this.timers,
         alignmentBlockID,
+        scope,
         retryBlockIDs = null,
         existingTranslation = null,
         forceRetranslate = false,
@@ -352,6 +390,15 @@ export class MarkdownTranslationService {
             );
         }
         throwIfDocumentAborted(signal);
+        const blocks = collectSourceTranslationBlocks(source, chromeRanges);
+        const translatableBlocks = blocks.filter(block => block.translatable);
+        const allowedIDs = scope === undefined ? null
+            : scopedBlockIDs(blocks, scope, normalizedDocumentKey, source);
+        const viewport = scope?.type === 'viewport';
+        if (allowedIDs && (!allowedIDs.size || retryBlockIDs !== null || viewport && forceRetranslate)) {
+            throw aiError('The requested section is unavailable', 'AI_INVALID_REQUEST');
+        }
+        validateDocumentTranslationInput(translatableBlocks, allowedIDs);
         const reportProgress = createTranslationProgressReporter(onProgress);
         const settingsIdentity = createDocumentTranslationSettingsIdentity(
             settings
@@ -361,150 +408,205 @@ export class MarkdownTranslationService {
             source,
             settings
         );
-        let cached = await this.#readExactDocumentTranslation(
-            normalizedDocumentKey, translationKey, source, settings, chromeRanges, figureMap
-        );
-        if (!cached) {
-            cached = await this.#readCompatibleDocumentTranslation(
-                normalizedDocumentKey,
-                translationKey,
-                source,
-                settings,
-                chromeRanges,
-                figureMap
+        const runTranslation = async () => {
+            let cached = await this.#readExactDocumentTranslation(
+                normalizedDocumentKey, translationKey, source, settings, chromeRanges, figureMap
             );
-        }
-        if (cached && !cached.partial && !forceRetranslate && retryBlockIDs === null) {
-            reportProgress('complete', {
-                completed: cached.completedBlocks,
-                total: cached.totalBlocks,
-            });
-            return cached;
-        }
-        const blocks = collectSourceTranslationBlocks(source, chromeRanges);
-        const translatableBlocks = blocks.filter(block => block.translatable);
-        validateDocumentTranslationInput(translatableBlocks);
-        const visible = normalizeVisibleTranslation(
-            existingTranslation,
-            source,
-            blocks,
-            settings,
-            translationKey,
-            normalizedDocumentKey,
-            figureMap
-        );
-        const baseline = visible || cached;
-        const visibleTranslationChanged = Boolean(existingTranslation)
-            && !visible;
-        const {
-            requestBlocks,
-            retainedTranslations,
-            retainedFailures,
-            retainedCompletedBlocks,
-        } = createDocumentTranslationRequestPlan({
-            blocks,
-            translatableBlocks,
-            baseline,
-            retryBlockIDs: visibleTranslationChanged ? null : retryBlockIDs,
-            forceRetranslate,
-        });
-        reportProgress('preparing', {
-            completed: retainedCompletedBlocks,
-            total: translatableBlocks.length,
-        });
-        const sections = collectMarkdownTranslationSections(
-            source,
-            requestBlocks
-        );
-        const batches = sections.flatMap(createUnitTranslationBatches);
-        validateDocumentTranslationOutput(
-            blocks,
-            retainedTranslations
-        );
-        const {
-            translations: requestedTranslations,
-            failures,
-            model,
-            usage,
-        } =
-            await requestDocumentTranslationBatches({
-                aiGateway: this.aiGateway,
-                settings,
-                batches,
-                sessionId: this.createSessionId(),
-                signal,
-                onProgress: reportProgress,
-                createAbortController: this.createAbortController,
-                initialCompletedBlocks: retainedCompletedBlocks,
-                progressTotalBlocks: translatableBlocks.length,
-            });
-        const translations = mergeDocumentTranslations(
-            translatableBlocks,
-            retainedTranslations,
-            requestedTranslations
-        );
-        const mergedFailures = [
-            ...retainedFailures,
-            ...failures,
-        ];
-        const views =
-            buildDocumentTranslationViews(
+            if (!cached) {
+                cached = await this.#readCompatibleDocumentTranslation(
+                    normalizedDocumentKey,
+                    translationKey,
+                    source,
+                    settings,
+                    chromeRanges,
+                    figureMap
+                );
+            }
+            if (cached && !cached.partial && !forceRetranslate && retryBlockIDs === null) {
+                reportProgress('complete', {
+                    completed: cached.completedBlocks,
+                    total: cached.totalBlocks,
+                });
+                return cached;
+            }
+            const visible = normalizeVisibleTranslation(
+                existingTranslation,
                 source,
                 blocks,
-                translations,
-                figureMap,
-                settings.targetLanguage
+                settings,
+                translationKey,
+                normalizedDocumentKey,
+                figureMap
             );
-        const value = {
-            ...views,
-            blocks: translations,
-            sourceBlocks: createTranslationSourceBlocks(translatableBlocks),
-            settingsIdentity,
-            model: String(model || settings.model),
-            targetLanguage: settings.targetLanguage,
-            promptVersion: TRANSLATION_PROMPT_VERSION,
-            translationProfile: TRANSLATION_PROFILE_ID,
-            partial: mergedFailures.length > 0,
-            failedBlocks: mergedFailures,
-        };
-        throwIfDocumentAborted(signal);
-        let cacheStatus = cached?.partial ? 'partial'
-            : cached ? 'complete' : 'missing';
-        const preservesCompleteCache = value.partial
-            && (
-                cached && !cached.partial
-                || visible && !visible.partial
+            const baseline = combineTranslationBaselines(visible, cached, source, blocks, translatableBlocks, figureMap);
+            const visibleTranslationChanged = Boolean(existingTranslation)
+                && !visible;
+            const plan = createDocumentTranslationRequestPlan({
+                blocks,
+                translatableBlocks,
+                allowedIDs,
+                baseline,
+                skipFailures: viewport,
+                retryBlockIDs: visibleTranslationChanged ? null : retryBlockIDs,
+                forceRetranslate,
+            });
+            const { requestBlocks, requestedIDs, retainedCompletedBlocks } = plan;
+            const progress = (stage, counts) => {
+                if (viewport || !allowedIDs || counts?.completed === undefined) return reportProgress(stage, counts);
+                reportProgress(stage, {
+                    ...counts,
+                    scopeCompleted: allowedIDs.size - requestedIDs.size + counts.completed - retainedCompletedBlocks,
+                    scopeTotal: allowedIDs.size,
+                });
+            };
+            if (baseline && !requestedIDs.size) {
+                progress('complete', { completed: baseline.completedBlocks, total: baseline.totalBlocks });
+                return { ...baseline, cacheHit: true };
+            }
+            progress('preparing', {
+                completed: retainedCompletedBlocks,
+                total: translatableBlocks.length,
+            });
+            const sections = collectMarkdownTranslationSections(
+                source,
+                requestBlocks
             );
-        if (translationKey
-            && this.cache?.putTranslation
-            && !preservesCompleteCache) {
+            const batches = sections.flatMap(createUnitTranslationBatches);
+            if (viewport) {
+                // The reader orders IDs visible first, then below and above. Keep
+                // source order inside each actual token-bounded batch.
+                const rank = new Map([...allowedIDs].map((id, index) => [id, index]));
+                const priority = batch => Math.min(...batch.translatableBlocks.map(block => rank.get(block.id)));
+                batches.sort((a, b) => priority(a) - priority(b));
+            }
+            prioritizeReadingBatch(batches, priorityOffset);
+            if (viewport) batches.splice(2);
+            const identity = {
+                translationKey,
+                documentKey: normalizedDocumentKey,
+                sourceMarkdown: source,
+                cacheHit: false,
+            };
+            const sourceBlocks = createTranslationSourceBlocks(translatableBlocks);
+            const buildResult = (translations, failures, model) => {
+                const { attemptFailures, ...coverage } = mergeTranslationCoverage(
+                    translatableBlocks, baseline, translations, failures,
+                    Boolean(allowedIDs || forceRetranslate && baseline?.partial)
+                );
+                const views = buildDocumentTranslationViews(
+                    source, blocks, coverage.blocks, figureMap, settings.targetLanguage
+                );
+                const value = {
+                    ...views,
+                    ...coverage,
+                    sourceBlocks,
+                    settingsIdentity,
+                    model: String(model || settings.model),
+                    targetLanguage: settings.targetLanguage,
+                    promptVersion: TRANSLATION_PROMPT_VERSION,
+                    translationProfile: TRANSLATION_PROFILE_ID,
+                };
+                return { value, attemptFailures };
+            };
+            let cacheStatus = cached?.partial ? 'partial'
+                : cached ? 'complete' : 'missing';
+            let cacheWriteFailed = Boolean(this.cache?.putTranslation && !translationKey);
+            const save = async value => {
+                try {
+                    await this.cache.putTranslation(normalizedDocumentKey, translationKey, value, { signal });
+                    cacheStatus = value.partial ? 'partial' : 'complete';
+                    cacheWriteFailed = false;
+                }
+                catch (error) {
+                    if (signal?.aborted) return;
+                    this.onCacheError(error);
+                    cacheWriteFailed = true;
+                }
+            };
+            const canSave = translationKey && this.cache?.putTranslation;
+            const completeBaseline = cached && !cached.partial || visible && !visible.partial;
+            const keepReading = forceRetranslate && existingTranslation?.status === 'ready';
+            const snapshots = typeof onSnapshot === 'function' && batches.length > 1
+                && !completeBaseline && !keepReading
+                ? createTranslationSnapshots({
+                    ...timers,
+                    now: this.now,
+                    signal,
+                    total: batches.reduce((sum, batch) => sum + batch.translatableBlocks.length, 0),
+                    publish: (translations, failures) => {
+                        const { value } = buildResult(translations, failures);
+                        if (!value.partial || !value.completedBlocks) return null;
+                        onSnapshot({ ...identity, ...value, cacheStatus, cacheWriteFailed });
+                        return value;
+                    },
+                    checkpoint: canSave ? async value => {
+                        await save(value);
+                        if (!signal?.aborted) onCheckpoint?.({ cacheStatus, cacheWriteFailed });
+                    } : null,
+                }) : null;
+            let requested;
             try {
-                await this.cache.putTranslation(normalizedDocumentKey, translationKey, value, { signal });
-                cacheStatus = value.partial ? 'partial' : 'complete';
+                requested = await requestDocumentTranslationBatches({
+                    aiGateway: viewport
+                        ? currentViewportGateway(this.aiGateway, { isCurrent, onViewportStart, batches })
+                        : this.aiGateway,
+                    settings,
+                    batches,
+                    sessionId: this.createSessionId(),
+                    signal,
+                    onProgress: progress,
+                    onValidatedBatch: snapshots?.accept,
+                    createAbortController: this.createAbortController,
+                    initialCompletedBlocks: retainedCompletedBlocks,
+                    progressTotalBlocks: translatableBlocks.length,
+                });
             }
-            catch (error) {
-                this.onCacheError(error);
+            finally {
+                if (snapshots) await snapshots.finish(!requested);
             }
-        }
-        throwIfDocumentAborted(signal);
-        const completedBlocks = translatableBlocks.length
-            - mergedFailures.length;
-        reportProgress('complete', {
-            completed: completedBlocks,
-            total: translatableBlocks.length,
-        });
-        return {
-            ...value,
-            translationKey,
-            documentKey: normalizedDocumentKey,
-            sourceMarkdown: source,
-            settingsIdentity,
-            cacheHit: false,
-            cacheStatus,
-            totalBlocks: translatableBlocks.length,
-            completedBlocks,
-            usage,
+            const { translations: requestedTranslations, failures, model, usage } = requested;
+            const { value, attemptFailures } = buildResult(requestedTranslations, failures, model);
+            throwIfDocumentAborted(signal);
+            if (canSave && !(value.partial && completeBaseline)) await save(value);
+            throwIfDocumentAborted(signal);
+            progress('complete', {
+                completed: value.completedBlocks,
+                total: translatableBlocks.length,
+            });
+            const result = {
+                ...identity,
+                ...value,
+                cacheStatus,
+                ...(cacheWriteFailed ? { cacheWriteFailed } : {}),
+                ...(attemptFailures ? { attemptFailures } : {}),
+                usage,
+            };
+            // A synced copy has no provider identity. Replace only the explicitly
+            // requested blocks in that copy, after saving the provider's own work.
+            if (allowedIDs && forceRetranslate && existingTranslation && !existingTranslation.settingsIdentity
+                && existingTranslation.targetLanguage === settings.targetLanguage) {
+                const format = await this.prepareTranslationAttachment({
+                    documentKey: normalizedDocumentKey, markdown: source, chromeRanges, figureMap,
+                });
+                throwIfDocumentAborted(signal);
+                if (format && existingTranslation.translationKey === format.identity
+                    && format.encode(existingTranslation)) {
+                    const merged = mergeTranslationCoverage(
+                        translatableBlocks, existingTranslation, requestedTranslations, failures, true
+                    );
+                    return {
+                        ...result,
+                        ...merged,
+                        ...buildDocumentTranslationViews(source, blocks, merged.blocks, figureMap, settings.targetLanguage),
+                        settingsIdentity: '',
+                        translationKey: format.identity,
+                        cacheStatus: 'complete',
+                    };
+                }
+            }
+            return result;
         };
+        return this.#withTranslationKey(translationKey, signal, runTranslation);
     }
 
     async translateSelection({
@@ -600,8 +702,14 @@ export class MarkdownTranslationService {
             ]));
             const sourceByID = new Map((cached.sourceBlocks || []).map(entry => [entry.id, entry.markdown]));
             const failedIDs = new Set((cached.failedBlocks || []).map(entry => entry.id));
+            const waiting = new Set(cached.untranslatedBlockIDs || []);
+            const currentIDs = new Set(translatableBlocks.map(block => block.id));
+            for (const id of waiting) {
+                if (!currentIDs.has(id)) waiting.delete(id);
+            }
             const missingFailures = [];
             const translations = translatableBlocks.map(block => {
+                if (waiting.has(block.id)) return { id: block.id, markdown: block.requestMarkdown };
                 const translation = cachedTranslationsByID.get(block.id);
                 if (translation) return verifiedTranslation(block, translation, settings.targetLanguage,
                     !failedIDs.has(block.id) && sourceByID.get(block.id) === block.markdown);
@@ -628,7 +736,7 @@ export class MarkdownTranslationService {
                 ...(cached.failedBlocks || []),
                 ...missingFailures,
             ], blocks);
-            const partial = Boolean(cached.partial) || failedBlocks.length > 0;
+            const partial = Boolean(cached.partial) || failedBlocks.length > 0 || waiting.size > 0;
             return {
                 ...cached,
                 ...views,
@@ -640,13 +748,14 @@ export class MarkdownTranslationService {
                     translatableBlocks
                 ),
                 partial,
+                ...(cached.untranslatedBlockIDs ? { untranslatedBlockIDs: [...waiting] } : {}),
                 failedBlocks,
                 pendingBlockIDs: missingFailures.map(failure => failure.id),
                 translationKey,
                 cacheHit: true,
                 cacheStatus: partial ? 'partial' : 'complete',
                 totalBlocks,
-                completedBlocks: totalBlocks - failedBlocks.length,
+                completedBlocks: totalBlocks - failedBlocks.length - waiting.size,
             };
         }
         catch (error) {
@@ -693,8 +802,8 @@ export class MarkdownTranslationService {
                 figureMap,
                 settings.targetLanguage
             );
-            const partial = reconciled.failedBlocks.length > 0;
-            const totalBlocks = reconciled.translations.length;
+            const coverage = translationCoverage(reconciled.translations.length,
+                reconciled.failedBlocks, reconciled.untranslatedBlockIDs);
             return {
                 ...cached,
                 ...views,
@@ -703,15 +812,11 @@ export class MarkdownTranslationService {
                 settingsIdentity,
                 blocks: reconciled.translations,
                 sourceBlocks: reconciled.sourceBlocks,
-                partial,
-                failedBlocks: reconciled.failedBlocks,
+                ...coverage,
                 pendingBlockIDs: reconciled.pendingBlockIDs,
                 translationKey,
                 cacheHit: true,
-                cacheStatus: partial ? 'partial' : 'complete',
-                totalBlocks,
-                completedBlocks: totalBlocks
-                    - reconciled.failedBlocks.length,
+                cacheStatus: coverage.partial ? 'partial' : 'complete',
             };
         }
         catch (error) {
@@ -930,6 +1035,102 @@ function collectUnitResponse(blocks, plans, entries, response, targetLanguage) {
     return { translations, failures };
 }
 
+// Cache lookup, per-key serialization and validation retries can all outlive
+// the user's position. Check again at dispatch, including SDK fallbacks.
+function currentViewportGateway(gateway, { isCurrent, onViewportStart, batches }) {
+    const send = method => request => {
+        if (isCurrent && !isCurrent()) {
+            throw Object.assign(new Error('The reading position changed'), { name: 'AbortError' });
+        }
+        // A cache hit never reaches the gateway. Both concurrent batches and
+        // any validation retries belong to the same reading position.
+        if (onViewportStart) {
+            onViewportStart(batches.flatMap(batch => batch.translatableBlocks.map(block => block.id)));
+            onViewportStart = null;
+        }
+        return gateway[method](isCurrent ? { ...request, isCurrent } : request);
+    };
+    return {
+        generateText: send('generateText'),
+        streamText: gateway.streamText && send('streamText'),
+    };
+}
+
+function prioritizeReadingBatch(batches, offset) {
+    if (!Number.isSafeInteger(offset)) return;
+    const index = batches.findIndex(batch => batch.translatableBlocks.some(block => (
+        block.from <= offset && offset < block.to
+    )));
+    if (index <= 0) return;
+    const [current] = batches.splice(index, 1);
+    batches.unshift(current);
+}
+
+function createTranslationSnapshots({ signal, total, publish, checkpoint, setTimer, clearTimer, now }) {
+    // Each block belongs to one batch. The coverage merge restores source order.
+    const translations = [];
+    const failures = [];
+    let lastPublished = -Infinity;
+    let lastSaved = -Infinity;
+    let publishTimer = null;
+    let saveTimer = null;
+    let pending = null;
+    let writing = null;
+    let finished = false;
+
+    function savePending() {
+        if (!pending || writing || saveTimer !== null || finished || signal?.aborted) return;
+        const delay = 2000 - (now() - lastSaved);
+        if (delay > 0) {
+            saveTimer = setTimer(() => {
+                saveTimer = null;
+                savePending();
+            }, delay);
+            return;
+        }
+        lastSaved = now();
+        writing = checkpoint(pending).finally(() => {
+            writing = null;
+            savePending();
+        });
+        pending = null;
+    }
+
+    function flush() {
+        publishTimer = null;
+        if (finished || signal?.aborted || translations.length >= total) return;
+        lastPublished = now();
+        const snapshot = publish(translations, failures);
+        if (snapshot && checkpoint) {
+            pending = snapshot;
+            savePending();
+        }
+    }
+
+    function accept(batch) {
+        translations.push(...batch.translations);
+        failures.push(...batch.failures);
+        if (translations.length === failures.length || translations.length >= total || publishTimer !== null) return;
+        const delay = 500 - (now() - lastPublished);
+        if (delay <= 0) flush();
+        else publishTimer = setTimer(flush, delay);
+    }
+
+    async function finish(failed) {
+        if (publishTimer !== null) {
+            clearTimer(publishTimer);
+            if (failed) flush();
+        }
+        finished = true;
+        if (saveTimer !== null) clearTimer(saveTimer);
+        // The final write replaces every queued snapshot, but must follow the
+        // one already in progress under this document's translation lock.
+        await writing;
+    }
+
+    return { accept, finish };
+}
+
 async function requestDocumentTranslationBatches({
     aiGateway,
     settings,
@@ -937,6 +1138,7 @@ async function requestDocumentTranslationBatches({
     sessionId,
     signal,
     onProgress,
+    onValidatedBatch,
     createAbortController,
     initialCompletedBlocks = 0,
     progressTotalBlocks,
@@ -985,6 +1187,8 @@ async function requestDocumentTranslationBatches({
                     signal: controller.signal,
                     onProgress,
                 });
+                throwIfDocumentAborted(controller.signal);
+                onValidatedBatch?.(result);
                 batchResults[index] = {
                     results: result.results,
                     translations: result.translations,
@@ -1440,15 +1644,67 @@ function validateDocumentTranslationOutput(blocks, translations) {
     }
 }
 
-function mergeDocumentTranslations(blocks, retained, requested) {
-    const translationsByID = new Map(retained.map(translation => [
-        translation.id,
-        translation,
-    ]));
-    for (const translation of requested) {
-        translationsByID.set(translation.id, translation);
+function combineTranslationBaselines(visible, cached, source, blocks, translatableBlocks, figureMap) {
+    if (!visible || !cached) return visible || cached;
+    if (!cached.partial) return cached;
+    const saved = completedTranslations(cached);
+    const extra = [...completedTranslations(visible).values()].filter(entry => !saved.has(entry.id));
+    if (!extra.length) return cached;
+    const coverage = mergeTranslationCoverage(translatableBlocks, cached, extra, [], true);
+    return {
+        ...cached,
+        ...coverage,
+        ...buildDocumentTranslationViews(source, blocks, coverage.blocks, figureMap, cached.targetLanguage),
+    };
+}
+
+function completedTranslations(value) {
+    const missing = missingTranslationIDs(value?.untranslatedBlockIDs, value?.failedBlocks);
+    return new Map((value?.blocks || []).filter(block => !missing.has(block.id))
+        .map(block => [block.id, block]));
+}
+
+function translationCoverage(totalBlocks, failedBlocks, untranslatedBlockIDs) {
+    const missing = failedBlocks.length + untranslatedBlockIDs.length;
+    return {
+        totalBlocks,
+        completedBlocks: totalBlocks - missing,
+        partial: missing > 0,
+        failedBlocks,
+        untranslatedBlockIDs,
+    };
+}
+
+function mergeTranslationCoverage(translatableBlocks, baseline, translations, failures, keepPrevious) {
+    const completed = completedTranslations(baseline);
+    const errors = new Map((baseline?.failedBlocks || []).map(item => [item.id, item]));
+    const failed = new Map(failures.map(item => [item.id, item]));
+    const attemptFailures = [];
+    for (const entry of translations) {
+        const failure = failed.get(entry.id);
+        if (!failure) {
+            completed.set(entry.id, entry);
+            errors.delete(entry.id);
+        }
+        else if (keepPrevious && completed.has(entry.id)) {
+            attemptFailures.push(failure);
+        }
+        else {
+            completed.delete(entry.id);
+            errors.set(entry.id, failure);
+        }
     }
-    return blocks.map(block => translationsByID.get(block.id));
+    const untranslatedBlockIDs = [];
+    const blocks = translatableBlocks.map(block => {
+        if (completed.has(block.id)) return completed.get(block.id);
+        if (!errors.has(block.id)) untranslatedBlockIDs.push(block.id);
+        return { id: block.id, markdown: block.requestMarkdown };
+    });
+    return {
+        blocks,
+        ...translationCoverage(blocks.length, [...errors.values()], untranslatedBlockIDs),
+        ...(attemptFailures.length ? { attemptFailures } : {}),
+    };
 }
 
 function isRetryableTranslationError(error) {
@@ -1463,8 +1719,9 @@ function createRandomSessionId() {
     return crypto.randomUUID();
 }
 
-function validateDocumentTranslationInput(blocks) {
-    if (blocks.length > MAX_DOCUMENT_TRANSLATION_BLOCKS) {
+function validateDocumentTranslationInput(blocks, allowedIDs) {
+    const sourceLimit = allowedIDs ? MAX_SCOPED_SOURCE_BLOCKS : MAX_DOCUMENT_TRANSLATION_BLOCKS;
+    if (blocks.length > sourceLimit || allowedIDs?.size > MAX_DOCUMENT_TRANSLATION_BLOCKS) {
         throw aiError(
             'The Markdown document has too many translation blocks',
             'AI_INPUT_TOO_LARGE'
@@ -1533,7 +1790,6 @@ function normalizeVisibleTranslation(
             translatableBlocks,
             reconciled.translations
         );
-        const failedBlocks = reconciled.failedBlocks;
         return {
             ...value,
             ...buildDocumentTranslationViews(
@@ -1549,14 +1805,12 @@ function normalizeVisibleTranslation(
             promptVersion: TRANSLATION_PROMPT_VERSION,
             blocks: reconciled.translations,
             sourceBlocks: reconciled.sourceBlocks,
-            partial: failedBlocks.length > 0,
-            failedBlocks,
+            ...translationCoverage(translatableBlocks.length, reconciled.failedBlocks,
+                reconciled.untranslatedBlockIDs),
             pendingBlockIDs: reconciled.pendingBlockIDs,
             targetLanguage: settings.targetLanguage,
             translationKey,
             cacheHit: false,
-            totalBlocks: translatableBlocks.length,
-            completedBlocks: translatableBlocks.length - failedBlocks.length,
         };
     }
     catch {
@@ -1609,11 +1863,18 @@ function reconcileTranslationBlocksByID(blocks, value) {
     const sourceBlocks = [];
     const failedBlocks = [];
     const pendingBlockIDs = [];
+    const waiting = new Set(value.untranslatedBlockIDs || []);
+    const untranslatedBlockIDs = [];
     let matchedBlocks = 0;
     const originals = new Map((value.sourceBlocks || []).map(entry => [entry.id, entry.markdown]));
     for (const block of blocks.filter(candidate => candidate.translatable)) {
         const translation = translationsByID.get(block.id);
         sourceBlocks.push({ id: block.id, markdown: block.markdown });
+        if (waiting.has(block.id)) {
+            translations.push({ id: block.id, markdown: block.requestMarkdown });
+            untranslatedBlockIDs.push(block.id);
+            continue;
+        }
         if (translation && typeof translation.markdown === 'string') {
             translations.push(verifiedTranslation(block, translation, value.targetLanguage,
                 !failuresByID.has(block.id) && originals.get(block.id) === block.markdown));
@@ -1634,6 +1895,7 @@ function reconcileTranslationBlocksByID(blocks, value) {
         sourceBlocks,
         failedBlocks,
         pendingBlockIDs,
+        untranslatedBlockIDs,
         matchedBlocks,
     };
 }
@@ -1700,10 +1962,21 @@ function reconcileTranslationBlocks(blocks, value, source) {
     const sourceBlocks = [];
     const failedBlocks = [];
     const pendingBlockIDs = [];
+    const waiting = new Set(value.untranslatedBlockIDs || []);
+    const untranslatedBlockIDs = [];
     let matchedBlocks = 0;
+    // A correction wholly inside an unrequested section does not need a retry prompt.
+    const lostTranslation = translationCandidates.some(candidate => !candidate.failure
+        && !waiting.has(candidate.translation.id) && !currentCountsBySource.has(candidate.sourceMarkdown));
     for (const block of translatableBlocks) {
         sourceBlocks.push({ id: block.id, markdown: block.markdown });
         if (ambiguousSources.has(block.markdown)) {
+            const candidates = candidatesBySource.get(block.markdown);
+            if (waiting.size && candidates?.every(entry => waiting.has(entry.translation.id))) {
+                untranslatedBlockIDs.push(block.id);
+                translations.push({ id: block.id, markdown: block.requestMarkdown });
+                continue;
+            }
             translations.push({ id: block.id, markdown: block.markdown });
             failedBlocks.push({
                 id: block.id,
@@ -1719,39 +1992,19 @@ function reconcileTranslationBlocks(blocks, value, source) {
             const exactCandidate = exactCandidates.shift();
             if (!exactCandidate.used) candidate = exactCandidate;
         }
-        if (candidate) {
-            candidate.used = true;
-            translatedMarkdown = block.protectedFragments?.length
-                ? reconcileTranslatedBlockProtectedFragments({
-                    previousBlock: block,
-                    currentBlock: block,
-                    translatedMarkdown: candidate.translation.markdown,
-                })
-                : candidate.translation.markdown;
-        }
         if (!candidate) {
             const deletionMatches = translationCandidates.filter(value => (
                 !value.used
                 && !currentCountsBySource.has(value.sourceMarkdown)
-                && isNonSemanticMarkerDeletion(
-                    value.sourceMarkdown,
-                    block.markdown
-                )
+                && isNonSemanticMarkerDeletion(value.sourceMarkdown, block.markdown)
             ));
-            if (deletionMatches.length === 1) {
-                [candidate] = deletionMatches;
-                candidate.used = true;
-                translatedMarkdown =
-                    reconcileTranslatedBlockProtectedFragments({
-                        previousBlock: collectPreviousTranslationBlock(
-                            source,
-                            block,
-                            candidate.sourceMarkdown
-                        ),
-                        currentBlock: block,
-                        translatedMarkdown: candidate.translation.markdown,
-                    });
-            }
+            if (deletionMatches.length === 1) [candidate] = deletionMatches;
+        }
+        if (candidate) candidate.used = true;
+        if (candidate ? waiting.has(candidate.translation.id) : waiting.size && !lostTranslation) {
+            untranslatedBlockIDs.push(block.id);
+            translations.push({ id: block.id, markdown: block.requestMarkdown });
+            continue;
         }
         if (!candidate) {
             translations.push({ id: block.id, markdown: block.markdown });
@@ -1762,6 +2015,14 @@ function reconcileTranslationBlocks(blocks, value, source) {
             pendingBlockIDs.push(block.id);
             continue;
         }
+        const exact = candidate.sourceMarkdown === block.markdown;
+        translatedMarkdown = exact && !block.protectedFragments?.length
+            ? candidate.translation.markdown
+            : reconcileTranslatedBlockProtectedFragments({
+                previousBlock: exact ? block : collectPreviousTranslationBlock(source, block, candidate.sourceMarkdown),
+                currentBlock: block,
+                translatedMarkdown: candidate.translation.markdown,
+            });
         matchedBlocks++;
         const uniqueExact = candidate.sourceMarkdown === block.markdown
             && currentCountsBySource.get(block.markdown) === 1 && previousCountsBySource.get(block.markdown) === 1
@@ -1780,6 +2041,7 @@ function reconcileTranslationBlocks(blocks, value, source) {
         sourceBlocks,
         failedBlocks,
         pendingBlockIDs,
+        untranslatedBlockIDs,
         matchedBlocks,
     };
 }
@@ -1929,7 +2191,9 @@ function normalizeRetryBlockIDs(values, blocks, baseline) {
 function createDocumentTranslationRequestPlan({
     blocks,
     translatableBlocks,
+    allowedIDs,
     baseline,
+    skipFailures,
     retryBlockIDs,
     forceRetranslate,
 }) {
@@ -1938,46 +2202,21 @@ function createDocumentTranslationRequestPlan({
         translatableBlocks,
         baseline
     );
-    const requestedBlockIDs = new Set(
-        forceRetranslate
-            ? translatableBlocks.map(block => block.id)
-            : explicitRetryIDs !== null || baseline?.partial
-                ? (explicitRetryIDs || baseline.failedBlocks.map(
-                    failure => failure.id
-                ))
-                : translatableBlocks.map(block => block.id)
-    );
-    const translationsByID = new Map(
-        (baseline?.blocks || []).map(translation => [
-            translation.id,
-            translation,
-        ])
-    );
-    const retainedTranslations = baseline
-        ? translatableBlocks.flatMap(block => (
-            !requestedBlockIDs.has(block.id)
-                && translationsByID.has(block.id)
-                ? [translationsByID.get(block.id)]
-                : []
-        ))
-        : [];
-    const retainedFailures = (baseline?.failedBlocks || []).filter(
-        failure => !requestedBlockIDs.has(failure.id)
-    );
-    const retainedFailureIDs = new Set(
-        retainedFailures.map(failure => failure.id)
-    );
+    const completed = completedTranslations(baseline);
+    const failed = skipFailures && new Set(baseline?.failedBlocks?.map(block => block.id));
+    const requestedIDs = new Set(explicitRetryIDs || []);
+    if (!explicitRetryIDs) {
+        for (const { id } of translatableBlocks) {
+            if (allowedIDs && !allowedIDs.has(id) || failed && failed.has(id)) continue;
+            if (forceRetranslate || !completed.has(id)) requestedIDs.add(id);
+        }
+    }
+    for (const id of requestedIDs) completed.delete(id);
     return {
-        requestBlocks: blocks.map(block => ({
-            ...block,
-            translatable: block.translatable
-                && requestedBlockIDs.has(block.id),
-        })),
-        retainedTranslations,
-        retainedFailures,
-        retainedCompletedBlocks: retainedTranslations.filter(
-            translation => !retainedFailureIDs.has(translation.id)
-        ).length,
+        requestedIDs,
+        retainedCompletedBlocks: completed.size,
+        requestBlocks: blocks.map(block => block.translatable && !requestedIDs.has(block.id)
+            ? { ...block, translatable: false } : block),
     };
 }
 

@@ -54,6 +54,7 @@ import {
     AI_TARGET_LANGUAGES,
     getAISettings,
     isSupportedAITargetLanguage,
+    observeAIProviderSettings,
     observeAITargetLanguage,
 } from './config/ai-preferences.js';
 import {
@@ -72,6 +73,7 @@ import {
     MarkdownTranslationService,
     TRANSLATION_PROFILE_ID,
 } from './ai/markdown-translation-service.js';
+import { validateTranslationScope } from './markdown/translation-scope.js';
 import {
     TranslationRequestTracker,
 } from './ai/translation-request-tracker.js';
@@ -497,6 +499,7 @@ const runtime = {
     disposeCacheObserver: null,
     disposeCacheCleanupStatus: null,
     disposeAITargetLanguageObserver: null,
+    disposeAIProviderObserver: null,
     disposeClientHeartbeat: null,
     // The daily reading totals sent to the Mktero service. Both fields are null
     // unless an account is signed in AND the hosted converter is the selected
@@ -1251,6 +1254,11 @@ globalThis.startup = async function startup({ id, rootURI }) {
         typeof Services === 'undefined' ? null : Services,
         handleLocalCacheCleared
     );
+    runtime.disposeAIProviderObserver = observeAIProviderSettings(Zotero, () => {
+        for (const presentation of runtime.presenter?.list?.() || []) {
+            presentation.view.stopViewportTranslation?.();
+        }
+    });
     runtime.disposeAITargetLanguageObserver = observeAITargetLanguage(
         Zotero,
         targetLanguage => {
@@ -1504,6 +1512,7 @@ globalThis.shutdown = function shutdown() {
     runtime.disposeCacheObserver?.();
     runtime.disposeCacheCleanupStatus?.();
     runtime.disposeAITargetLanguageObserver?.();
+    runtime.disposeAIProviderObserver?.();
     runtime.disposeConversionProfileObserver?.();
     runtime.disposeReadingActivityProviderObserver?.();
     runtime.disposeReadingActivityAccountObserver?.();
@@ -1595,6 +1604,7 @@ globalThis.shutdown = function shutdown() {
     runtime.disposeCacheObserver = null;
     runtime.disposeCacheCleanupStatus = null;
     runtime.disposeAITargetLanguageObserver = null;
+    runtime.disposeAIProviderObserver = null;
     runtime.annotationOverlayRefresher = null;
     runtime.localAnnotations = null;
     runtime.zoteroNotes = null;
@@ -1720,6 +1730,10 @@ async function openItemAsMarkdown(itemID, {
         onRestoreCorrection: blockID => restoreCorrection(itemID, blockID),
         onRestoreAllCorrections: () => restoreAllCorrections(itemID),
         onTranslateDocument: options => translateDocument(itemID, options),
+        onFollowReading: recordTranslationStarted,
+        onTranslateRange: options => translateDocument(itemID, {
+            ...options, scope: options?.scope ?? null,
+        }),
         onCancelDocumentTranslation: () => cancelDocumentTranslation(itemID),
         onTranslateSelection: ({ text, onTextDelta } = {}) => (
             translateSelection(itemID, { text, onTextDelta })
@@ -1784,7 +1798,7 @@ async function openItemAsMarkdown(itemID, {
             runtime.referenceImportService,
             { getSourceItemID: () => itemID }
         ),
-        onReadingPositionChange: anchor => saveReadingPosition(itemID, anchor),
+        onReadingPositionChange: (anchor, details) => saveReadingPosition(itemID, anchor, details),
         zoteroNotes: createTabNotesBridge(() => itemID),
     });
     if (cachedSelection) {
@@ -3113,6 +3127,7 @@ async function attachReadingPosition(result) {
         if (!record?.anchor) return result;
         return {
             ...result,
+            restoreReadingMode: record.readingMode ?? null,
             restoreReadingOffset: resolveMarkdownReadingPosition(
                 result.markdown,
                 record.anchor
@@ -3277,22 +3292,23 @@ function recordTranslationStarted() {
     }
 }
 
-function saveReadingPosition(itemID, anchor) {
+function saveReadingPosition(itemID, anchor, { readingMode, positionChanged = true } = {}) {
     const model = runtime.presenter?.get(itemID)?.model;
     // Reading activity is counted before the cache-key guard below: a document
     // whose position cannot be persisted is still being read, and dropping the
     // signal because of a storage detail would undercount the thing this exists
     // to measure.
-    recordReadingProgress(itemID, anchor, model?.markdown);
+    if (positionChanged) recordReadingProgress(itemID, anchor, model?.markdown);
     if (!runtime.readingPositions
         || typeof model?.sourceHash !== 'string'
         || typeof model?.cacheKey !== 'string') {
         return;
     }
-    Promise.resolve(runtime.readingPositions.save(model.sourceHash, {
+    return runtime.readingPositions.save(model.sourceHash, {
         cacheKey: model.cacheKey,
         anchor,
-    })).catch(error => logMkteroError(error));
+        readingMode,
+    });
 }
 
 function revisionBase(itemID, result) {
@@ -3389,10 +3405,13 @@ function destroyAllRevisionSessions() {
 function setCorrectionMode(itemID, enabled) {
     const presentation = runtime.presenter?.get(itemID);
     if (!presentation || presentation.model.status !== 'ready') return false;
-    if (enabled) abortDocumentTranslations(itemID);
+    if (enabled) {
+        presentation.view.stopViewportTranslation?.();
+        abortDocumentTranslations(itemID);
+    }
     runtime.presenter.update(presentation, {
         correctionMode: Boolean(enabled),
-        ...(enabled ? { translationView: 'original' } : {}),
+        ...(enabled ? { translationView: 'original', restoreReadingMode: null } : {}),
     });
     return true;
 }
@@ -3416,14 +3435,23 @@ function setTranslationView(documentID, view) {
     const normalized = ['original', 'translated', 'compare'].includes(view)
         ? view
         : 'original';
+    if (normalized === 'original') presentation.view.stopViewportTranslation?.();
+    if (presentation.model.translationStatus === 'loading' && presentation.translationLanguageSelection) {
+        presentation.translationLanguageSelection.view = normalized;
+    }
     runtime.presenter.update(presentation, {
         translationView: normalized,
+        restoreReadingMode: null,
         ...(normalized !== 'original' ? { correctionMode: false } : {}),
     });
     return true;
 }
 
 async function translateDocument(documentID, {
+    scope,
+    priorityOffset: viewportOffset,
+    isCurrent,
+    onViewportStart,
     alignmentBlockID,
     retryBlockIDs = null,
     forceRetranslate = false,
@@ -3452,12 +3480,15 @@ async function translateDocument(documentID, {
         error.code = 'AI_CONFIGURATION_ERROR';
         throw error;
     }
-    const translationRequest = {};
-    presentation.translationLanguageSelection = translationRequest;
-    // A started translation is the signal, not a finished one: a reader whose
-    // provider then fails still wanted the translation, and that intent is what
-    // the counter measures.
-    recordTranslationStarted();
+    const viewport = scope?.type === 'viewport';
+    const { cacheKey, markdown } = presentation.model;
+    if (!viewport) {
+        const stopping = presentation.view.stopViewportTranslation?.();
+        if (stopping) await stopping;
+        if (runtime.presenter?.get(documentID) !== presentation || presentation.closed
+            || presentation.model.cacheKey !== cacheKey || presentation.model.markdown !== markdown) return false;
+    }
+    if (presentation.model.translationStatus === 'loading') return false;
     const previousTranslation = currentTranslationResult(
         presentation.model
     );
@@ -3470,6 +3501,27 @@ async function translateDocument(documentID, {
         error.code = 'AI_CONFIGURATION_ERROR';
         throw error;
     }
+    if (scope !== undefined) {
+        validateTranslationScope(scope, cacheKey, markdown);
+        const model = presentation.model;
+        if (retryBlockIDs !== null || (model.translationOutdatedLanguages?.includes(targetLanguage)
+            && previousTranslation?.targetLanguage !== targetLanguage
+            && !model.translationCachedLanguages?.includes(targetLanguage)
+            && !model.translationPartialLanguages?.includes(targetLanguage))) {
+            throw Object.assign(new Error('Invalid translation scope'), { code: 'AI_INVALID_REQUEST' });
+        }
+    }
+    const priorityOffset = viewport ? viewportOffset : presentation.view?.translationSourceOffset?.();
+    const translationRequest = { view: completedTranslationView || (!previousTranslation ? 'compare' : undefined) };
+    let lastSnapshot = null;
+    presentation.translationLanguageSelection = translationRequest;
+    const ownsDocument = () => runtime.presenter?.get(documentID) === presentation
+        && !presentation.closed && presentation.translationLanguageSelection === translationRequest
+        && presentation.model.cacheKey === cacheKey && presentation.model.markdown === markdown;
+    const ownsRequest = () => ownsDocument()
+        && presentation.model.translationRequestedTargetLanguage === targetLanguage;
+    // The follow switch already recorded the reader's explicit action.
+    if (!viewport) recordTranslationStarted();
     const loadingTranslation = createTranslationLoadingChanges({
         model: presentation.model,
         previousTranslation,
@@ -3479,9 +3531,12 @@ async function translateDocument(documentID, {
     });
     runtime.presenter.update(presentation, {
         correctionMode: false,
+        restoreReadingMode: null,
         ...(previousTranslation ? {} : { translationView: 'original' }),
         translationStatus: 'loading',
         ...loadingTranslation,
+        translationScopeCompleted: 0,
+        translationScopeTotal: 0,
         translationStage: 'preparing',
         translationTargetLanguage: previousTranslation?.targetLanguage
             || '',
@@ -3495,8 +3550,9 @@ async function translateDocument(documentID, {
             documentID,
             'document',
             signal => service.translateDocument({
-                documentKey: String(presentation.model.cacheKey || ''),
-                markdown: presentation.model.markdown,
+                documentKey: String(cacheKey || ''),
+                markdown,
+                scope,
                 chromeRanges: presentation.model.chromeRanges,
                 figureMap: presentation.model.figureMap,
                 signal,
@@ -3504,16 +3560,48 @@ async function translateDocument(documentID, {
                 retryBlockIDs,
                 existingTranslation: previousTranslation,
                 forceRetranslate,
-                onProgress: ({ completed, total, stage }) => {
-                    if (runtime.presenter?.get(documentID) !== presentation) return;
-                    if (presentation.model.translationRequestedTargetLanguage
-                        !== targetLanguage) return;
+                priorityOffset,
+                isCurrent: viewport ? () => ownsRequest() && isCurrent?.() : undefined,
+                onViewportStart,
+                // A different main window can gain focus and close mid-request.
+                timers: createWindowTimers(() => presentation.owner.document.defaultView),
+                onSnapshot: snapshot => {
+                    if (signal.aborted || !ownsRequest() || !hasCurrentTranslationProfile(snapshot)
+                        || snapshot.documentKey !== String(cacheKey) || snapshot.sourceMarkdown !== markdown
+                        || snapshot.targetLanguage !== targetLanguage) return;
+                    const model = presentation.model;
+                    lastSnapshot = snapshot;
+                    runtime.presenter.update(presentation, {
+                        ...documentTranslationChanges(snapshot, {
+                            translationView: translationRequest.view || model.translationView,
+                            configuredTargetLanguage: model.translationConfiguredTargetLanguage,
+                        }),
+                        translationStatus: 'loading',
+                        translationStage: 'translating',
+                        translationRequestedTargetLanguage: targetLanguage,
+                        translationScopeCompleted: model.translationScopeCompleted,
+                        translationScopeTotal: model.translationScopeTotal,
+                        translationProgress: model.translationProgress,
+                    });
+                },
+                onCheckpoint: state => {
+                    if (signal.aborted || !ownsRequest() || !lastSnapshot) return;
+                    lastSnapshot = { ...lastSnapshot, ...state };
+                    const warning = translationResultWarning(lastSnapshot);
+                    if (warning !== presentation.model.translationError) {
+                        runtime.presenter.update(presentation, { translationError: warning });
+                    }
+                },
+                onProgress: ({ completed, total, stage, scopeCompleted, scopeTotal }) => {
+                    if (signal.aborted || !ownsRequest()) return;
                     runtime.presenter.update(presentation, {
                         ...(stage ? { translationStage: stage } : {}),
                         ...(total !== undefined ? {
-                            translationProgress: total
-                                ? Math.round(completed / total * 100)
-                                : 100,
+                            translationScopeCompleted: scopeCompleted || 0,
+                            translationScopeTotal: scopeTotal || 0,
+                            translationProgress: scopeTotal
+                                ? Math.round(scopeCompleted / scopeTotal * 100)
+                                : total ? Math.round(completed / total * 100) : 100,
                             translationCompletedBlocks: completed,
                             translationTotalBlocks: total,
                         } : {}),
@@ -3524,58 +3612,63 @@ async function translateDocument(documentID, {
         if (!hasCurrentTranslationProfile(result)) {
             throw new Error('The document translation profile is unavailable');
         }
-        if (runtime.presenter?.get(documentID) !== presentation) return result;
-        if (presentation.model.translationRequestedTargetLanguage
-            !== targetLanguage) return result;
-        const publication = publishDocumentTranslation(
-            presentation.model.sourceItemID ?? presentation.model.itemID ?? documentID,
-            presentation.model, [result], { replace: !result.cacheHit }
+        if (!ownsRequest()) return result;
+        if (canPublishTranslation(result)) {
+            publishCompletedTranslation(presentation, documentID, result, ownsDocument);
+        }
+        const preservePrevious = result.partial && (
+            !scope && previousTranslation?.status === 'ready'
+            || scope && !result.completedBlocks && previousTranslation?.completedBlocks > 0
         );
-        const publications = presentation.translationAttachmentPublications ||= new Map();
-        publications.set(targetLanguage, publication);
-        void publication.catch(() => {
-            logMkteroError(new Error('Zotero translation attachment could not be updated'));
-            if (runtime.presenter?.get(documentID) !== presentation
-                || presentation.translationLanguageSelection !== translationRequest
-                || !runtime.translationAttachments?.syncEnabled()
-                || presentation.model.markdown !== result.sourceMarkdown) return;
-            runtime.presenter.update(presentation, {
-                translationError: runtimeTranslate('ai.translationAttachmentUpdateFailed'),
-            });
-        }).finally(() => {
-            if (publications.get(targetLanguage) === publication) publications.delete(targetLanguage);
-        });
-        const preservePrevious = result.partial
-            && previousTranslation?.status === 'ready';
         const languageState = cachedLanguageStateAfterTranslation(
             presentation.model,
             result
         );
         if (preservePrevious) {
             runtime.presenter.update(presentation, {
-                ...restoreTranslationResult(previousTranslation),
+                ...restoreTranslationResult({ ...previousTranslation, view: presentation.model.translationView }, {
+                    error: targetLanguage === previousTranslation.targetLanguage
+                        ? runtimeTranslate('ai.retryKeptPrevious', { count: result.failedBlocks.length })
+                        : runtimeTranslate('ai.documentTranslationPartial', { failed: result.failedBlocks.length }),
+                }),
                 translationHintTargetLanguage: targetLanguage,
                 ...languageState,
             });
             return result;
         }
+        const { translationScopeCompleted, translationScopeTotal } = presentation.model;
+        const sectionComplete = scope?.type === 'section' && translationScopeTotal > 0
+            && translationScopeCompleted === translationScopeTotal;
         runtime.presenter.update(presentation, documentTranslationChanges(
             result,
             {
-                translationView: completedTranslationView
-                    || presentation.model.translationView
-                    || 'original',
+                translationView: viewport && !result.completedBlocks ? 'original'
+                    : translationRequest.view || presentation.model.translationView || 'original',
                 configuredTargetLanguage:
                     presentation.model.translationConfiguredTargetLanguage,
                 ...languageState,
             }
         ));
+        // Restoring a cached or cancelled translation can also produce a ready view.
+        // Only a finished manual request should announce completion.
+        if (!viewport && !result.cacheHit && !presentation.model.translationError
+            && (!result.partial || sectionComplete)) {
+            presentation.view.showTranslationCompletion?.();
+        }
         return result;
     }
     catch (error) {
-        if (runtime.presenter?.get(documentID) === presentation
-            && presentation.model.translationRequestedTargetLanguage
-                === targetLanguage) {
+        if (ownsRequest() && lastSnapshot) {
+            const model = presentation.model;
+            const changes = documentTranslationChanges(lastSnapshot, {
+                translationView: model.translationView,
+                configuredTargetLanguage: model.translationConfiguredTargetLanguage,
+                ...cachedLanguageStateAfterTranslation(model, lastSnapshot),
+            });
+            if (error?.name !== 'AbortError') changes.translationError = localizeTranslationError(error);
+            runtime.presenter.update(presentation, changes);
+        }
+        else if (ownsRequest()) {
             const {
                 translationConfiguredTargetLanguage,
                 translationCachedLanguages,
@@ -3585,7 +3678,7 @@ async function translateDocument(documentID, {
             const cancelled = error?.name === 'AbortError';
             runtime.presenter.update(presentation, {
                 ...(previousTranslation
-                    ? restoreTranslationResult(previousTranslation, {
+                    ? restoreTranslationResult({ ...previousTranslation, view: presentation.model.translationView }, {
                         error: cancelled
                             ? previousTranslation.error
                             : localizeTranslationError(error),
@@ -3606,6 +3699,29 @@ async function translateDocument(documentID, {
         if (error?.name !== 'AbortError') logMkteroError(error);
         throw error;
     }
+}
+
+function canPublishTranslation(result) {
+    return !result.partial && !result.attemptFailures?.length;
+}
+
+function publishCompletedTranslation(presentation, documentID, result, ownsDocument) {
+    const { targetLanguage } = result;
+    const publication = publishDocumentTranslation(
+        presentation.model.sourceItemID ?? presentation.model.itemID ?? documentID,
+        presentation.model, [result], { replace: !result.cacheHit, isCurrent: ownsDocument }
+    );
+    const publications = presentation.translationAttachmentPublications ||= new Map();
+    publications.set(targetLanguage, publication);
+    void publication.catch(() => {
+        logMkteroError(new Error('Zotero translation attachment could not be updated'));
+        if (!ownsDocument() || !runtime.translationAttachments?.syncEnabled()) return;
+        runtime.presenter.update(presentation, {
+            translationError: runtimeTranslate('ai.translationAttachmentUpdateFailed'),
+        });
+    }).finally(() => {
+        if (publications.get(targetLanguage) === publication) publications.delete(targetLanguage);
+    });
 }
 
 async function translateSelection(documentID, {
@@ -3733,6 +3849,8 @@ async function updateRevisionSession(itemID, mutate, {
     if (!entry || !presentation) {
         throw new Error('The Markdown correction session is unavailable');
     }
+    const stopping = presentation.view.stopViewportTranslation?.();
+    if (stopping) await stopping;
     const previousTranslation = currentTranslationResult(presentation.model);
     const annotationRanges = collectMatchedAnnotationRanges(
         presentation.model.annotationOverlay
@@ -3886,6 +4004,7 @@ function resetOpenDocumentTranslations() {
     abortAllTranslations();
     for (const presentation of runtime.presenter?.list?.() || []) {
         if (presentation.model.status !== 'ready') continue;
+        presentation.view.stopViewportTranslation?.();
         runtime.presenter.update(presentation, createEmptyTranslationState());
     }
 }
@@ -4127,6 +4246,13 @@ async function publishMinerUSwitch(itemID, result, change, signal) {
 
 async function requestItemReparse(itemID, entryPoint, check) {
     const presentation = runtime.presenter?.get(itemID);
+    const cacheKey = presentation?.model.cacheKey;
+    const stopping = presentation?.view.stopViewportTranslation?.();
+    if (stopping) {
+        await stopping;
+        if (presentation.closed || runtime.presenter?.get(itemID) !== presentation
+            || presentation.model.cacheKey !== cacheKey) return false;
+    }
     let target;
     if (check) {
         try { target = await check(); }
@@ -4197,7 +4323,11 @@ async function attachCachedDocumentTranslation(result, signal, { deferPublish } 
         ...cachedTranslationLanguageState(variants),
         translationOutdatedLanguages: outdatedLanguages,
     };
-    const visibleTranslation = variants.find(translation => !translation.partial)
+    const wanted = result.restoreReadingMode;
+    const matching = wanted && variants.find(translation => (
+        translation.targetLanguage === wanted.targetLanguage && translation.completedBlocks > 0
+    ));
+    const visibleTranslation = matching || variants.find(translation => !translation.partial)
         || variants.find(translation => translation.targetLanguage === targetLanguage)
         || variants[0];
     if (!visibleTranslation) {
@@ -4210,8 +4340,9 @@ async function attachCachedDocumentTranslation(result, signal, { deferPublish } 
     return {
         ...result,
         ...languageState,
+        restoreReadingMode: matching ? null : wanted ?? null,
         ...documentTranslationChanges(visibleTranslation, {
-            translationView: 'original',
+            translationView: matching ? wanted.view : 'original',
             configuredTargetLanguage: targetLanguage,
         }),
     };
@@ -4226,14 +4357,16 @@ async function prepareDocumentTranslationAttachment(model) {
     });
 }
 
-async function publishDocumentTranslation(itemID, model, variants, { replace = false, signal } = {}) {
+async function publishDocumentTranslation(itemID, model, variants, {
+    replace = false, signal, isCurrent = () => true,
+} = {}) {
     const attachments = runtime.translationAttachments;
     if (!itemID || !attachments?.syncEnabled() || signal?.aborted
-        || !variants.some(variant => !variant.partial)) return;
+        || !variants.some(canPublishTranslation)) return;
     const format = await prepareDocumentTranslationAttachment(model);
     if (!format || signal?.aborted) return;
     for (const variant of variants) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || !isCurrent()) return;
         const record = format.encode(variant);
         if (record) await attachments.publish(itemID, format.identity, record, {
             replace, signal, decode: format.decode,
@@ -4250,27 +4383,38 @@ async function readSyncedDocumentTranslations(itemID, model, options) {
 
 async function loadSyncedDocumentTranslations(presentation, itemID, signal) {
     const { model } = presentation;
-    const { cacheKey, markdown } = model;
+    const { cacheKey, markdown, restoreReadingMode } = model;
     const selection = presentation.translationLanguageSelection;
     const read = {};
     presentation.translationAttachmentRead = read;
-    const variants = await readSyncedDocumentTranslations(itemID, model, { signal });
+    const variants = await readSyncedDocumentTranslations(itemID, model, { signal }).catch(error => {
+        logMkteroError(error);
+        return [];
+    });
     const current = presentation.model;
-    if (!variants.length || presentation.translationAttachmentRead !== read
+    if (presentation.translationAttachmentRead !== read || current.status !== 'ready'
         || presentation.closed || signal?.aborted
         || current.cacheKey !== cacheKey || current.markdown !== markdown) return;
+    if (!variants.length && !restoreReadingMode) return;
+    // A manual view change can happen while Zotero is still reading the attachment.
+    const canApply = presentation.translationLanguageSelection === selection
+        && current.restoreReadingMode === restoreReadingMode
+        && current.translationStatus !== 'loading' && !current.correctionMode;
     const complete = new Set(current.translationCachedLanguages || []);
     for (const variant of variants) complete.add(variant.targetLanguage);
-    const visible = current.translationTargetLanguage
+    const preferred = restoreReadingMode && variants.find(entry => (
+        entry.targetLanguage === restoreReadingMode.targetLanguage
+    ));
+    const visible = preferred || (current.translationTargetLanguage
         ? variants.find(entry => entry.targetLanguage === current.translationTargetLanguage)
-        : variants.find(entry => entry.targetLanguage === current.translationConfiguredTargetLanguage) || variants[0];
+        : variants.find(entry => entry.targetLanguage === current.translationConfiguredTargetLanguage) || variants[0]);
     runtime.presenter?.update(presentation, {
+        restoreReadingMode: null,
         translationCachedLanguages: [...complete],
         translationPartialLanguages: (current.translationPartialLanguages || []).filter(language => !complete.has(language)),
-        ...(visible && current.translationStatus !== 'loading'
-            && presentation.translationLanguageSelection === selection
+        ...(visible && canApply
             ? documentTranslationChanges(visible, {
-                translationView: current.translationView || 'original',
+                translationView: preferred ? restoreReadingMode.view : current.translationView || 'original',
                 configuredTargetLanguage: current.translationConfiguredTargetLanguage,
             }) : {}),
     });
@@ -4294,6 +4438,7 @@ async function listOutdatedTranslationLanguages(documentKey) {
 
 function updateOpenDocumentTranslationLanguage(targetLanguage) {
     for (const presentation of runtime.presenter?.list?.() || []) {
+        presentation.view.stopViewportTranslation?.();
         runtime.presenter.update(presentation, {
             translationConfiguredTargetLanguage: targetLanguage,
             translationHintTargetLanguage: '',
@@ -4303,17 +4448,17 @@ function updateOpenDocumentTranslationLanguage(targetLanguage) {
 
 async function selectTranslationLanguage(documentID, targetLanguage) {
     const presentation = runtime.presenter?.get(documentID);
-    if (!presentation
-        || !isSupportedAITargetLanguage(targetLanguage)
-        || presentation.model.translationStatus === 'loading') {
-        return false;
-    }
-    const currentComplete = hasCurrentTranslationProfile(presentation.model)
-        && presentation.model.translationStatus === 'ready'
-        && presentation.model.translationTargetLanguage === targetLanguage;
-    if (currentComplete) {
+    if (!presentation || !isSupportedAITargetLanguage(targetLanguage)) return false;
+    const current = presentation.model;
+    current.restoreReadingMode = null;
+    if (hasCurrentTranslationProfile(current) && current.translationTargetLanguage === targetLanguage
+        && (current.translationStatus === 'ready' || current.translationUntranslatedBlockIDs?.length)) {
         return setTranslationView(documentID, 'translated');
     }
+    const stopping = presentation.view.stopViewportTranslation?.();
+    if (stopping) await stopping;
+    if (runtime.presenter?.get(documentID) !== presentation || presentation.closed
+        || presentation.model.translationStatus === 'loading') return false;
     const selection = {};
     presentation.translationLanguageSelection = selection;
     const { cacheKey, markdown } = presentation.model;
@@ -4354,12 +4499,16 @@ async function activateCachedTranslationLanguage(presentation, targetLanguage, s
         || presentation.model.status !== 'ready'
         || String(presentation.model.cacheKey || '') !== documentKey
         || String(presentation.model.markdown || '') !== markdown
-        || presentation.translationLanguageSelection !== selection
-        || !hasCurrentTranslationProfile(cached)
-        || cached.partial
-        || cached.targetLanguage !== targetLanguage) {
-        return false;
+        || presentation.translationLanguageSelection !== selection) return false;
+    if (!hasCurrentTranslationProfile(cached) || cached.targetLanguage !== targetLanguage) {
+        if (!presentation.model.translationPartialLanguages?.includes(targetLanguage)) return false;
+        // A missing progress record must not turn a language switch into a paid full request.
+        runtime.presenter.update(presentation, {
+            translationError: runtimeTranslate('ai.translationReadFailed'),
+        });
+        return true;
     }
+    if (cached.partial && !cached.untranslatedBlockIDs?.length) return false;
     runtime.presenter.update(presentation, documentTranslationChanges(
         cached,
         {
@@ -4367,10 +4516,7 @@ async function activateCachedTranslationLanguage(presentation, targetLanguage, s
             configuredTargetLanguage:
                 presentation.model.translationConfiguredTargetLanguage
                 || getAISettings(Zotero).targetLanguage,
-            translationCachedLanguages:
-                [...new Set([...(presentation.model.translationCachedLanguages || []), targetLanguage])],
-            translationPartialLanguages:
-                (presentation.model.translationPartialLanguages || []).filter(language => language !== targetLanguage),
+            ...cachedLanguageStateAfterTranslation(presentation.model, cached),
         }
     ));
     return true;
@@ -4450,13 +4596,20 @@ function documentTranslationChanges(cached, {
         translationBlocks: cached.blocks,
         translationSourceBlocks: cached.sourceBlocks || [],
         translationFailedBlocks: cached.failedBlocks,
+        translationUntranslatedBlockIDs: cached.untranslatedBlockIDs || [],
+        translationScopeCompleted: 0,
+        translationScopeTotal: 0,
         translationBlockRanges: cached.blockRanges,
-        translationError: partial
-            ? runtimeTranslate('ai.documentTranslationPartial', {
-                failed: cached.failedBlocks.length,
-            })
-            : '',
+        translationError: translationResultWarning(cached),
     };
+}
+
+function translationResultWarning(result) {
+    if (result.cacheWriteFailed) return runtimeTranslate('ai.translationNotSaved');
+    if (result.attemptFailures?.length) {
+        return runtimeTranslate('ai.retryKeptPrevious', { count: result.attemptFailures.length });
+    }
+    return '';
 }
 
 function hasCurrentTranslationProfile(translation) {
@@ -4490,6 +4643,7 @@ function currentTranslationResult(model) {
         blocks: model.translationBlocks,
         sourceBlocks: model.translationSourceBlocks,
         failedBlocks,
+        untranslatedBlockIDs: model.translationUntranslatedBlockIDs || [],
         blockRanges: model.translationBlockRanges,
         translatedMarkdown: model.translatedMarkdown,
         comparisonMarkdown: model.comparisonMarkdown,
@@ -4515,6 +4669,9 @@ function restoreTranslationResult(result, { error = result.error } = {}) {
         translationBlocks: result.blocks,
         translationSourceBlocks: result.sourceBlocks || [],
         translationFailedBlocks: result.failedBlocks,
+        translationUntranslatedBlockIDs: result.untranslatedBlockIDs || [],
+        translationScopeCompleted: 0,
+        translationScopeTotal: 0,
         translationBlockRanges: result.blockRanges,
         translatedMarkdown: result.translatedMarkdown,
         comparisonMarkdown: result.comparisonMarkdown,
@@ -4525,6 +4682,8 @@ function restoreTranslationResult(result, { error = result.error } = {}) {
 }
 
 function localizeTranslationError(error) {
+    if (error?.code === 'AI_INVALID_REQUEST') return runtimeTranslate('ai.scopeUnavailable');
+    if (error?.code === 'AI_INPUT_TOO_LARGE') return runtimeTranslate('ai.translationTooLarge');
     if (error?.code === 'AI_CONFIGURATION_ERROR') {
         return runtimeTranslate('ai.configurationRequired');
     }
@@ -6082,6 +6241,7 @@ async function openExcerptMarkdown(row, { isCurrent, getViewports }) {
 
 function excerptRevealChanges(range) {
     return {
+        restoreReadingMode: null,
         translationView: 'original',
         revealMarkdownOffset: range.markdownFrom,
         revealMarkdownTo: range.markdownTo,
@@ -6128,6 +6288,7 @@ function consumeSelectionRevealChanges(itemID, model) {
     const target = selectionRevealChanges(model, sourceRange);
     if (!target) return {};
     return {
+        restoreReadingMode: null,
         translationView: target.view,
         revealMarkdownOffset: target.offset,
         ...(Number.isSafeInteger(target.to) && target.to > target.offset

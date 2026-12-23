@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
 import { parseHTML } from 'linkedom';
 import { createLocalization } from '../src/i18n/localization.js';
 import {
@@ -952,9 +953,6 @@ test('translates the document and switches between three reading modes', async (
         const failureNavigation = shadow.querySelector(
             '.markdown-translation-failure-navigation'
         );
-        const retranslateDocument = shadow.querySelector(
-            '#mktero-retranslate-document'
-        );
         const failurePosition = shadow.querySelector(
             '.markdown-translation-failure-position'
         );
@@ -999,7 +997,7 @@ test('translates the document and switches between three reading modes', async (
             shadow.querySelector('.markdown-translation-language'),
             null
         );
-        assert.equal(retranslateDocument.hidden, true);
+        assert.equal(view.elements.sectionToggle.hidden, true);
         assert.equal(selector.getAttribute('role'), 'radiogroup');
         assert.equal(originalMode.getAttribute('role'), 'radio');
         assert.equal(originalMode.getAttribute('aria-checked'), 'true');
@@ -1140,7 +1138,7 @@ test('translates the document and switches between three reading modes', async (
             translatedMode.getAttribute('title'),
             'Translation: Simplified Chinese'
         );
-        assert.equal(retranslateDocument.hidden, false);
+        assert.equal(view.elements.sectionToggle.hidden, false);
         assert.equal(originalMode.disabled, false);
         assert.equal(translatedMode.disabled, false);
         assert.equal(compareMode.disabled, false);
@@ -1336,23 +1334,11 @@ test('translates the document and switches between three reading modes', async (
             }]
         );
 
-        assert.equal(
-            shadow.querySelector('#mktero-translation-language-options')
-                .contains(retranslateDocument),
-            true
-        );
-        assert.equal(
-            shadow.querySelector('#mktero-document-action-menu')
-                .contains(retranslateDocument),
-            false
-        );
-        retranslateDocument.click();
         assert.deepEqual(actions, [
             'translate',
             'cancel',
             'translated',
             'compare',
-            'retranslate-all',
         ]);
 
         originalMode.click();
@@ -1614,7 +1600,7 @@ test('chooses translated, incomplete, and new languages from the translated tab'
     }
 });
 
-test('retranslates the document from the end of the translation language menu', () => {
+test('keeps language navigation separate from confirmed document retranslation', async () => {
     const actions = [];
     const model = createModel({
         status: 'ready',
@@ -1641,24 +1627,10 @@ test('retranslates the document from the end of the translation language menu', 
     const { view, shadow } = createView(model);
     const trigger = shadow.querySelector('[data-translation-view="translated"]');
     const menu = shadow.querySelector('#mktero-translation-language-options');
-    const retranslate = shadow.querySelector('#mktero-retranslate-document');
-
     try {
-        assert.equal(
-            shadow.querySelector('#mktero-document-action-menu')
-                .contains(retranslate),
-            false
-        );
         trigger.click();
         assert.equal(menu.hidden, false);
-        // The action closes the menu, after every language.
-        assert.ok(menu.lastElementChild === retranslate);
-        assert.equal(retranslate.hidden, false);
-        assert.equal(retranslate.disabled, false);
-        assert.equal(retranslate.getAttribute('role'), 'menuitem');
-        assert.equal(retranslate.textContent, 'Retranslate document');
-
-        // Arrow keys reach the action even though it has no language.
+        assert.equal(menu.querySelectorAll('[data-translation-retranslate]').length, 0);
         let focused = null;
         for (const option of menu.querySelectorAll(
             '.markdown-translation-language-option'
@@ -1667,28 +1639,29 @@ test('retranslates the document from the end of the translation language menu', 
         }
         const languages = [...menu.querySelectorAll('[data-translation-language]')];
         dispatchKeyboardEvent(languages[0], 'ArrowUp');
-        assert.ok(focused === retranslate);
-        assert.equal(retranslate.getAttribute('tabindex'), '0');
+        assert.ok(focused === languages.at(-1));
+        assert.equal(languages.at(-1).getAttribute('tabindex'), '0');
         assert.equal(languages[0].getAttribute('tabindex'), '-1');
         dispatchKeyboardEvent(languages.at(-1), 'ArrowDown');
-        assert.ok(focused === retranslate);
-        dispatchKeyboardEvent(retranslate, 'ArrowDown');
         assert.ok(focused === languages[0]);
-        dispatchKeyboardEvent(retranslate, 'End');
-        assert.ok(focused === retranslate);
+        dispatchKeyboardEvent(languages[0], 'End');
+        assert.ok(focused === languages.at(-1));
 
-        retranslate.click();
-        assert.deepEqual(actions, ['retranslate-all']);
+        view.elements.sectionToggle.click();
         assert.equal(menu.hidden, true);
+        shadow.querySelector('[data-section-action="document-again"]').click();
+        assert.match(shadow.querySelector('.mktero-confirmation-message').textContent, /Simplified Chinese/);
+        assert.deepEqual(actions, []);
+        shadow.querySelector('[data-confirmation-action="confirm"]').click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(actions, ['retranslate-all']);
 
-        // While translating, cancel takes the action's place.
         view.render({
             ...model,
             translationStatus: 'loading',
             translationRequestedTargetLanguage: 'zh-CN',
         });
         trigger.click();
-        assert.equal(menu.contains(retranslate), false);
         assert.ok(
             menu.lastElementChild
                 === menu.querySelector('#mktero-cancel-translation-language')
@@ -1696,11 +1669,8 @@ test('retranslates the document from the end of the translation language menu', 
 
         view.render(model);
         trigger.click();
-        assert.ok(menu.lastElementChild === retranslate);
-        assert.equal(
-            menu.querySelectorAll('#mktero-retranslate-document').length,
-            1
-        );
+        assert.equal(menu.querySelectorAll('[data-translation-cancel]').length, 0);
+        assert.equal(menu.querySelectorAll('[data-translation-retranslate]').length, 0);
     }
     finally {
         view.destroy();
@@ -2343,6 +2313,7 @@ test('updates Markdown and PDF annotations as one editor document', () => {
         sourceActionRanges: null,
         figureViews: [],
         translationRanges: [],
+        translationPlaceholders: [],
         translationFailures: [],
         translationPairs: [],
         translationView: 'original',
@@ -3498,7 +3469,7 @@ test('groups document actions by purpose and hides groups with nothing in them',
         assert.deepEqual(groups.map(group => group.hidden), [true, false, false]);
         for (const id of [
             '#mktero-citation-graph',
-            '#mktero-retranslate-document',
+            '#mktero-translation-scope',
             '#mktero-translate-document',
             '#mktero-source-peek-toggle',
             '#mktero-export-actions',
@@ -4668,6 +4639,8 @@ test('keeps reading controls in a toolbar above the Markdown body', () => {
                 'mktero-document-search-toggle',
                 'markdown-annotation-tools',
                 'mktero-translate-document',
+                'mktero-translation-scope',
+                'mktero-section-menu',
             ]
         );
         const sourcePeekToggle = shadow.querySelector('#mktero-source-peek-toggle');
@@ -7198,6 +7171,9 @@ test('keeps the saved reading position as the model restore target', () => {
 
     assert.equal(anchors.length, 1);
     assert.equal(model.restoreReadingOffset, anchors[0].offset);
+    editorOptions.onViewportChange(0);
+    assert.equal(anchors.at(-1).offset, 0);
+    assert.equal(model.restoreReadingOffset, 0);
     view.destroy();
 });
 
@@ -13686,4 +13662,701 @@ test('per-PDF settings use reader pickers and a switch with reversible draft cha
     assert.equal(model.value, 'vlm');
     dispatchKeyboardEvent(scope, 'Escape');
     assert.equal(shadow.querySelector('[data-mineru-dialog]'), null);
+});
+
+test('a heading has an independent action in original coordinates', t => {
+    const markdown = '## Intro\n\nHello.\n\n## Method\n\nText.\n\n## End\n\nDone.';
+    const calls = [];
+    const { view, shadow } = createView(createModel({
+        status: 'ready', markdown, cacheKey: 'a'.repeat(64), sourceKind: 'markdown',
+        onTranslateDocument: assert.fail,
+        onTranslateRange: options => calls.push(options),
+    }));
+    t.after(() => view.destroy());
+    const from = markdown.indexOf('## Method');
+    const action = shadow.querySelector('[data-translate-section="' + from + '"]');
+    assert.ok(action);
+    assert.equal(action.closest('.markdown-outline-link'), null);
+    action.click();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].scope.type, 'section');
+    assert.equal(calls[0].scope.from, from);
+    assert.equal(calls[0].scope.to, markdown.indexOf('## End'));
+    assert.equal(calls[0].scope.sourceMarkdown, markdown);
+    assert.equal(calls[0].translationView, 'compare');
+    assert.equal(view.translationSourceOffset(), from);
+    view.syncActiveNavigation(markdown.indexOf('Text.'));
+    action.click();
+    assert.equal(view.translationSourceOffset(), markdown.indexOf('Text.'));
+});
+
+test('a section that has not been requested is source text, not a failed translation', async () => {
+    const { createVisibleTranslationPairs } = await import('../src/ui/markdown-window.js');
+    const model = {
+        markdown: 'One.', translationBlocks: [{ id: 'a', markdown: 'One.' }],
+        translationUntranslatedBlockIDs: ['a'], translationFailedBlocks: [],
+        translationBlockRanges: [{ id: 'a', sourceFrom: 0, sourceTo: 4, translatedFrom: 0, translatedTo: 4 }],
+    };
+    const [pair] = createVisibleTranslationPairs(model, true, false);
+    assert.equal(pair.sourceFallback, true);
+    assert.equal(pair.alignmentUnits, undefined);
+});
+
+function completedPaper(changes = {}) {
+    const markdown = changes.markdown ?? 'Publisher.\n\n## Method\n\nText.\n\n### Data\n\nMore.\n\n## Results\n\nEnd.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const translations = blocks.map(block => ({
+        id: block.id,
+        markdown: block.requestMarkdown.replace('Publisher.', '出版信息。'),
+    }));
+    const views = createDocumentTranslationViews(markdown, blocks, translations);
+    return createModel({
+        ...views, status: 'ready', sourceKind: 'markdown', markdown, cacheKey: 'b'.repeat(64),
+        translationStatus: 'ready', translationView: 'compare', translationTargetLanguage: 'zh-CN',
+        translationBlocks: translations, translationBlockRanges: views.blockRanges,
+        translationTotalBlocks: blocks.length, translationCompletedBlocks: blocks.length,
+        translationFailedBlocks: [], translationUntranslatedBlockIDs: [],
+        onTranslateDocument: assert.fail, onTranslateRange: assert.fail,
+        onSetTranslationView() {}, onSelectTranslationLanguage() {}, ...changes,
+    });
+}
+
+test('completed toolbar stays identical before and inside the first section', t => {
+    const model = completedPaper();
+    const { view } = createView(model, {}, {
+        localization: createLocalization({ zoteroLocale: 'zh-CN' }),
+    });
+    t.after(() => view.destroy());
+    const { sectionToggle, sectionMenu } = view.elements;
+    view.editor.measureReadingWindow = () => ({ visible: { from: 0, to: 10 } });
+    for (const translationView of ['compare', 'original', 'translated']) {
+        view.render({ ...model, translationView });
+        for (const offset of [0, view.outlineHeadingItems()[0].offset]) {
+            view.syncActiveNavigation(offset);
+            sectionToggle.click();
+            assert.equal(sectionToggle.hidden, false);
+            assert.equal(sectionMenu.hidden, false);
+            assert.match(sectionMenu.textContent, /全文已翻译 · 简体中文/);
+            const actions = [...sectionMenu.querySelectorAll('[data-section-action]')];
+            assert.deepEqual(actions.map(button => button.dataset.sectionAction), ['document-again']);
+            dispatchKeyboardEvent(actions[0], 'Home');
+            assert.equal(actions[0].getAttribute('tabindex'), '0');
+            view.closeSectionMenu();
+        }
+    }
+});
+
+test('a heading covering the whole paper only offers to show its translation', t => {
+    const { view, shadow } = createView(completedPaper({ markdown: '# Paper\n\n## Methods\n\nText.' }));
+    t.after(() => view.destroy());
+    shadow.querySelector('[data-translate-section="0"]').click();
+    const { sectionMenu } = view.elements;
+    assert.equal(sectionMenu.hidden, false);
+    assert.equal(sectionMenu.querySelector('.markdown-section-summary').textContent, 'Paper');
+    const actions = [...sectionMenu.querySelectorAll('[data-section-action]')];
+    assert.deepEqual(actions.map(button => button.dataset.sectionAction), ['show']);
+});
+
+test('follow stops on the last completed batch without cancelling it', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const done = completedPaper({ onCancelDocumentTranslation: assert.fail });
+    const partial = {
+        ...done, translationStatus: 'partial',
+        translationCompletedBlocks: done.translationTotalBlocks - 1,
+        translationUntranslatedBlockIDs: [done.translationBlocks.at(-1).id],
+        async onTranslateRange() {
+            await Promise.resolve();
+            view.render(done);
+        },
+    };
+    const { view } = createView(partial);
+    t.after(() => view.destroy());
+    view.editor.measureReadingWindow = () => ({ visible: { from: 0, to: done.comparisonMarkdown.length } });
+    view.handleTabSelection(true);
+    const { sectionToggle, sectionMenu } = view.elements;
+    sectionToggle.click();
+    assert.match(sectionMenu.textContent, /Document 6\/7 blocks translated/);
+    sectionMenu.querySelector('[data-section-action="follow"]').click();
+    assert.equal(sectionToggle.classList.contains('is-following'), true);
+    t.mock.timers.tick(600);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sectionToggle.classList.contains('is-following'), false);
+    assert.equal(sectionToggle.hidden, false);
+    sectionToggle.click();
+    assert.equal(sectionMenu.querySelectorAll('[data-section-action="follow"]').length, 0);
+});
+
+test('retranslation requires a current, confirmed document or section', async t => {
+    const calls = [];
+    const model = completedPaper({
+        onTranslateDocument: options => calls.push(options),
+        onTranslateRange: options => calls.push(options),
+    });
+    const { view, shadow } = createView(model);
+    t.after(() => view.destroy());
+    const choose = action => shadow.querySelector('[data-section-action="' + action + '"]').click();
+    const answer = async action => {
+        shadow.querySelector('[data-confirmation-action="' + action + '"]').click();
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    assert.equal(shadow.querySelectorAll('[data-translation-retranslate]').length, 0);
+    view.elements.sectionToggle.click();
+    choose('document-again');
+    assert.equal(calls.length, 0);
+    await answer('cancel');
+    assert.equal(calls.length, 0);
+    const start = model.markdown.indexOf('## Method');
+    shadow.querySelector('[data-translate-section="' + start + '"]').click();
+    choose('again');
+    assert.match(shadow.querySelector('.mktero-confirmation-dialog').textContent, /Method.*subsections/);
+    await answer('confirm');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].scope.from, start);
+    assert.equal(calls[0].scope.to, model.markdown.indexOf('## Results'));
+    assert.equal(calls[0].forceRetranslate, true);
+    view.elements.sectionToggle.click();
+    choose('document-again');
+    view.render({ ...model, translationTargetLanguage: 'ja-JP' });
+    await answer('confirm');
+    assert.equal(calls.length, 1);
+});
+
+test('saves a changed mode without scrolling at the document start', () => {
+    const writes = [];
+    const model = completedPaper({
+        onReadingPositionChange: (anchor, details) => writes.push({ anchor, details }),
+    });
+    const { view } = createView(model);
+    view.syncActiveNavigation(0);
+    view.flushPersistedReadingPosition();
+    assert.equal(writes.at(-1)?.details?.readingMode?.view, 'compare');
+    view.render({ ...model, translationView: 'original' });
+    view.destroy();
+    assert.equal(writes.at(-1).anchor.offset, 0);
+    assert.equal(writes.at(-1).details.positionChanged, false);
+    assert.deepEqual(writes.at(-1).details.readingMode, { view: 'original', targetLanguage: 'zh-CN' });
+});
+
+test('a temporary source reveal survives refresh without changing the preferred reading mode', t => {
+    const writes = [];
+    const model = completedPaper({
+        translationView: 'translated',
+        onReadingPositionChange: (anchor, details) => writes.push({ anchor, details }),
+        onSetTranslationView(next) {
+            model.translationView = next;
+            view.render(model);
+        },
+    });
+    const { view, shadow } = createView(model);
+    t.after(() => view.destroy());
+    const offset = model.markdown.indexOf('Text.');
+    model.revealMarkdownOffset = offset;
+    model.onSetTranslationView('original');
+    model.annotationOverlay = { matched: [], unmatched: [] };
+    view.render(model);
+    view.flushPersistedReadingPosition();
+    assert.equal(writes.at(-1).anchor.offset, offset);
+    assert.equal(writes.at(-1).details.readingMode.view, 'translated');
+    shadow.querySelector('[data-translation-view="original"]').click();
+    view.flushPersistedReadingPosition();
+    assert.equal(writes.at(-1).details.readingMode.view, 'original');
+    assert.equal(writes.at(-1).details.positionChanged, false);
+});
+
+test('maps the saved source passage into the requested view on reopen', t => {
+    const model = completedPaper();
+    const sourceOffset = model.markdown.indexOf('## Results');
+    const range = model.translationBlockRanges.find(block => block.sourceFrom === sourceOffset);
+    for (const [translationView, expected] of [
+        ['compare', range.comparisonSourceFrom], ['translated', range.translatedFrom],
+    ]) {
+        const writes = [];
+        const { view } = createView({
+            ...model, translationView, restoreReadingOffset: sourceOffset,
+            onReadingPositionChange: anchor => writes.push(anchor),
+        });
+        t.after(() => view.destroy());
+        assert.notEqual(expected, sourceOffset);
+        assert.equal(view.editor.scrolledOffsets.at(-1), expected);
+        assert.equal(view.translationSourceOffset(), sourceOffset);
+        view.flushPersistedReadingPosition();
+        assert.deepEqual(writes, [], 'restoring an unchanged passage must not overwrite another window');
+    }
+});
+
+test('toolbar scope and completed section menu use original offsets in a translated view', async t => {
+    const markdown = '## First\n\nHello.\n\n## Second\n\nNext.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const translations = blocks.map(block => ({
+        id: block.id, markdown: block.requestMarkdown.replace('First', '第一节').replace('Hello.', '好。'),
+    }));
+    const views = createDocumentTranslationViews(markdown, blocks, translations);
+    const calls = [];
+    const model = createModel({
+        ...views, status: 'ready', markdown, cacheKey: 'b'.repeat(64), sourceKind: 'markdown',
+        translationStatus: 'partial', translationView: 'translated', translationTargetLanguage: 'zh-CN',
+        translationCompletedBlocks: 2, translationTotalBlocks: 4, translationBlocks: translations,
+        translationBlockRanges: views.blockRanges, translationUntranslatedBlockIDs: blocks.slice(2).map(b => b.id),
+        translationFailedBlocks: [], translationSettingsIdentity: 'saved',
+        onTranslateDocument: assert.fail, onTranslateRange: options => calls.push(options),
+    });
+    const { view, shadow } = createView(model);
+    t.after(() => view.destroy());
+    assert.equal(view.elements.translationFailureNavigation.hidden, true);
+    assert.equal(view.elements.translationContext.hidden, true);
+    assert.match(view.elements.sectionToggle.title, /Document 2\/4 blocks translated/);
+    assert.equal(view.elements.sectionToggle.getAttribute('aria-description'), 'Document 2/4 blocks translated');
+    const start = markdown.indexOf('## Second');
+    const action = shadow.querySelector('[data-translate-section="' + start + '"]');
+    action.previousElementSibling.click();
+    assert.equal(calls.length, 0);
+    view.elements.sectionToggle.click();
+    const current = shadow.querySelector('[data-section-action="translate"]');
+    assert.equal(current.textContent, 'Translate this section · 2 blocks left');
+    assert.equal(current.getAttribute('title'), 'Second');
+    current.click();
+    assert.equal(calls[0].scope.from, start);
+    assert.equal(calls[0].translationView, 'translated');
+    shadow.querySelector('[data-translate-section="0"]').click();
+    const again = shadow.querySelector('[data-section-action="again"]');
+    assert.equal(again.getAttribute('title'), 'First');
+    again.click();
+    assert.equal(calls.length, 1);
+    shadow.querySelector('[data-confirmation-action="confirm"]').click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls[1].scope.to, start);
+    assert.equal(calls[1].forceRetranslate, true);
+    view.editor.measureReadingWindow = () => null;
+    view.render({
+        ...model, translationCachedLanguages: ['ja-JP'],
+        translationUntranslatedBlockIDs: [], translationFailedBlocks: [{ id: blocks.at(-1).id }],
+    });
+    assert.equal(view.elements.translateDocument.hidden, true);
+    view.elements.sectionToggle.click();
+    assert.equal(shadow.querySelector('[data-section-action="document"]').textContent, 'Retry incomplete translation');
+    assert.equal(shadow.querySelectorAll('[data-section-action="follow"]').length, 0);
+    assert.equal(shadow.querySelectorAll('[data-section-action="document-again"]').length, 0);
+    view.render({ ...model, translationStatus: 'loading', translationScopeCompleted: 1, translationScopeTotal: 2 });
+    assert.match(view.elements.translationStatus.textContent, /Section 1\/2/);
+    assert.match(view.elements.translateDocument.title, /Section 1\/2/);
+    assert.match(view.elements.translationProgress.getAttribute('aria-valuetext'), /Section 1\/2/);
+    assert.equal(shadow.querySelector('[data-translate-section="0"]').disabled, true);
+});
+
+test('translation completion floats once per request and clears with the reader', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const model = createModel({
+        status: 'ready', markdown: '# Paper\n\nText.', cacheKey: 'b'.repeat(64),
+        translationStatus: 'ready', translationView: 'original', translationTargetLanguage: 'zh-CN',
+        translationCompletedBlocks: 2, translationTotalBlocks: 2, translationBlocks: [],
+        onTranslateDocument: assert.fail, onTranslateRange: assert.fail,
+    });
+    const { view, shadow } = createView(model, {}, {
+        localization: createLocalization({ zoteroLocale: 'zh-CN' }),
+    });
+    t.after(() => view.destroy());
+    const toast = shadow.querySelector('.markdown-translation-toast');
+    assert.ok(shadow.querySelector('.markdown-reading-layout').contains(toast));
+    assert.equal(toast.getAttribute('role'), 'status');
+    assert.equal(toast.hidden, true, 'a restored translation is silent');
+    assert.equal(view.elements.translationContext.hidden, true);
+    view.showTranslationCompletion();
+    assert.equal(toast.hidden, false);
+    assert.equal(toast.textContent, '全文翻译完成');
+    t.mock.timers.tick(2_000);
+    view.render({ ...model, translationView: 'compare' });
+    t.mock.timers.tick(500);
+    assert.equal(toast.hidden, true, 'rendering does not restart the timer');
+    view.render(model);
+    assert.equal(toast.hidden, true);
+    assert.match(view.elements.sectionToggle.title, /全文已译 2\/2 块/);
+    view.showTranslationCompletion();
+    view.render({ ...model, translationStatus: 'loading' });
+    assert.equal(toast.hidden, true, 'the next request clears the last result');
+    view.render(model);
+    view.showTranslationCompletion();
+    view.destroy();
+    assert.equal(toast.hidden, true);
+});
+
+test('verified batches anchor the first bilingual view and wait for selection through completion', async t => {
+    const markdown = 'One.\n\nTwo.\n\nThree.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const model = createModel({
+        status: 'ready', sourceKind: 'markdown', cacheKey: 'b'.repeat(64), markdown,
+        translationStatus: 'loading', translationView: 'original',
+        translationRequestedTargetLanguage: 'zh-CN', translationTotalBlocks: 3,
+        onTranslateDocument: assert.fail, onCancelDocumentTranslation() {},
+    });
+    const snapshots = count => {
+        const translations = blocks.map((block, i) => ({
+            id: block.id, markdown: i < count ? ['一。', '二。', '三。'][i] : block.requestMarkdown,
+        }));
+        const views = createDocumentTranslationViews(markdown, blocks, translations);
+        return {
+            ...model, ...views, translationStatus: count === 3 ? 'ready' : 'loading',
+            translationView: 'compare', translationTargetLanguage: 'zh-CN',
+            translationBlocks: translations, translationBlockRanges: views.blockRanges,
+            translationCompletedBlocks: count, translationFailedBlocks: [],
+            translationUntranslatedBlockIDs: blocks.slice(count).map(block => block.id),
+        };
+    };
+    let reading = false;
+    let events;
+    const scrolls = [];
+    const documents = [];
+    const { shadow, view } = createView(model, {}, {
+        editorFactory(options) {
+            events = options;
+            const editor = createTestInlineEditor(options);
+            editor.hasReadingSelection = () => reading;
+            editor.readingViewportAnchor = () => ({ viewportOffset: -17 });
+            editor.scrollToOffset = (...args) => scrolls.push(args);
+            editor.setDocument = value => documents.push(value.markdown);
+            return editor;
+        },
+    });
+    t.after(() => view.destroy());
+    const offset = markdown.indexOf('Three.') + 2;
+    events.onViewportChange(offset);
+    const first = snapshots(1);
+    view.render(first);
+    assert.equal(shadow.querySelector('[data-translation-view="compare"]').disabled, false);
+    assert.equal(view.elements.translationFailureNavigation.hidden, true);
+    assert.equal(view.elements.translateDocument.hidden, false);
+    assert.deepEqual(scrolls, [[first.blockRanges[2].comparisonSourceFrom + 2, { viewportOffset: -17 }]]);
+    assert.equal(view.translationSourceOffset(), offset);
+    view.render({ ...first, translationProgress: 60 });
+    assert.deepEqual(documents, [markdown, first.comparisonMarkdown]);
+    reading = true;
+    view.render(snapshots(2));
+    const final = snapshots(3);
+    view.render(final);
+    events.onReadingSelectionChange();
+    await Promise.resolve();
+    assert.deepEqual(documents, [markdown, first.comparisonMarkdown]);
+    reading = false;
+    events.onReadingSelectionChange();
+    await Promise.resolve();
+    assert.deepEqual(documents, [markdown, first.comparisonMarkdown, final.comparisonMarkdown]);
+    assert.deepEqual(scrolls.at(-1), [final.blockRanges[2].comparisonSourceFrom + 2, { viewportOffset: -17 }]);
+    assert.equal(view.translationSourceOffset(), offset);
+});
+
+test('a follow snapshot anchors the paragraph below a status row in the translated view', t => {
+    const markdown = 'Publisher.\n\nAbove.\n\nReading here.';
+    const article = completedPaper({ markdown, translationView: 'translated' });
+    const [first, above, current] = article.translationBlocks;
+    const model = {
+        ...article, translationStatus: 'partial', translationCompletedBlocks: 1,
+        translationUntranslatedBlockIDs: [above.id, current.id],
+    };
+    const paragraph = model.translatedMarkdown.indexOf('Reading here.');
+    const scrolls = [];
+    let reportViewport;
+    const { view, shadow } = createView(model, {}, {
+        editorFactory(options) {
+            reportViewport = options.onViewportChange;
+            return {
+                ...createTestInlineEditor(options),
+                measureReadingWindow: () => null,
+                readingViewportAnchor: offset => ({ viewportOffset: offset === paragraph ? 61 : 29 }),
+                scrollToOffset: (...args) => scrolls.push(args),
+            };
+        },
+    });
+    t.after(() => view.destroy());
+    view.elements.sectionToggle.click();
+    shadow.querySelector('[data-section-action="follow"]').click();
+    reportViewport(paragraph - 1);
+    const translations = [first, { ...above, markdown: '上一段。' }, current];
+    const views = createDocumentTranslationViews(markdown, collectMarkdownTranslationBlocks(markdown), translations);
+    view.render({
+        ...model, ...views, translationBlocks: translations, translationBlockRanges: views.blockRanges,
+        translationStatus: 'loading', translationCompletedBlocks: 2, translationUntranslatedBlockIDs: [current.id],
+    });
+    assert.deepEqual(scrolls.at(-1), [views.translatedMarkdown.indexOf('Reading here.'), { viewportOffset: 61 }]);
+});
+
+test('following a reader requires opt-in, a foreground tab and a deliberate reading movement', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+    const markdown = 'First.\n\nSecond.\n\nThird.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const calls = [];
+    let starts = 0;
+    const model = createModel({
+        status: 'ready', markdown, cacheKey: 'c'.repeat(64), sourceKind: 'markdown',
+        translationConfiguredTargetLanguage: 'zh-CN', onTranslateDocument: assert.fail,
+        onTranslateRange: options => calls.push(options), onFollowReading: () => starts++,
+    });
+    const { view, shadow, document } = createView(model);
+    t.after(() => view.destroy());
+    const win = document.defaultView;
+    const scroller = shadow.querySelector('.cm-scroller');
+    const scroll = top => {
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new win.Event('scroll'));
+    };
+    const menu = () => {
+        view.elements.sectionToggle.click();
+        return shadow.querySelector('[role="menuitemcheckbox"][data-section-action="follow"]');
+    };
+    view.handleTabSelection(true);
+    let position = 0;
+    view.editor.measureReadingWindow = () => ({ visible: blocks[position] });
+    view.render();
+    scroller.dispatchEvent(new win.Event('wheel'));
+    scroll(10);
+    t.mock.timers.tick(800);
+    assert.equal(calls.length, 0);
+    const { sectionToggle, translateDocument } = view.elements;
+    assert.equal(translateDocument.hidden, true);
+    assert.equal(sectionToggle.hidden, false);
+    assert.equal(sectionToggle.querySelectorAll('svg').length, 2);
+    const toggle = menu();
+    assert.equal(toggle.getAttribute('aria-checked'), 'false');
+    assert.equal(toggle.textContent, 'Translate as I read');
+    assert.match(toggle.getAttribute('title'), /nearby.*AI provider/);
+    assert.equal(toggle.getAttribute('aria-description'), toggle.getAttribute('title'));
+    assert.equal(shadow.querySelector('[data-section-action="document"]').textContent, 'Translate document');
+    toggle.click();
+    t.mock.timers.tick(599);
+    position = 1;
+    scroller.dispatchEvent(new win.Event('wheel'));
+    scroll(20);
+    t.mock.timers.tick(599);
+    assert.equal(calls.length, 0);
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].scope.type, 'viewport');
+    assert.deepEqual(calls[0].scope.blockIDs, [blocks[1].id]);
+    assert.equal(calls[0].translationView, 'compare');
+    assert.equal(calls[0].targetLanguage, 'zh-CN');
+    position = 2;
+    scroll(30);
+    t.mock.timers.tick(800);
+    assert.equal(calls.length, 1, 'restoring the anchor cannot request a translation');
+    view.handleTabSelection(false);
+    scroller.dispatchEvent(new win.Event('wheel'));
+    scroll(40);
+    t.mock.timers.tick(800);
+    view.handleTabSelection(true);
+    win.dispatchEvent(new win.Event('blur'));
+    t.mock.timers.tick(800);
+    assert.equal(calls.length, 1);
+    win.dispatchEvent(new win.Event('focus'));
+    t.mock.timers.tick(600);
+    assert.equal(calls.length, 2);
+    assert.equal(starts, 1);
+    const enabled = menu();
+    assert.equal(enabled.getAttribute('aria-checked'), 'true');
+    enabled.querySelector('.markdown-section-follow-check')
+        .dispatchEvent(new win.Event('click', { bubbles: true }));
+    scroller.dispatchEvent(new win.Event('wheel'));
+    scroll(50);
+    t.mock.timers.tick(800);
+    assert.equal(calls.length, 2);
+});
+
+function openFollowReader(t, model, measureReadingWindow) {
+    const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    const view = createMarkdownTabView({
+        document, model, stylesheetText: MARKDOWN_STYLES,
+        localization: createLocalization({ zoteroLocale: 'zh-CN' }),
+    });
+    t.after(() => {
+        view.destroy();
+        dom.window.close();
+    });
+    document.body.appendChild(view.root);
+    view.render(model);
+    view.editor.measureReadingWindow = measureReadingWindow;
+    view.handleTabSelection(true);
+    dom.window.dispatchEvent(new dom.window.Event('focus'));
+    const shadow = view.host.shadowRoot;
+    shadow.querySelector('#mktero-translation-scope').click();
+    shadow.querySelector('[data-section-action="follow"]').click();
+    const rows = () => [...shadow.querySelectorAll('.cm-content .cm-mktero-translation-pending')];
+    return { view, shadow, document, rows };
+}
+
+test('follow feedback distinguishes visible work from a new passage waiting behind it', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+    const markdown = 'First.\n\nSecond.\n\nThird.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    let visible = blocks[0];
+    const calls = [];
+    const model = createModel({
+        status: 'ready', markdown, cacheKey: 'b'.repeat(64), sourceKind: 'markdown',
+        translationConfiguredTargetLanguage: 'zh-CN', onTranslateDocument: assert.fail,
+        onTranslateRange(request) {
+            const task = Promise.withResolvers();
+            calls.push(task);
+            request.onViewportStart(request.scope.blockIDs);
+            return task.promise;
+        },
+    });
+    const { view, shadow, document, rows } = openFollowReader(t, model, () => ({ visible, below: blocks[1] }));
+    const scroller = shadow.querySelector('.cm-scroller');
+    const status = () => rows().map(row => [row.previousElementSibling.textContent, row.textContent]);
+    const scrollTo = block => {
+        visible = block;
+        scroller.dispatchEvent(new document.defaultView.Event('wheel'));
+        scroller.scrollTop = block.from;
+        scroller.dispatchEvent(new document.defaultView.Event('scroll'));
+    };
+    t.mock.timers.tick(599);
+    assert.deepEqual(status(), []);
+    t.mock.timers.tick(1);
+    const started = [['First.', '正在翻译…'], ['Second.', '正在翻译…']];
+    assert.deepEqual(status(), started);
+    scrollTo(blocks[2]);
+    assert.deepEqual(status(), started);
+    t.mock.timers.tick(600);
+    assert.deepEqual(status(), [...started, ['Third.', '等待翻译']]);
+    assert.ok(rows()[2].querySelector('.lucide-clock'));
+    assert.equal(calls.length, 1);
+    scrollTo(blocks[1]);
+    assert.deepEqual(status(), started);
+    t.mock.timers.tick(600);
+    assert.deepEqual(status(), started, 'a prefetched passage is already in flight');
+    scrollTo(blocks[2]);
+    t.mock.timers.tick(600);
+    calls[0].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(status(), [['Third.', '等待翻译']], 'only the queued passage remains during handoff');
+    t.mock.timers.tick(600);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(status().at(-1), ['Third.', '正在翻译…']);
+    view.handleTabSelection(false);
+    assert.deepEqual(status(), []);
+    calls[1].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(status(), []);
+});
+
+test('a visible translation replaces only its placeholder while nearby work continues', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const tail = Promise.withResolvers();
+    const article = completedPaper({ markdown: 'Publisher.\n\nSecond.\n\nThird.' });
+    const [, second, third] = article.translationBlocks;
+    const model = {
+        ...article, translationStatus: 'partial', translationCompletedBlocks: 1,
+        translationUntranslatedBlockIDs: [second.id, third.id],
+        onTranslateRange(request) {
+            request.onViewportStart(request.scope.blockIDs);
+            return tail.promise;
+        },
+    };
+    const ranges = model.translationBlockRanges.map(block => ({
+        from: block.comparisonSourceFrom, to: block.comparisonSourceTo,
+    }));
+    const { view, shadow, rows } = openFollowReader(t, model, () => ({ visible: ranges[1], below: ranges[2] }));
+    t.mock.timers.tick(600);
+    const sources = () => rows().map(row => row.previousElementSibling.textContent);
+    assert.deepEqual(sources(), ['Second.', 'Third.']);
+    const translations = [article.translationBlocks[0], { ...second, markdown: '第二段。' }, third];
+    const views = createDocumentTranslationViews(article.markdown,
+        collectMarkdownTranslationBlocks(article.markdown), translations);
+    view.render({
+        ...model, ...views, translationBlocks: translations, translationBlockRanges: views.blockRanges,
+        translationStatus: 'loading', translationCompletedBlocks: 2,
+        translationUntranslatedBlockIDs: [third.id],
+    });
+    assert.deepEqual(sources(), ['Third.']);
+    assert.deepEqual([...shadow.querySelectorAll('.cm-mktero-translation-line')].map(el => el.textContent),
+        ['出版信息。', '第二段。']);
+    tail.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(rows().length, 0);
+});
+
+test('a limited follow request keeps later visible blocks queued across batches', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const markdown = 'First.\n\n- List entry\n- Second entry\n\n| Column |\n| --- |\n| Table entry |';
+    const article = completedPaper({ markdown });
+    const [first, list, table] = article.translationBlocks;
+    const initial = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    const model = {
+        ...article, translationStatus: 'partial', translationCompletedBlocks: 0,
+        translationUntranslatedBlockIDs: [first.id, list.id, table.id],
+        onTranslateRange(request) {
+            if (request.scope.blockIDs.includes(first.id)) {
+                request.onViewportStart([first.id, list.id]);
+                return initial.promise;
+            }
+            request.onViewportStart([table.id]);
+            return next.promise;
+        },
+    };
+    const { view, rows } = openFollowReader(t, model, () => ({ visible: { from: 0, to: markdown.length } }));
+    t.mock.timers.tick(600);
+    assert.deepEqual(rows().map(row => row.textContent), ['正在翻译…', '正在翻译…', '等待翻译']);
+    assert.match(rows()[1].previousElementSibling.textContent, /Second entry/);
+    assert.match(rows()[2].previousElementSibling.textContent, /Table entry/);
+    view.render({ ...model, translationCompletedBlocks: 2, translationUntranslatedBlockIDs: [table.id] });
+    initial.resolve({ untranslatedBlockIDs: [table.id] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(rows().map(row => row.textContent), ['等待翻译']);
+    t.mock.timers.tick(600);
+    assert.deepEqual(rows().map(row => row.textContent), ['正在翻译…']);
+    next.resolve({ failedBlocks: [{ id: table.id }] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(rows().length, 0);
+});
+
+test('a reading dialog pauses follow requests and an invalid batch stops them', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const markdown = 'First.\n\nSecond.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    let calls = 0;
+    const model = createModel({
+        status: 'ready', markdown, cacheKey: 'e'.repeat(64), sourceKind: 'markdown',
+        onTranslateDocument: assert.fail,
+        onTranslateRange() {
+            calls++;
+            return { failedBlocks: [{ id: blocks[0].id }], untranslatedBlockIDs: [blocks[1].id], completedBlocks: 0 };
+        },
+    });
+    const { view, shadow } = createView(model, {}, { editorFactory: options => ({
+        ...createTestInlineEditor(options),
+        measureReadingWindow: () => ({ visible: { from: 0, to: markdown.length } }),
+    }) });
+    t.after(() => view.destroy());
+    view.handleTabSelection(true);
+    view.elements.sectionToggle.click();
+    shadow.querySelector('[data-section-action="follow"]').click();
+    view.openShortcutsPanel();
+    t.mock.timers.tick(600);
+    assert.equal(calls, 0);
+    view.closeShortcutsPanel();
+    await Promise.resolve();
+    t.mock.timers.tick(600);
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(600);
+    assert.equal(calls, 1);
+    view.elements.sectionToggle.click();
+    assert.equal(shadow.querySelector('[data-section-action="follow"]').getAttribute('aria-checked'), 'false');
+});
+
+test('a long paper without headings still offers local as-you-read translation', t => {
+    const markdown = Array.from({ length: 2001 }, (_, index) => 'Paragraph ' + index + '.').join('\n\n');
+    const model = createModel({
+        status: 'ready', markdown, cacheKey: 'b'.repeat(64), sourceKind: 'markdown',
+        onTranslateDocument: assert.fail, onTranslateRange: assert.fail,
+    });
+    const { view, shadow } = createView(model, {}, { editorFactory: options => ({
+        ...createTestInlineEditor(options), measureReadingWindow: () => null,
+    }) });
+    t.after(() => view.destroy());
+    assert.match(view.elements.translationStatus.textContent, /saved locally/);
+    assert.equal(view.elements.translateDocument.hidden, true);
+    view.elements.sectionToggle.click();
+    assert.ok(shadow.querySelector('[data-section-action="follow"]'));
+    assert.equal(shadow.querySelector('[data-section-action="document"]'), null);
 });

@@ -29,6 +29,7 @@ import {
     isReplaceableAIApiBase,
     isSupportedAITargetLanguage,
     normalizeAIBaseURL,
+    observeAIProviderSettings,
     observeAITargetLanguage,
     validateAISettings,
     aiRequestTimeoutMsFromSeconds,
@@ -673,3 +674,20 @@ function createAIPrefsZotero(initial = {}) {
         },
     };
 }
+
+test('provider observers clean up after partial registration and a failed removal', () => {
+    const active = new Set();
+    const Prefs = {
+        registerObserver(key) {
+            if (key === AI_MODEL_PREF) throw new Error('unavailable');
+            active.add(key);
+            return key;
+        },
+        unregisterObserver(key) {
+            active.delete(key);
+            if (key === AI_PROVIDER_PREF) throw new Error('already removed');
+        },
+    };
+    assert.throws(() => observeAIProviderSettings({ Prefs }, assert.fail), /unavailable/);
+    assert.equal(active.size, 0);
+});

@@ -25,9 +25,9 @@ and parser profile.
 > sends the complete PDF to the Mktero service for your account. Sign in from
 > `Settings -> Mktero`; no separate OCR key is required. If you choose
 > [MinerU](https://mineru.net/) or [Mistral OCR 4.1](https://docs.mistral.ai/models/ocr-4-1),
-> the PDF goes there instead and is not sent to Mktero. Optional full-document AI
-> translation sends protected Markdown with sentence IDs to your configured AI
-> provider, not to the Mktero translation service. Read
+> the PDF goes there instead and is not sent to Mktero. Optional section, document and
+> as-you-read translation sends protected Markdown with sentence IDs directly to the AI
+> provider you configure. Read
 > [Privacy and data handling](./docs/privacy.md) before processing sensitive documents.
 
 ![Mktero converting, reading, and annotating an academic PDF in Zotero](./docs/assets/mktero-demo.gif)
@@ -58,7 +58,9 @@ and parser profile.
 - Open Zotero's native sidebar for the current paper. It shares the right side with Mktero's `Notes`: opening the sidebar temporarily hides Notes, closing it restores your previous Notes choice, and explicitly opening Notes closes the sidebar. The native notes panel currently browses notes at library level; use Mktero's `Notes` for paper-specific note work. Third-party features that require a real Zotero Reader or a PDF selection do not automatically work in Mktero. [Side panels](./docs/annotations.md#side-panels-and-saved-layout)
 - Annotate text and formulas in figure captions. Selecting a translated caption in Translation or Bilingual lets you review and annotate its original. Saved annotations appear on matching caption text in Translation and on the original caption in Bilingual. Mktero can pair a saved translation with the whole caption when the protected figure label and image path match. Annotations can match Chinese text that wraps across lines on a PDF page. Cross-page selections can omit repeated, visually separate notices at page edges. Reopened PDF annotations also handle line-end hyphens in split and compound words. [Selection and matching](./docs/annotations.md#selection-text-and-matching)
 - Correct paragraphs, headings, and GFM table cells while preserving the immutable OCR result. Double-click selects words by default while reading. Turn on `Double-click to correct while reading` in Mktero settings to edit with that gesture. [Corrections](./docs/annotations.md#correct-recognition-errors)
-- Translate an article or a selection with your configured AI provider. Both the selection translation and its matching-original popup typeset inline and display equations. Inline formulas in translated figure captions render in both `Translation` and `Bilingual`. In `Translation` and on the translated side of `Bilingual`, the popup shows the matching source sentences or sentence groups. You can copy this original text or choose `Go to original` to read it in context. `Return to translation` restores your previous view, reading position, and selection. These reading actions need no network request or retranslation. When the translation rules change, choose `Translate document` to generate a new translation. Your provider may charge for retranslation. [AI translation](./docs/reading.md#translate-with-ai)
+- Hover over the translation icon in the toolbar to see how many blocks are translated. Click the icon or its arrow to open the menu. Choose `Translate document` for the whole paper or turn on `Translate as I read` to translate visible and a few nearby passages when you pause. Each passage shows its status below the original in bilingual view or above it in translated view. This option starts off in each tab. Your AI provider may charge for these requests.
+- After a full translation, the menu shows the language and `Retranslate document…`. To retranslate a section, choose `Translated` beside its heading. Confirm the scope before starting. Reopening the paper restores your reading position, view and language when the matching translation is available.
+- Translate a section from the outline, an entire article, or selected text with your AI provider. A section includes its subsections. Read each batch as it finishes. If you cancel, reopen the paper to continue from the last saved batch. `Finish document translation` skips blocks already translated with the same settings. Both the selection translation and its matching-original popup typeset inline and display equations. Inline formulas in translated figure captions render in both `Translation` and `Bilingual`. In `Translation` and on the translated side of `Bilingual`, the popup shows the matching source sentences or sentence groups. You can copy this original text or choose `Go to original` to read it in context. `Return to translation` restores your previous view, reading position, and selection. These reading actions need no network request or retranslation. When the translation rules change, choose `Translate document` to generate a new translation. Your provider may charge for retranslation. [AI translation](./docs/reading.md#translate-with-ai)
 
 ### Library and export
 
@@ -122,7 +124,7 @@ The [workflow index](./docs/workflows.md) links to each task.
   upload the PDF; an explicit reparse may also upload it. Import failure, corruption,
   read errors, or cancellation do not trigger conversion.
 - Credentials, cached Markdown and figures, raw MinerU results without the PDF,
-  corrections, translations and their sentence mappings, reading positions, local annotations pending PDF sync,
+  corrections, translations and their sentence mappings, each paper's reading position, view and translation language, local annotations pending PDF sync,
   and annotation keys for grouped selections stay unencrypted in the Zotero
   profile. Mktero does not sync them.
 - In a personal library, you can opt in to syncing completed full-document translations through Zotero file sync. Mktero can read matching attachments already on this computer with the setting off. See [Sync completed translations](./docs/reading.md#sync-completed-translations).

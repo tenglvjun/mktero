@@ -1778,3 +1778,33 @@ async function atomicWrite(filePath, data, temporaryPath) {
     await writeFile(temporaryPath, data);
     await rename(temporaryPath, filePath);
 }
+
+test('persists unrequested blocks separately from actual failures', async t => {
+    const { cache, rootPath, ioUtils } = await createCacheFixture(t);
+    const key = 'd'.repeat(64);
+    await cache.put(CACHE_KEY, { markdown: 'One.\n\nTwo.' });
+    const value = {
+        translatedMarkdown: '一。\n\nTwo.', comparisonMarkdown: '',
+        blocks: [{ id: 'a', markdown: '一。' }, { id: 'b', markdown: 'Two.' }],
+        sourceBlocks: [{ id: 'a', markdown: 'One.' }, { id: 'b', markdown: 'Two.' }],
+        model: 'fixture', targetLanguage: 'zh-CN', promptVersion: TRANSLATION_PROMPT_VERSION,
+        translationProfile: TRANSLATION_PROFILE_ID, partial: true,
+        failedBlocks: [], untranslatedBlockIDs: ['b'],
+    };
+    await cache.putTranslation(CACHE_KEY, key, value);
+    const other = new MarkdownCache({
+        rootPath, ioUtils,
+        pathUtils: { join: path.join, filename: path.basename },
+    });
+    assert.deepEqual(await other.getTranslation(CACHE_KEY, key), value);
+    await assert.rejects(cache.putTranslation(CACHE_KEY, key, {
+        ...value, translatedMarkdown: 'a'.repeat(16 * 1024 * 1024),
+    }), /exceeds the size limit/);
+    for (const ids of [['b', 'b'], ['missing'], 'b', null]) {
+        await assert.rejects(async () => cache.putTranslation(CACHE_KEY, key,
+            { ...value, untranslatedBlockIDs: ids }));
+    }
+    await assert.rejects(async () => cache.putTranslation(CACHE_KEY, key,
+        { ...value, failedBlocks: [{ id: 'b', message: 'failed' }] }));
+    assert.deepEqual(await other.getTranslation(CACHE_KEY, key), value);
+});

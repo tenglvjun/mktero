@@ -92,6 +92,7 @@ export class AISDKGateway {
         settings,
         messages,
         signal,
+        isCurrent,
         sessionId,
         maxOutputTokens,
         acceptNonTextResponse = false,
@@ -116,7 +117,8 @@ export class AISDKGateway {
         try {
             const providerFetch = wrapProviderFetch(
                 this.fetch,
-                providerSessionHeaders(configuration.apiBase, sessionId)
+                providerSessionHeaders(configuration.apiBase, sessionId),
+                isCurrent
             );
             const outputTokens = normalizeOutputTokens(maxOutputTokens);
             const result = await requestWithReasoningFallback({
@@ -173,6 +175,7 @@ export class AISDKGateway {
         settings,
         messages,
         signal,
+        isCurrent,
         sessionId,
         maxOutputTokens,
         onTextDelta,
@@ -198,7 +201,8 @@ export class AISDKGateway {
         try {
             const providerFetch = wrapProviderFetch(
                 this.fetch,
-                providerSessionHeaders(configuration.apiBase, sessionId)
+                providerSessionHeaders(configuration.apiBase, sessionId),
+                isCurrent
             );
             const outputTokens = normalizeOutputTokens(maxOutputTokens);
             let emittedText = false;
@@ -775,8 +779,9 @@ function validateMessages(messages) {
     };
 }
 
-function wrapProviderFetch(fetch, extraHeaders) {
+function wrapProviderFetch(fetch, extraHeaders, isCurrent) {
     return async (input, init) => {
+        if (isCurrent && !isCurrent()) throw abortReason();
         const response = await fetch(input, withExtraHeaders(init, extraHeaders));
         if (!response?.body?.getReader) return response;
         const reader = response.body.getReader();

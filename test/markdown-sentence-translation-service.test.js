@@ -58,7 +58,7 @@ function fixture({ generate = response, unfilteredLanguageLookup = false } = {})
             },
             async putTranslation(key, translationKey, value, { signal } = {}) {
                 assert.equal(key, documentKey);
-                assert.equal(value.partial, value.failedBlocks.length > 0);
+                assert.equal(value.partial, value.failedBlocks.length + (value.untranslatedBlockIDs?.length || 0) > 0);
                 signal?.throwIfAborted();
                 writes.push(translationKey);
                 records.delete(translationKey);
