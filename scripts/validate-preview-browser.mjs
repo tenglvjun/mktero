@@ -427,7 +427,15 @@ async function checkReadingAppearance(page) {
 // produce.
 async function runInteractions(page, engine) {
     assert.equal(await page.locator('[data-translate-section]').count(), 0);
-    assert.equal(await page.locator('#mktero-translation-scope').isVisible(), false);
+    // The sample paper already has a complete translation. Its toolbar menu
+    // shows the translated language and offers only whole-document retranslation.
+    const scope = page.locator('#mktero-translation-scope');
+    await scope.click();
+    assert.ok(await page.locator('#mktero-section-summary').isVisible());
+    assert.deepEqual(await page.locator('#mktero-section-menu [data-section-action]')
+        .evaluateAll(items => items.map(item => item.dataset.sectionAction)), ['document-again']);
+    await page.keyboard.press('Escape');
+    assert.equal(await scope.getAttribute('aria-expanded'), 'false');
     const results = [];
     // macOS WebKit uses Option-Tab for sequential focus on buttons.
     const tabToButton = process.platform === 'darwin' && engine === 'webkit' ? 'Alt+Tab' : 'Tab';
