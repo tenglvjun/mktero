@@ -4869,7 +4869,6 @@ class MarkdownTabView {
             appendChildren(
                 follow,
                 this.createElement('span', {}, this.t('ai.followReading')),
-                this.createElement('small', {}, this.t('ai.followReadingCost')),
                 createLucideIcon(this.document, LUCIDE_ICONS.check, {
                     size: 14, className: 'markdown-section-follow-check',
                 })

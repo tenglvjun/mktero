@@ -130,6 +130,8 @@ test('creates a fixed localization from the Zotero locale', () => {
     assert.equal(chinese.t('graph.openWithMktero'), '使用 Mktero 打开');
     assert.equal(localization.t('ai.cancelDocumentTranslationCompact'), 'Cancel');
     assert.equal(chinese.t('ai.cancelDocumentTranslationCompact'), '取消');
+    assert.equal(chinese.t('ai.followReading'), '跟随阅读翻译');
+    assert.equal(chinese.t('ai.followReadingOn'), '跟随阅读翻译已开启');
     assert.equal(
         localization.t('ai.translationView.translatedLanguage', {
             language: 'Simplified Chinese',

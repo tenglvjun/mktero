@@ -13877,8 +13877,7 @@ test('following a reader requires opt-in, a foreground tab and a deliberate read
     assert.equal(sectionToggle.querySelectorAll('svg').length, 2);
     const toggle = menu();
     assert.equal(toggle.getAttribute('aria-checked'), 'false');
-    assert.match(toggle.textContent, /May incur charges/);
-    assert.doesNotMatch(toggle.textContent, /nearby/);
+    assert.equal(toggle.textContent, 'Translate as I read');
     assert.match(toggle.getAttribute('title'), /nearby.*AI provider/);
     assert.equal(toggle.getAttribute('aria-description'), toggle.getAttribute('title'));
     assert.equal(shadow.querySelector('[data-section-action="document"]').textContent, 'Translate document');
@@ -13915,7 +13914,8 @@ test('following a reader requires opt-in, a foreground tab and a deliberate read
     assert.equal(starts, 1);
     const enabled = menu();
     assert.equal(enabled.getAttribute('aria-checked'), 'true');
-    enabled.click();
+    enabled.querySelector('.markdown-section-follow-check')
+        .dispatchEvent(new win.Event('click', { bubbles: true }));
     scroller.dispatchEvent(new win.Event('wheel'));
     scroll(50);
     t.mock.timers.tick(800);

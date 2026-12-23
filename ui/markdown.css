@@ -2803,7 +2803,7 @@ main {
 
 .markdown-section-menu {
     width: max-content;
-    min-width: min(192px, 95%);
+    min-width: min(144px, 95%);
     max-width: min(280px, 95%);
     max-height: 50vh;
     overflow-y: auto;
@@ -2822,15 +2822,9 @@ main {
     gap: 8px;
 }
 
-.markdown-section-menu small {
-    margin-inline-start: auto;
-    font-size: 11px;
-    font-weight: 400;
-    color: var(--muted);
-}
-
 .markdown-section-follow-check {
     flex: none;
+    margin-inline-start: auto;
     border: 1px solid var(--border);
     border-radius: 4px;
     color: transparent;
