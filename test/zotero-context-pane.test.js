@@ -329,6 +329,51 @@ test('keeps the native rail accessible for both collapsed attribute formats', t 
     }
 });
 
+test('only the active Zotero 11 splitter controls the native pane in each layout', async t => {
+    const h = harness();
+    t.after(() => h.manager.dispose());
+    h.window.Zotero_Tabs.selectedIsLibrary = false;
+    const standard = h.controller.splitter;
+    const stacked = h.document.getElementById('zotero-context-splitter-stacked');
+    const inner = h.document.getElementById('zotero-context-pane-inner');
+    standard.hidden = true;
+    h.sidenav.classList.add('stacked');
+    h.pane.style.width = '320px';
+    const entry = h.presentation('mktero-a');
+    await h.select(entry);
+    assert.equal(standard.hidden, false);
+    assert.equal(stacked.hidden, true);
+    assert.equal(h.pane.classList.contains('standard'), true);
+    assert.equal(h.sidenav.parentElement, h.pane);
+    assert.equal(h.sidenav.classList.contains('stacked'), false);
+
+    h.controller.splitter = stacked;
+    h.document.documentElement.classList.add('stacked');
+    await turn();
+    assert.equal(standard.hidden, true);
+    assert.equal(stacked.hidden, false);
+    assert.equal(h.pane.classList.contains('stacked'), true);
+    assert.equal(h.sidenav.parentElement, inner);
+    assert.equal(h.sidenav.classList.contains('stacked'), true);
+    assert.deepEqual(entry.view.nativeEvents, []);
+
+    h.window.Zotero_Tabs.selectedIsLibrary = true;
+    h.window.Zotero_Tabs.selectedType = 'library';
+    h.window.Zotero_Tabs.selectedID = 'tab-B';
+    await h.manager.select(null);
+    assert.equal(h.sidenav.parentElement, h.pane);
+    assert.equal(h.sidenav.classList.contains('stacked'), true);
+    assert.equal(h.pane.style.width, '320px');
+    assert.equal(h.pane.classList.contains('stacked'), false);
+    assert.equal(h.pane.classList.contains('standard'), false);
+    assert.equal(standard.hidden, true);
+    assert.equal(stacked.hidden, true);
+    h.document.documentElement.classList.remove('stacked');
+    await turn();
+    assert.equal(standard.hidden, true);
+    assert.equal(stacked.hidden, true);
+});
+
 test('hides native reader controls when returning to a loading library tab', async () => {
     const h = harness();
     await h.select(h.presentation('mktero-b'));
