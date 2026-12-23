@@ -107,9 +107,11 @@ Click the gear on the right side of the toolbar to open the Mktero pane in Zoter
 1. Configure and enable AI translation in [Mktero settings](./configuration.md).
 2. In the outline, hover over a heading or focus it with the keyboard. Choose `Translate` beside it. Clicking the heading itself jumps to the section. Click the translation icon or its arrow in the toolbar to open the menu. Choose `Translate this section` or `Translate document`. Hover over a section action to see the heading.
 3. The selected range includes the heading, its text and its subsections up to the next heading at the same or a higher level. The first translation opens in `Bilingual`. Untranslated passages appear once in the original language, including in `Translation`.
-4. Choose `Continue` on a parent section to translate its remaining blocks, or `Finish document translation` for the rest of the article. With the same source and AI settings, both skip successful blocks. The toolbar counts translated blocks across the whole document. Failure navigation covers only failed requests.
+4. Choose `Continue` on a parent section to translate its remaining blocks, or `Finish document translation` for the rest of the article. With the same source and AI settings, both skip successful blocks. Failure navigation covers only failed requests.
 
-Mktero requests the batch containing your current passage first when it needs translation. You can read each batch as soon as Mktero checks the returned IDs and Markdown. Batches can finish in any order. The reader keeps the passages in article order and respects your chosen view. While you select text, check the original or edit a comment, the toolbar shows progress and the text waits to refresh.
+The thin bar below the toolbar shows progress for the current request. Hover over `Cancel` to see the block count. When a manual section or document translation finishes, a brief message appears at the bottom of the reading pane. Hover over the translation icon to see how many blocks are translated across the document.
+
+Mktero requests the batch containing your current passage first when it needs translation. You can read each batch as soon as Mktero checks the returned IDs and Markdown. Batches can finish in any order. The reader keeps the passages in article order and respects your chosen view. While you select text, check the original or edit a comment, the progress bar keeps updating and the text waits to refresh.
 
 Use `Cancel` to stop. You can keep reading the latest visible translation in this tab. Reopening the paper loads the last progress saved on this computer. Choose `Continue` or `Finish document translation` to resume. If saving fails, the reader shows a warning and you can keep reading in the open tab.
 

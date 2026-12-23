@@ -218,6 +218,7 @@ const DOCUMENT_ACTION_FEEDBACK = Object.freeze({
     }),
 });
 const WARNING_TOAST_TIMEOUT_MS = 5_000;
+const TRANSLATION_TOAST_TIMEOUT_MS = 2_500;
 const CORRECTION_UNDO_TIMEOUT_MS = 8_000;
 const OUTLINE_SEGMENT_HEADINGS = 'headings';
 const OUTLINE_SEGMENT_FIGURES = 'figures';
@@ -522,6 +523,7 @@ class MarkdownTabView {
         this.translatedAnnotationFeedback = null;
         this.warningToastSignature = null;
         this.warningToastTimer = null;
+        this.translationFeedback = null;
         this.correctionUndoTimer = null;
         this.correctionUndoBlockID = null;
         this.navigationBackAvailable = false;
@@ -871,6 +873,13 @@ class MarkdownTabView {
         }
         const elements = this.elements;
         this.syncLocalization();
+        if (this.translationFeedback && (
+            model.status !== 'ready' || model.translationStatus === 'loading'
+            || model.translationError || model.correctionMode
+            || model.translationBlocks !== this.translationFeedback.blocks
+        )) {
+            this.clearTranslationToast();
+        }
         this.syncTranslatedAnnotationFeedback();
         this.syncZoteroNotesAdapter(model);
         if (model.status !== 'ready' || model.renderMode === 'html') {
@@ -1319,6 +1328,7 @@ class MarkdownTabView {
         this.renderedDocumentLayerInputs = null;
         this.clearDocumentActionStatus();
         this.clearWarningToast();
+        this.clearTranslationToast();
         this.clearCorrectionUndo();
         this.hideSourcePeek();
         try {
@@ -2206,6 +2216,17 @@ class MarkdownTabView {
         readingProgress.hidden = true;
         readingProgress.appendChild(readingProgressBar);
         readingLayout.appendChild(readingProgress);
+        const translationToast = this.createElement('div', {
+            class: 'markdown-translation-toast', role: 'status', 'aria-atomic': 'true',
+        });
+        translationToast.hidden = true;
+        const translationToastLabel = this.createElement('span');
+        appendChildren(
+            translationToast,
+            createLucideIcon(this.document, LUCIDE_ICONS.check, { size: 20 }),
+            translationToastLabel
+        );
+        readingLayout.appendChild(translationToast);
         const sourcePeekImage = this.createElement('img', {
             class: 'markdown-source-peek-image',
             alt: '',
@@ -2512,6 +2533,8 @@ class MarkdownTabView {
             navigationForward: documentActions.navigationForward,
             readingProgress,
             readingProgressBar,
+            translationToast,
+            translationToastLabel,
             editorSection,
             actionToggle: documentActions.toggle,
             actionMenu: documentActions.menu,
@@ -5619,7 +5642,29 @@ class MarkdownTabView {
         }
     }
 
+    showTranslationCompletion() {
+        if (this.destroyed || typeof this.ownerWindow.setTimeout !== 'function') return;
+        this.clearTranslationToast();
+        const { translationToast, translationToastLabel } = this.elements;
+        translationToast.hidden = false;
+        translationToastLabel.textContent = this.t(this.model.translationStatus === 'ready'
+            ? 'ai.documentTranslated' : 'ai.sectionTranslated');
+        this.translationFeedback = {
+            blocks: this.model.translationBlocks,
+            timer: this.ownerWindow.setTimeout(() => this.clearTranslationToast(), TRANSLATION_TOAST_TIMEOUT_MS),
+        };
+    }
+
+    clearTranslationToast() {
+        if (!this.translationFeedback) return;
+        this.ownerWindow.clearTimeout?.(this.translationFeedback.timer);
+        this.translationFeedback = null;
+        this.elements.translationToast.hidden = true;
+        this.elements.translationToastLabel.textContent = '';
+    }
+
     showCorrectionUndo(blockID) {
+        this.clearTranslationToast();
         this.clearCorrectionUndo();
         this.correctionUndoBlockID = blockID;
         this.elements.correctionUndoMessage.textContent = this.t(
@@ -7131,6 +7176,7 @@ class MarkdownTabView {
             'aria-label',
             this.t('viewer.readingProgress')
         );
+        this.elements.translationProgress.setAttribute('aria-label', this.t('ai.translationProgressLabel'));
         this.elements.actionMenu.setAttribute(
             'aria-label',
             this.t('viewer.documentActions')
@@ -7660,7 +7706,6 @@ class MarkdownTabView {
             || loadingView.visible || Boolean(this.documentActionBusy);
         const label = this.t(following ? 'ai.followReadingOn' : fullTooLarge ? 'ai.localSections' : 'ai.translationOptions');
         sectionToggle.setAttribute('aria-label', label);
-        sectionToggle.title = label;
         this.elements.sectionMenu.setAttribute('aria-label', label);
         if (sectionToggle.disabled) this.closeSectionMenu();
         if (this.sectionsDisabled !== sectionToggle.disabled) {
@@ -7726,7 +7771,7 @@ class MarkdownTabView {
             || (
                 this.elements.translationView.hidden
                 && this.elements.translationFailureNavigation.hidden
-                && !outdatedLanguage && this.elements.translationStatus.hidden
+                && (translating || this.elements.translationStatus.hidden)
             );
         this.elements.restoreCorrections.disabled = !restoreAvailable
             || loadingView.visible
@@ -8010,10 +8055,9 @@ class MarkdownTabView {
             Number(model.translationTotalBlocks) || 0
         );
         const failed = (model.translationFailedBlocks || []).length;
+        const progress = Math.max(0, Math.min(100, Number(model.translationProgress) || 0));
         let status = '';
-        const scoped = translating && model.translationScopeTotal > 0;
-        this.elements.translationStatus.classList.toggle('is-scoped', scoped);
-        if (scoped) {
+        if (translating && model.translationScopeTotal > 0) {
             status = this.t('ai.sectionProgress', {
                 completed: model.translationScopeCompleted, total: model.translationScopeTotal,
             });
@@ -8031,42 +8075,22 @@ class MarkdownTabView {
                     : 'ai.translationProgressLanguage', {
                     completed,
                     total,
-                    progress: Math.max(
-                        0,
-                        Math.min(100, Number(model.translationProgress) || 0)
-                    ),
+                    progress,
                     language: requestedLanguage,
                 })
                 : total
-                    ? this.t('ai.translationProgress', {
-                        completed,
-                        total,
-                        progress: Math.max(
-                            0,
-                            Math.min(
-                                100,
-                                Number(model.translationProgress) || 0
-                            )
-                        ),
-                    })
+                    ? this.t('ai.translationProgress', { completed, total, progress })
                 : this.t(
                     `ai.translationStage.${model.translationStage
                         || 'preparing'}`
                 );
         }
-        else if (model.translationUntranslatedBlockIDs?.length) {
-            status = this.t('ai.documentCoverage', { completed, total });
-            if (failed) status += ' · ' + this.t('ai.translationPartialCompact', { failed });
-        }
-        else if (partial) {
+        else if (partial && failed) {
             status = this.t('ai.translationPartialCompact', { failed });
         }
-        else if (this.readerSections?.total > MAX_DOCUMENT_TRANSLATION_BLOCKS) {
+        else if (!translationReady && this.readerSections?.total > MAX_DOCUMENT_TRANSLATION_BLOCKS) {
             status = this.t(this.canFollowReading() || this.readerSections.sections.size
                 ? 'ai.localSections' : 'ai.translationTooLarge');
-        }
-        else if (this.readerSections?.sections.size && !outdatedLanguage && translationReady && total > 1) {
-            status = this.t('ai.documentCoverage', { completed, total });
         }
         if (!translating && outdatedLanguage) {
             const hint = this.t('ai.translationOutdated', {
@@ -8080,26 +8104,29 @@ class MarkdownTabView {
         }
         this.elements.translationStatus.textContent = status;
         this.elements.translationStatus.hidden = !status;
-        const progress = Math.max(
-            0,
-            Math.min(100, Number(model.translationProgress) || 0)
-        );
-        this.elements.translationProgress.hidden = !translating;
+        const { sectionToggle, translateDocument, translationProgress } = this.elements;
+        const coverage = translationReady && total ? this.t('ai.documentCoverage', { completed, total }) : '';
+        const detail = translating ? status : coverage;
+        const label = sectionToggle.getAttribute('aria-label');
+        sectionToggle.title = detail ? label + ' · ' + detail : label;
+        if (detail) sectionToggle.setAttribute('aria-description', detail);
+        else sectionToggle.removeAttribute('aria-description');
+        translationProgress.hidden = !translating;
         this.elements.translationProgressBar.style.width = translating
             ? `${progress}%`
             : '0%';
         if (translating) {
-            this.elements.translationProgress.setAttribute(
-                'aria-valuenow',
-                String(progress)
-            );
-            this.elements.translationProgress.setAttribute('aria-valuemin', '0');
-            this.elements.translationProgress.setAttribute('aria-valuemax', '100');
-            this.elements.translationProgress.removeAttribute('aria-hidden');
+            translateDocument.title = translateDocument.getAttribute('aria-label') + ' · ' + status;
+            translationProgress.setAttribute('aria-valuetext', status);
+            translationProgress.setAttribute('aria-valuenow', String(progress));
+            translationProgress.setAttribute('aria-valuemin', '0');
+            translationProgress.setAttribute('aria-valuemax', '100');
+            translationProgress.removeAttribute('aria-hidden');
         }
         else {
-            this.elements.translationProgress.setAttribute('aria-hidden', 'true');
-            this.elements.translationProgress.removeAttribute('aria-valuenow');
+            translationProgress.setAttribute('aria-hidden', 'true');
+            translationProgress.removeAttribute('aria-valuenow');
+            translationProgress.removeAttribute('aria-valuetext');
         }
         this.elements.previousTranslationFailure.disabled = !partial
             || !translationReady;

@@ -13747,6 +13747,9 @@ test('toolbar scope and completed section menu use original offsets in a transla
     const { view, shadow } = createView(model);
     t.after(() => view.destroy());
     assert.equal(view.elements.translationFailureNavigation.hidden, true);
+    assert.equal(view.elements.translationContext.hidden, true);
+    assert.match(view.elements.sectionToggle.title, /Document 2\/4 blocks translated/);
+    assert.equal(view.elements.sectionToggle.getAttribute('aria-description'), 'Document 2/4 blocks translated');
     const start = markdown.indexOf('## Second');
     const action = shadow.querySelector('[data-translate-section="' + start + '"]');
     action.previousElementSibling.click();
@@ -13773,7 +13776,45 @@ test('toolbar scope and completed section menu use original offsets in a transla
     assert.equal(shadow.querySelector('[data-section-action="document"]').textContent, 'Retry incomplete translation');
     view.render({ ...model, translationStatus: 'loading', translationScopeCompleted: 1, translationScopeTotal: 2 });
     assert.match(view.elements.translationStatus.textContent, /Section 1\/2/);
+    assert.match(view.elements.translateDocument.title, /Section 1\/2/);
+    assert.match(view.elements.translationProgress.getAttribute('aria-valuetext'), /Section 1\/2/);
     assert.equal(shadow.querySelector('[data-translate-section="0"]').disabled, true);
+});
+
+test('translation completion floats once per request and clears with the reader', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const model = createModel({
+        status: 'ready', markdown: '# Paper\n\nText.', cacheKey: 'b'.repeat(64),
+        translationStatus: 'ready', translationView: 'original', translationTargetLanguage: 'zh-CN',
+        translationCompletedBlocks: 2, translationTotalBlocks: 2, translationBlocks: [],
+        onTranslateDocument: assert.fail, onTranslateRange: assert.fail,
+    });
+    const { view, shadow } = createView(model, {}, {
+        localization: createLocalization({ zoteroLocale: 'zh-CN' }),
+    });
+    t.after(() => view.destroy());
+    const toast = shadow.querySelector('.markdown-translation-toast');
+    assert.ok(shadow.querySelector('.markdown-reading-layout').contains(toast));
+    assert.equal(toast.getAttribute('role'), 'status');
+    assert.equal(toast.hidden, true, 'a restored translation is silent');
+    assert.equal(view.elements.translationContext.hidden, true);
+    view.showTranslationCompletion();
+    assert.equal(toast.hidden, false);
+    assert.equal(toast.textContent, '全文翻译完成');
+    t.mock.timers.tick(2_000);
+    view.render({ ...model, translationView: 'compare' });
+    t.mock.timers.tick(500);
+    assert.equal(toast.hidden, true, 'rendering does not restart the timer');
+    view.render(model);
+    assert.equal(toast.hidden, true);
+    assert.match(view.elements.sectionToggle.title, /全文已译 2\/2 块/);
+    view.showTranslationCompletion();
+    view.render({ ...model, translationStatus: 'loading' });
+    assert.equal(toast.hidden, true, 'the next request clears the last result');
+    view.render(model);
+    view.showTranslationCompletion();
+    view.destroy();
+    assert.equal(toast.hidden, true);
 });
 
 test('verified batches anchor the first bilingual view and wait for selection through completion', async t => {

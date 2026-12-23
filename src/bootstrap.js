@@ -3630,6 +3630,9 @@ async function translateDocument(documentID, {
             });
             return result;
         }
+        const { translationScopeCompleted, translationScopeTotal } = presentation.model;
+        const sectionComplete = scope?.type === 'section' && translationScopeTotal > 0
+            && translationScopeCompleted === translationScopeTotal;
         runtime.presenter.update(presentation, documentTranslationChanges(
             result,
             {
@@ -3640,6 +3643,12 @@ async function translateDocument(documentID, {
                 ...languageState,
             }
         ));
+        // Restoring a cached or cancelled translation can also produce a ready view.
+        // Only a finished manual request should announce completion.
+        if (!viewport && !result.cacheHit && !presentation.model.translationError
+            && (!result.partial || sectionComplete)) {
+            presentation.view.showTranslationCompletion?.();
+        }
         return result;
     }
     catch (error) {

@@ -1399,11 +1399,15 @@ test('uses the language menu without changing the default translation language',
         };
         const section = (root, title) => root.querySelector('[data-translate-section="' + source.indexOf(title) + '"]');
         const coverage = (root, count) => waitFor(() => readerPresentation.model.translationStatus !== 'loading'
-            && root.querySelector('.markdown-translation-status').textContent.includes(count + '/24'));
+            && root.querySelector('#mktero-translation-scope').title.includes(count + '/24'));
+        const toast = root => root.querySelector('.markdown-translation-toast');
         const first = await open('tab-6');
         providerReplies.push(reply, reply);
         section(first, '### 2.1').click();
         await coverage(first, 3);
+        assert.equal(toast(first).hidden, false);
+        assert.equal(toast(first).textContent, 'Section translated');
+        assert.equal(first.querySelector('.markdown-translation-context').hidden, true);
         assert.equal(readerPresentation.model.translationView, 'compare');
         assert.equal(readerPresentation.model.translationFailedBlocks.length, 0);
         assert.equal(readerPresentation.model.translationUntranslatedBlockIDs.length, 21);
@@ -1414,6 +1418,7 @@ test('uses the language menu without changing the default translation language',
         mainWindow.Zotero_Tabs.close('tab-6');
         let second = await open('tab-7');
         await coverage(second, 6);
+        assert.equal(toast(second).hidden, true);
         section(second, '## 2. Method').click();
         second.querySelector('[data-section-action="show"]').click();
         assert.equal(readerPresentation.model.translationView, 'compare');
@@ -1440,6 +1445,7 @@ test('uses the language menu without changing the default translation language',
         assert.equal((await cache.getTranslationByLanguage(cacheKey, 'ko-KR')).untranslatedBlockIDs.length, 10);
         finish.click();
         await coverage(second, 14);
+        assert.equal(toast(second).hidden, true);
         assert.equal(running.translationView, 'original');
         assert.equal(running.translationStatus, 'partial');
         assert.equal(running.translationError, '');
@@ -1450,6 +1456,9 @@ test('uses the language menu without changing the default translation language',
         providerReplies.push(reply, reply);
         startTranslation(second, /10 blocks left/);
         await coverage(second, 24);
+        assert.equal(toast(second).hidden, false);
+        assert.equal(toast(second).textContent, 'Document translated');
+        assert.equal(second.querySelector('.markdown-translation-context').hidden, true);
         assert.equal(readerPresentation.model.translationStatus, 'ready');
         assert.equal(requests.slice(2).reduce((sum, size) => sum + size, 0), 18);
         assert.equal((await cache.getTranslationByLanguage(cacheKey, 'ko-KR')).partial, false);
@@ -1491,6 +1500,7 @@ test('uses the language menu without changing the default translation language',
         second.querySelector('[data-section-action="again"]').click();
         second.querySelector('[data-translation-view="original"]').click();
         await waitFor(() => model.translationStatus === 'ready' && model.translationError);
+        assert.equal(toast(second).hidden, true);
         assert.equal(model.translationView, 'original');
         assert.equal(model.translatedMarkdown, previous);
         assert.equal(model.translationCompletedBlocks, 24);
@@ -1607,6 +1617,7 @@ test('uses the language menu without changing the default translation language',
         providerReplies.push(reply);
         toggle().click();
         await dwell();
+        assert.equal(root.querySelector('.markdown-translation-toast').hidden, true);
         assert.equal(model.translationView, 'compare');
         assert.equal(model.translationCompletedBlocks, 1);
         assert.equal(providerRequests.length, first + 1);

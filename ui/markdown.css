@@ -2525,7 +2525,7 @@ main {
     white-space: nowrap;
 }
 
-.markdown-reader-toolbar.is-translating .markdown-translation-status {
+.markdown-reader-toolbar.is-translating .markdown-translation-context {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2533,11 +2533,35 @@ main {
     clip: rect(0 0 0 0);
 }
 
-.markdown-reader-toolbar.is-translating .markdown-translation-status.is-scoped {
-    position: static;
-    width: auto;
-    height: auto;
-    clip: auto;
+.markdown-translation-toast {
+    position: absolute;
+    z-index: 3;
+    inset-block-end: 20px;
+    left: 50%;
+    display: flex;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-float);
+    font: 500 13px/1.4 var(--ui-font);
+    overflow-wrap: anywhere;
+    transform: translateX(-50%);
+    pointer-events: none;
+    user-select: none;
+}
+
+.markdown-translation-toast svg {
+    flex: none;
+    padding: 3px;
+    border-radius: 50%;
+    color: var(--success);
+    background: color-mix(in srgb, var(--success) 12%, transparent);
 }
 
 .markdown-translation-failure-navigation {
@@ -6605,8 +6629,9 @@ blockquote.mktero-note,
 .has-annotation-tools .markdown-translation-view { flex: 0 1 auto; }
 .has-annotation-tools .markdown-translation-view-button { min-width: 0; }
 
-@container markdown-reader (max-width: 730px) {
+@container markdown-reader (max-width: 860px) {
     .has-annotation-tools.markdown-reader-toolbar { --toolbar-control-gap: 6px; }
+    .has-annotation-tools .markdown-translation-view-button { padding-inline: 5px; }
 }
 
 @container markdown-reader (max-width: 620px) {

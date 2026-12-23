@@ -928,6 +928,12 @@ test('keeps document translation status legible without crowding the toolbar', (
     assert.match(status, /font-variant-numeric:\s*tabular-nums/);
     assert.match(status, /text-overflow:\s*ellipsis/);
     assert.match(status, /white-space:\s*nowrap/);
+    const progress = ruleBody('.markdown-reader-toolbar.is-translating .markdown-translation-context');
+    assert.match(progress, /position:\s*absolute/);
+    const toast = ruleBody('.markdown-translation-toast');
+    assert.match(toast, /position:\s*absolute/);
+    assert.match(toast, /inset-block-end:/);
+    assert.match(toast, /pointer-events:\s*none/);
     assert.doesNotMatch(
         MARKDOWN_STYLES,
         /\.markdown-translation-language\s*\{/
