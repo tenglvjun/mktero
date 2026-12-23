@@ -92,11 +92,14 @@ export async function readOptional(file) {
 }
 
 export async function launchPhase({ policy, env, profile, run, phase, resultPath, stagePath }) {
-    const log = await open(path.join(run, `phase-${phase}.process.log`), 'w');
     // Installing bundled translators uses the macOS system temp directory,
     // outside this sandbox. Its error dialog blocks the offline reader tests.
+    const appInfo = await readOptional(path.join(zoteroApp, 'Contents/Resources/app/application.ini'));
+    const skipBundledFiles = /^Version=(?:7|8|9|10)\./mu.test(appInfo)
+        ? '-ZoteroSkipBundledFiles' : '-skip-bundled-files';
+    const log = await open(path.join(run, `phase-${phase}.process.log`), 'w');
     const child = spawn(sandbox, ['-p', policy, zoteroApp + '/Contents/MacOS/zotero',
-        '-no-remote', '-profile', profile, '-offline', '-skip-bundled-files'], {
+        '-no-remote', '-profile', profile, '-offline', skipBundledFiles], {
         cwd: run, env, stdio: ['ignore', log.fd, log.fd],
     });
     let done = false;
