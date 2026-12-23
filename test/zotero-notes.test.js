@@ -918,6 +918,29 @@ test('shows a note in the library tab of the tab window', async () => {
     );
 });
 
+test('lets the owning Zotero 11 pane select the right library tab', async () => {
+    const zotero = createFakeZotero([noteItem({ id: 8 })]);
+    const owner = createEditorWindow();
+    const calls = [];
+    owner.Zotero_Tabs = {
+        selectLibraryTab: () => calls.push('extra library switch'),
+        select: id => calls.push(id),
+    };
+    owner.ZoteroPane.selectItem = async id => { calls.push(id); };
+    const notes = createZoteroNotes(zotero, {
+        getMainWindow: () => assert.fail('wrong window'),
+    });
+    await notes.showInLibrary({ noteID: 8, window: owner });
+    assert.deepEqual(calls, [8]);
+    const failure = new Error('selection failed');
+    owner.ZoteroPane.selectItem = async () => { throw failure; };
+    await assert.rejects(notes.showInLibrary({ noteID: 8, window: owner }), failure);
+    owner.closed = true;
+    await assert.rejects(notes.showInLibrary({ noteID: 8, window: owner }),
+        codeError('MKTERO_NOTES_UNAVAILABLE'));
+    assert.deepEqual(calls, [8]);
+});
+
 test('moves an editable note to the trash and refuses a read-only one', async () => {
     const note = noteItem({ id: 8, libraryID: 7 });
     const readOnly = noteItem({ id: 9, libraryID: 3 });
