@@ -206,6 +206,46 @@ test('finds the selected reader and PDF in the right window when tab IDs overlap
     assert.equal(presenter.getSelected(second), null);
 });
 
+test('opens in the initiating window even when another library is most recent', t => {
+    const first = createMainWindow();
+    const second = createMainWindow();
+    const presenter = createPresenter(second, createViewHarness());
+    t.after(() => presenter.dispose());
+    const paper = presenter.open(21, { ownerWindow: first });
+    assert.equal(paper.owner, first);
+    assert.equal(first.added.length, 1);
+    const reused = presenter.open(21, { ownerWindow: second });
+    assert.equal(reused.created, false);
+    assert.equal(reused.owner, first);
+    assert.equal(reused.view, paper.view);
+    assert.equal(second.added.length, 0);
+    assert.deepEqual(first.selected, [paper.tabID]);
+});
+
+test('filters session tabs and releases tab styles independently in both windows', () => {
+    const first = createMainWindow(parseHTML('<html><body></body></html>').document);
+    const second = createMainWindow(parseHTML('<html><body></body></html>').document);
+    const original = [first, second].map(win => win.Zotero_Tabs.getState);
+    let active = first;
+    const presenter = createPresenter(first, createViewHarness(), { getMainWindow: () => active });
+    presenter.open(21);
+    active = second;
+    presenter.open(42);
+    const icon = win => win.document.getElementById('mktero-markdown-tab-icon-style');
+    for (const win of [first, second]) {
+        assert.deepEqual(win.Zotero_Tabs.getState().map(tab => tab.type), ['library', 'other']);
+        assert.ok(icon(win));
+    }
+    presenter.closeForWindow(first);
+    assert.equal(first.Zotero_Tabs.getState, original[0]);
+    assert.equal(icon(first), null);
+    assert.notEqual(second.Zotero_Tabs.getState, original[1]);
+    assert.ok(icon(second));
+    presenter.dispose();
+    assert.equal(second.Zotero_Tabs.getState, original[1]);
+    assert.equal(icon(second), null);
+});
+
 test('focuses the reader when its Zotero tab is selected', () => {
     const mainWindow = createMainWindow();
     const harness = createViewHarness();

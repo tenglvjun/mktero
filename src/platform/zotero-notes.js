@@ -307,7 +307,7 @@ export function createZoteroNotes(zotero, {
                 await requireResearchNote(attachmentID, noteID);
                 return sourceIsCurrent();
             };
-            if (await openExcerptMarkdown?.(row, { isCurrent: ensureCurrent })) {
+            if (await openExcerptMarkdown?.(row, { isCurrent: ensureCurrent, ownerWindow: owner })) {
                 recordUsageSafely(confirmUsage);
                 return;
             }
