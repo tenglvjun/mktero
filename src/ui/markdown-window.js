@@ -912,6 +912,13 @@ class MarkdownTabView {
             this.outlineListRendered = false;
             this.readerSections = sections;
         }
+        if (this.viewportTranslation.enabled && followWorkFinished(model)) {
+            // The final batch can still be resolving. End scheduling without aborting it.
+            this.viewportTranslation.setEnabled(false);
+            this.pausedReading = null;
+            this.followLanguage = '';
+            this.closeSectionMenu();
+        }
         this.deferredTranslationView = this.translationViewToDefer(model);
         this.syncDocumentActions(model, loadingView);
         this.syncCorrectionBanner(model, loadingView);
@@ -2551,9 +2558,6 @@ class MarkdownTabView {
             reparseLabel: documentActions.reparseLabel,
             correctionToggle: documentActions.correctionToggle,
             correctionToggleLabel: documentActions.correctionToggleLabel,
-            retranslateDocument: documentActions.retranslateDocument,
-            retranslateDocumentLabel:
-                documentActions.retranslateDocumentLabel,
             translateDocument: documentActions.translateDocument,
             sectionToggle: documentActions.sectionToggle,
             sectionMenu: documentActions.sectionMenu,
@@ -3306,33 +3310,6 @@ class MarkdownTabView {
             'aria-hidden': 'true',
         });
         translationLanguageOptions.hidden = true;
-        // Retranslating belongs with the language choice it repeats. The
-        // option stays one element; syncTranslationLanguageOptions moves it
-        // to the end of the rebuilt menu.
-        const retranslateDocument = this.createElement('button', {
-            id: 'mktero-retranslate-document',
-            class: 'markdown-translation-language-option '
-                + 'markdown-translation-language-action',
-            type: 'button',
-            role: 'menuitem',
-            'data-translation-retranslate': '',
-            tabindex: '-1',
-            'aria-label': this.t('ai.retranslateDocument'),
-            title: this.t('ai.retranslateDocument'),
-        });
-        const retranslateDocumentLabel = this.createElement('span', {
-            class: 'markdown-translation-language-option-label',
-        }, this.t('ai.retranslateDocument'));
-        appendChildren(
-            retranslateDocument,
-            createLucideIcon(this.document, LUCIDE_ICONS.refreshCw, {
-                className: 'markdown-translation-language-option-check',
-                size: 14,
-            }),
-            retranslateDocumentLabel
-        );
-        retranslateDocument.hidden = true;
-        translationLanguageOptions.appendChild(retranslateDocument);
         translationView.appendChild(translationLanguageOptions);
         const translationControls = this.createElement('div', {
             class: 'markdown-translation-controls',
@@ -3723,8 +3700,6 @@ class MarkdownTabView {
             reparseLabel,
             correctionToggle,
             correctionToggleLabel,
-            retranslateDocument,
-            retranslateDocumentLabel,
             sectionToggle,
             sectionMenu,
             translateDocument,
@@ -4063,12 +4038,14 @@ class MarkdownTabView {
             this.finishCorrectionMode();
         });
         this.listen(this.elements.sectionToggle, 'click', () => {
-            const active = this.outlineHeadingItems().findLast(item => item.offset <= this.activeNavigationOffset);
+            const active = isCurrentDocumentTranslated(this.model) ? null
+                : this.outlineHeadingItems().findLast(item => item.offset <= this.activeNavigationOffset);
             this.openSectionMenu(this.elements.sectionToggle, active?.sourceOffset);
         });
         this.listen(this.elements.sectionMenu, 'click', event => {
             const action = event.target.closest?.('[data-section-action]')?.getAttribute('data-section-action');
-            if (!action || !this.sectionMenuAnchor) return;
+            const anchor = this.sectionMenuAnchor;
+            if (!action || !anchor) return;
             const section = this.menuSection;
             this.closeSectionMenu(true);
             if (action === 'follow') this.toggleViewportTranslation();
@@ -4076,7 +4053,11 @@ class MarkdownTabView {
             else if (action === 'finish') {
                 this.runDocumentTranslationAction(this.model.translationView === 'translated' ? 'translated' : 'compare');
             }
-            else if (action === 'document-again') this.runDocumentRetranslationAction();
+            else if (action === 'document-again' || action === 'again') {
+                if (action === 'again' && !section) return;
+                void this.confirmRetranslation(action === 'again' ? section : null, anchor)
+                    .catch(error => this.reportTranslationError(error));
+            }
             else this.runSectionTranslation(section, action);
         });
         this.listen(this.elements.sectionMenu, 'keydown', event => {
@@ -4125,10 +4106,6 @@ class MarkdownTabView {
             }
             if (option.hasAttribute('data-translation-cancel')) {
                 this.cancelTranslationFromLanguageMenu();
-                return;
-            }
-            if (option.hasAttribute('data-translation-retranslate')) {
-                this.runDocumentRetranslationAction();
                 return;
             }
             this.selectTranslationLanguage(
@@ -4853,7 +4830,7 @@ class MarkdownTabView {
     }
 
     openSectionMenu(anchor, offset) {
-        const { sectionMenu, sectionToggle, translateDocument, retranslateDocument } = this.elements;
+        const { sectionMenu, sectionToggle, translateDocument } = this.elements;
         if (sectionToggle.disabled || this.sectionMenuAnchor === anchor) {
             this.closeSectionMenu();
             return;
@@ -4862,43 +4839,42 @@ class MarkdownTabView {
         this.setTranslationLanguagesOpen(false);
         this.setDocumentActionsOpen(false);
         this.setReaderFontOptionsOpen(false);
+        const toolbarMenu = anchor === sectionToggle;
         const section = this.readerSections?.sections.get(offset);
+        const actions = this.createElement('div', { class: 'markdown-section-actions', role: 'group' });
         const add = (action, label, title) => {
-            sectionMenu.appendChild(this.createElement('button', {
+            actions.appendChild(this.createElement('button', {
                 class: 'markdown-translation-language-option', type: 'button',
                 role: 'menuitem', tabindex: '-1', 'data-section-action': action,
                 ...(title ? { title, 'aria-description': title } : {}),
             }, label));
         };
         sectionMenu.replaceChildren();
-        if (section && section.completed === section.total) {
+        sectionMenu.removeAttribute('aria-describedby');
+        if (!toolbarMenu) {
+            if (!section || section.completed !== section.total) return;
+            this.addSectionSummary(section.title);
             add('show', this.t('ai.showCurrentSection'), section.title);
-            if (!section.fullDocument) {
+            if (!section.fullDocument && !this.model.correctionMode && this.model.translationStatus !== 'loading') {
                 add('again', this.t('ai.retranslateSection'), section.title);
             }
         }
-        else if (section && !section.fullDocument) {
-            add('translate', sectionActionLabel(section, this.t, true), section.title);
+        else if (isCurrentDocumentTranslated(this.model)) {
+            const language = this.t(translationLanguageMessageKey(this.model.translationTargetLanguage));
+            this.addSectionSummary(this.t('ai.documentTranslatedLanguage', { language }), true);
+            if (this.canRetranslateDocument()) add('document-again', this.t('ai.retranslateDocument'));
         }
-        if (anchor === sectionToggle && this.canFollowReading()) {
-            const hint = this.t('ai.followReadingHint');
-            const follow = this.createElement('button', {
-                class: 'markdown-translation-language-option', type: 'button',
-                role: 'menuitemcheckbox', tabindex: '-1', 'data-section-action': 'follow',
-                'aria-checked': String(this.viewportTranslation.enabled),
-                'aria-description': hint,
-                title: hint,
-            });
-            appendChildren(
-                follow,
-                this.createElement('span', {}, this.t('ai.followReading')),
-                createLucideIcon(this.document, LUCIDE_ICONS.check, {
-                    size: 14, className: 'markdown-section-follow-check',
-                })
-            );
-            sectionMenu.appendChild(follow);
-        }
-        if (anchor === sectionToggle || section?.fullDocument) {
+        else {
+            if (this.model.translationStatus === 'partial' && this.model.translationTotalBlocks) {
+                this.addSectionSummary(this.t('ai.documentCoverage', {
+                    completed: this.model.translationCompletedBlocks,
+                    total: this.model.translationTotalBlocks,
+                }));
+            }
+            if (section && !section.fullDocument && section.completed < section.total) {
+                add('translate', sectionActionLabel(section, this.t, true), section.title);
+            }
+            if (this.canFollowReading()) actions.appendChild(this.createFollowReadingOption());
             if (this.viewportTranslation.enabled && this.model.translationStatus === 'loading') {
                 if (this.readerSections.total <= MAX_DOCUMENT_TRANSLATION_BLOCKS) {
                     add('finish', this.t('ai.finishDocument', {
@@ -4907,8 +4883,9 @@ class MarkdownTabView {
                 }
             }
             else if (!translateDocument.disabled) add('document', translateDocument.getAttribute('title'));
-            if (!retranslateDocument.hidden) add('document-again', this.t('ai.retranslateDocument'));
         }
+        const first = actions.firstElementChild;
+        if (first) sectionMenu.appendChild(actions);
         if (!sectionMenu.firstElementChild) return;
         this.menuSection = section;
         this.sectionMenuAnchor = anchor;
@@ -4922,14 +4899,50 @@ class MarkdownTabView {
             sectionMenu.style.left = Math.max(8, Math.min(box.left - toolbar.left, maxLeft)) + 'px';
             sectionMenu.style.top = Math.max(0, top - toolbar.top) + 'px';
         }
-        sectionMenu.firstElementChild.setAttribute('tabindex', '0');
-        sectionMenu.firstElementChild.focus?.();
+        if (first) first.setAttribute('tabindex', '0');
+        else sectionMenu.setAttribute('tabindex', '-1');
+        (first || sectionMenu).focus?.();
+    }
+
+    addSectionSummary(text, complete = false) {
+        const summary = this.createElement('div', {
+            id: 'mktero-section-summary', class: 'markdown-section-summary',
+        }, text);
+        if (complete) summary.prepend(createLucideIcon(this.document, LUCIDE_ICONS.check, { size: 14 }));
+        this.elements.sectionMenu.appendChild(summary);
+        this.elements.sectionMenu.setAttribute('aria-describedby', summary.id);
+    }
+
+    createFollowReadingOption() {
+        const hint = this.t('ai.followReadingHint');
+        const follow = this.createElement('button', {
+            class: 'markdown-translation-language-option', type: 'button',
+            role: 'menuitemcheckbox', tabindex: '-1', 'data-section-action': 'follow',
+            'aria-checked': String(this.viewportTranslation.enabled),
+            'aria-description': hint, title: hint,
+        });
+        appendChildren(
+            follow,
+            this.createElement('span', {}, this.t('ai.followReading')),
+            createLucideIcon(this.document, LUCIDE_ICONS.check, {
+                size: 14, className: 'markdown-section-follow-check',
+            })
+        );
+        return follow;
+    }
+
+    canRetranslateDocument() {
+        return isCurrentDocumentTranslated(this.model)
+            && !this.elements.sectionToggle.disabled && !this.documentActionBusy
+            && !this.model.correctionMode && typeof this.model.onTranslateDocument === 'function'
+            && (this.readerSections?.total ?? this.model.translationTotalBlocks ?? 0) <= MAX_DOCUMENT_TRANSLATION_BLOCKS;
     }
 
     canFollowReading() {
         const index = this.readerSections;
         return Boolean(index && !index.outdated && index.total && index.total <= MAX_SCOPED_SOURCE_BLOCKS
-            && !this.model.correctionMode && typeof this.editor.measureReadingWindow === 'function');
+            && !this.model.correctionMode && !followWorkFinished(this.model)
+            && typeof this.editor.measureReadingWindow === 'function');
     }
 
     toggleViewportTranslation() {
@@ -5152,21 +5165,35 @@ class MarkdownTabView {
         });
     }
 
-    runDocumentRetranslationAction() {
-        if (this.elements.retranslateDocument.disabled
-            || this.documentActionBusy
-            || typeof this.model.onTranslateDocument !== 'function') {
-            return;
+    async confirmRetranslation(section, returnFocus) {
+        const { cacheKey, markdown, translationTargetLanguage: targetLanguage } = this.model;
+        const index = this.readerSections;
+        const languageKey = translationLanguageMessageKey(targetLanguage);
+        if (!languageKey || this.documentActionBusy || this.elements.sectionToggle.disabled) return;
+        const messageKey = section
+            ? (section.hasChildren ? 'ai.confirmSectionTree' : 'ai.confirmSection')
+            : 'ai.confirmDocument';
+        const accepted = await this.confirmationDialog.confirm({
+            title: this.t(section ? 'ai.confirmSectionTitle' : 'ai.confirmDocumentTitle'),
+            message: this.t(messageKey, {
+                section: section?.title || '', language: this.t(languageKey),
+            }),
+            confirmLabel: this.t('ai.retranslateChangedDialogConfirm'),
+            cancelLabel: this.t('dialog.cancel'),
+            icon: LUCIDE_ICONS.languages, confirmIcon: LUCIDE_ICONS.languages, returnFocus,
+        });
+        const current = this.model;
+        if (!accepted || this.destroyed || this.documentActionBusy || this.elements.sectionToggle.disabled
+            || current.cacheKey !== cacheKey || current.markdown !== markdown
+            || current.translationTargetLanguage !== targetLanguage
+            || current.translationStatus === 'loading' || current.correctionMode
+            || index !== this.readerSections) return;
+        if (section) {
+            if (section.fullDocument) return;
+            return this.runSectionTranslation(section, 'again');
         }
-        this.setTranslationLanguagesOpen(false);
-        this.translatedViewButton()?.focus?.();
-        try {
-            Promise.resolve(this.model.onTranslateDocument({
-                forceRetranslate: true,
-            })).catch(error => this.reportTranslationError(error));
-        }
-        catch (error) {
-            this.reportTranslationError(error);
+        if (this.canRetranslateDocument()) {
+            return current.onTranslateDocument({ forceRetranslate: true, targetLanguage });
         }
     }
 
@@ -5289,8 +5316,7 @@ class MarkdownTabView {
         this.focusTranslationLanguageMenuButton(target);
     }
 
-    // The menu ends with an action (cancel or retranslate) that has no
-    // language, so arrow keys move between elements, not language codes.
+    // Include the cancel action in keyboard navigation during translation.
     focusTranslationLanguageMenuButton(target) {
         if (!target) return;
         for (const option of this.translationLanguageMenuButtons()) {
@@ -7296,17 +7322,6 @@ class MarkdownTabView {
         );
         this.elements.errorReport.querySelector('.message-action-label')
             .replaceChildren(this.t('diagnostics.action'));
-        this.elements.retranslateDocument.setAttribute(
-            'aria-label',
-            this.t('ai.retranslateDocument')
-        );
-        this.elements.retranslateDocument.setAttribute(
-            'title',
-            this.t('ai.retranslateDocument')
-        );
-        this.elements.retranslateDocumentLabel.textContent = this.t(
-            'ai.retranslateDocument'
-        );
         this.elements.correctionFinish.textContent = this.t('revision.finish');
         this.elements.translationViewLabel.textContent = this.t(
             'ai.translationViewLabel'
@@ -7682,7 +7697,9 @@ class MarkdownTabView {
         const translationReady = hasAvailableTranslation(model);
         const completeTranslationReady = hasCompleteTranslation(model);
         const following = this.viewportTranslation.enabled;
-        const sectionMode = this.canFollowReading() || Boolean(this.readerSections?.sections.size);
+        const sectionMode = isCurrentDocumentTranslated(model) || this.canFollowReading()
+            || Boolean(this.readerSections?.sections.size)
+            || (model.translationStatus === 'partial' && Boolean(this.readerSections));
         const fullTooLarge = this.readerSections?.total > MAX_DOCUMENT_TRANSLATION_BLOCKS;
         const hasWaiting = Boolean(model.translationUntranslatedBlockIDs?.length);
         const translating = model.translationStatus === 'loading';
@@ -7697,7 +7714,6 @@ class MarkdownTabView {
         const documentActionHidden = fullTooLarge && !translating
             || completeTranslationReady && !partial && !hasWaiting && !model.translationScopeTotal
             || translationReady && !partial && !translating;
-        this.elements.retranslateDocument.hidden = !translationReady || fullTooLarge;
         const sectionToggle = this.elements.sectionToggle;
         sectionToggle.hidden = !sectionMode || translating && !following;
         this.elements.translateDocument.hidden = !sectionToggle.hidden || documentActionHidden;
@@ -7714,10 +7730,6 @@ class MarkdownTabView {
                 action.disabled = sectionToggle.disabled;
             }
         }
-        this.elements.retranslateDocument.disabled = !translationReady || fullTooLarge
-            || translating && !following
-            || loadingView.visible
-            || Boolean(this.documentActionBusy);
         this.elements.translateDocument.disabled = !translationAvailable || documentActionHidden
             || loadingView.visible
             || (Boolean(this.documentActionBusy)
@@ -7909,12 +7921,8 @@ class MarkdownTabView {
                 && this.elements.translationLanguageOptions.contains(focused);
             this.setTranslationLanguagesOpen(false);
             this.elements.translationLanguageOptions.replaceChildren(
-                ...groups.map(group => (
-                    this.createTranslationLanguageGroup(group)
-                )),
-                translating
-                    ? this.createTranslationCancelOption()
-                    : this.elements.retranslateDocument
+                ...groups.map(group => this.createTranslationLanguageGroup(group)),
+                ...(translating ? [this.createTranslationCancelOption()] : [])
             );
             this.translationLanguageSignature = signature;
             if (optionHadFocus) button.focus?.();
@@ -10495,6 +10503,20 @@ function hasAvailableTranslation(model) {
             && model.translationBlocks.length > 0
             && typeof model.translatedMarkdown === 'string'
             && typeof model.comparisonMarkdown === 'string';
+}
+
+function isCurrentDocumentTranslated(model) {
+    return model.translationStatus === 'ready'
+        && isSupportedAITargetLanguage(model.translationTargetLanguage)
+        && !model.translationUntranslatedBlockIDs?.length
+        && !model.translationFailedBlocks?.length
+        && (!model.translationTotalBlocks || model.translationCompletedBlocks === model.translationTotalBlocks);
+}
+
+function followWorkFinished(model) {
+    return isCurrentDocumentTranslated(model)
+        || (model.translationStatus === 'partial' && !model.translationUntranslatedBlockIDs?.length
+            && Boolean(model.translationFailedBlocks?.length));
 }
 
 function hasCompleteTranslation(model) {

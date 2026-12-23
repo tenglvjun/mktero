@@ -952,9 +952,6 @@ test('translates the document and switches between three reading modes', async (
         const failureNavigation = shadow.querySelector(
             '.markdown-translation-failure-navigation'
         );
-        const retranslateDocument = shadow.querySelector(
-            '#mktero-retranslate-document'
-        );
         const failurePosition = shadow.querySelector(
             '.markdown-translation-failure-position'
         );
@@ -999,7 +996,7 @@ test('translates the document and switches between three reading modes', async (
             shadow.querySelector('.markdown-translation-language'),
             null
         );
-        assert.equal(retranslateDocument.hidden, true);
+        assert.equal(view.elements.sectionToggle.hidden, true);
         assert.equal(selector.getAttribute('role'), 'radiogroup');
         assert.equal(originalMode.getAttribute('role'), 'radio');
         assert.equal(originalMode.getAttribute('aria-checked'), 'true');
@@ -1140,7 +1137,7 @@ test('translates the document and switches between three reading modes', async (
             translatedMode.getAttribute('title'),
             'Translation: Simplified Chinese'
         );
-        assert.equal(retranslateDocument.hidden, false);
+        assert.equal(view.elements.sectionToggle.hidden, false);
         assert.equal(originalMode.disabled, false);
         assert.equal(translatedMode.disabled, false);
         assert.equal(compareMode.disabled, false);
@@ -1336,23 +1333,11 @@ test('translates the document and switches between three reading modes', async (
             }]
         );
 
-        assert.equal(
-            shadow.querySelector('#mktero-translation-language-options')
-                .contains(retranslateDocument),
-            true
-        );
-        assert.equal(
-            shadow.querySelector('#mktero-document-action-menu')
-                .contains(retranslateDocument),
-            false
-        );
-        retranslateDocument.click();
         assert.deepEqual(actions, [
             'translate',
             'cancel',
             'translated',
             'compare',
-            'retranslate-all',
         ]);
 
         originalMode.click();
@@ -1614,7 +1599,7 @@ test('chooses translated, incomplete, and new languages from the translated tab'
     }
 });
 
-test('retranslates the document from the end of the translation language menu', () => {
+test('keeps language navigation separate from confirmed document retranslation', async () => {
     const actions = [];
     const model = createModel({
         status: 'ready',
@@ -1641,24 +1626,10 @@ test('retranslates the document from the end of the translation language menu', 
     const { view, shadow } = createView(model);
     const trigger = shadow.querySelector('[data-translation-view="translated"]');
     const menu = shadow.querySelector('#mktero-translation-language-options');
-    const retranslate = shadow.querySelector('#mktero-retranslate-document');
-
     try {
-        assert.equal(
-            shadow.querySelector('#mktero-document-action-menu')
-                .contains(retranslate),
-            false
-        );
         trigger.click();
         assert.equal(menu.hidden, false);
-        // The action closes the menu, after every language.
-        assert.ok(menu.lastElementChild === retranslate);
-        assert.equal(retranslate.hidden, false);
-        assert.equal(retranslate.disabled, false);
-        assert.equal(retranslate.getAttribute('role'), 'menuitem');
-        assert.equal(retranslate.textContent, 'Retranslate document');
-
-        // Arrow keys reach the action even though it has no language.
+        assert.equal(menu.querySelectorAll('[data-translation-retranslate]').length, 0);
         let focused = null;
         for (const option of menu.querySelectorAll(
             '.markdown-translation-language-option'
@@ -1667,28 +1638,29 @@ test('retranslates the document from the end of the translation language menu', 
         }
         const languages = [...menu.querySelectorAll('[data-translation-language]')];
         dispatchKeyboardEvent(languages[0], 'ArrowUp');
-        assert.ok(focused === retranslate);
-        assert.equal(retranslate.getAttribute('tabindex'), '0');
+        assert.ok(focused === languages.at(-1));
+        assert.equal(languages.at(-1).getAttribute('tabindex'), '0');
         assert.equal(languages[0].getAttribute('tabindex'), '-1');
         dispatchKeyboardEvent(languages.at(-1), 'ArrowDown');
-        assert.ok(focused === retranslate);
-        dispatchKeyboardEvent(retranslate, 'ArrowDown');
         assert.ok(focused === languages[0]);
-        dispatchKeyboardEvent(retranslate, 'End');
-        assert.ok(focused === retranslate);
+        dispatchKeyboardEvent(languages[0], 'End');
+        assert.ok(focused === languages.at(-1));
 
-        retranslate.click();
-        assert.deepEqual(actions, ['retranslate-all']);
+        view.elements.sectionToggle.click();
         assert.equal(menu.hidden, true);
+        shadow.querySelector('[data-section-action="document-again"]').click();
+        assert.match(shadow.querySelector('.mktero-confirmation-message').textContent, /Simplified Chinese/);
+        assert.deepEqual(actions, []);
+        shadow.querySelector('[data-confirmation-action="confirm"]').click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(actions, ['retranslate-all']);
 
-        // While translating, cancel takes the action's place.
         view.render({
             ...model,
             translationStatus: 'loading',
             translationRequestedTargetLanguage: 'zh-CN',
         });
         trigger.click();
-        assert.equal(menu.contains(retranslate), false);
         assert.ok(
             menu.lastElementChild
                 === menu.querySelector('#mktero-cancel-translation-language')
@@ -1696,11 +1668,8 @@ test('retranslates the document from the end of the translation language menu', 
 
         view.render(model);
         trigger.click();
-        assert.ok(menu.lastElementChild === retranslate);
-        assert.equal(
-            menu.querySelectorAll('#mktero-retranslate-document').length,
-            1
-        );
+        assert.equal(menu.querySelectorAll('[data-translation-cancel]').length, 0);
+        assert.equal(menu.querySelectorAll('[data-translation-retranslate]').length, 0);
     }
     finally {
         view.destroy();
@@ -3498,7 +3467,7 @@ test('groups document actions by purpose and hides groups with nothing in them',
         assert.deepEqual(groups.map(group => group.hidden), [true, false, false]);
         for (const id of [
             '#mktero-citation-graph',
-            '#mktero-retranslate-document',
+            '#mktero-translation-scope',
             '#mktero-translate-document',
             '#mktero-source-peek-toggle',
             '#mktero-export-actions',
@@ -13728,7 +13697,126 @@ test('a section that has not been requested is source text, not a failed transla
     assert.equal(pair.alignmentUnits, undefined);
 });
 
-test('toolbar scope and completed section menu use original offsets in a translated view', t => {
+function completedPaper(changes = {}) {
+    const markdown = changes.markdown ?? 'Publisher.\n\n## Method\n\nText.\n\n### Data\n\nMore.\n\n## Results\n\nEnd.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const translations = blocks.map(block => ({
+        id: block.id,
+        markdown: block.requestMarkdown.replace('Publisher.', '出版信息。'),
+    }));
+    const views = createDocumentTranslationViews(markdown, blocks, translations);
+    return createModel({
+        ...views, status: 'ready', sourceKind: 'markdown', markdown, cacheKey: 'b'.repeat(64),
+        translationStatus: 'ready', translationView: 'compare', translationTargetLanguage: 'zh-CN',
+        translationBlocks: translations, translationBlockRanges: views.blockRanges,
+        translationTotalBlocks: blocks.length, translationCompletedBlocks: blocks.length,
+        translationFailedBlocks: [], translationUntranslatedBlockIDs: [],
+        onTranslateDocument: assert.fail, onTranslateRange: assert.fail,
+        onSetTranslationView() {}, onSelectTranslationLanguage() {}, ...changes,
+    });
+}
+
+test('completed toolbar stays identical before and inside the first section', t => {
+    const model = completedPaper();
+    const { view } = createView(model, {}, {
+        localization: createLocalization({ zoteroLocale: 'zh-CN' }),
+    });
+    t.after(() => view.destroy());
+    const { sectionToggle, sectionMenu } = view.elements;
+    view.editor.measureReadingWindow = () => ({ visible: { from: 0, to: 10 } });
+    for (const translationView of ['compare', 'original', 'translated']) {
+        view.render({ ...model, translationView });
+        for (const offset of [0, view.outlineHeadingItems()[0].offset]) {
+            view.syncActiveNavigation(offset);
+            sectionToggle.click();
+            assert.equal(sectionToggle.hidden, false);
+            assert.equal(sectionMenu.hidden, false);
+            assert.match(sectionMenu.textContent, /全文已翻译 · 简体中文/);
+            const actions = [...sectionMenu.querySelectorAll('[data-section-action]')];
+            assert.deepEqual(actions.map(button => button.dataset.sectionAction), ['document-again']);
+            dispatchKeyboardEvent(actions[0], 'Home');
+            assert.equal(actions[0].getAttribute('tabindex'), '0');
+            view.closeSectionMenu();
+        }
+    }
+});
+
+test('a heading covering the whole paper only offers to show its translation', t => {
+    const { view, shadow } = createView(completedPaper({ markdown: '# Paper\n\n## Methods\n\nText.' }));
+    t.after(() => view.destroy());
+    shadow.querySelector('[data-translate-section="0"]').click();
+    const { sectionMenu } = view.elements;
+    assert.equal(sectionMenu.hidden, false);
+    assert.equal(sectionMenu.querySelector('.markdown-section-summary').textContent, 'Paper');
+    const actions = [...sectionMenu.querySelectorAll('[data-section-action]')];
+    assert.deepEqual(actions.map(button => button.dataset.sectionAction), ['show']);
+});
+
+test('follow stops on the last completed batch without cancelling it', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const done = completedPaper({ onCancelDocumentTranslation: assert.fail });
+    const partial = {
+        ...done, translationStatus: 'partial',
+        translationCompletedBlocks: done.translationTotalBlocks - 1,
+        translationUntranslatedBlockIDs: [done.translationBlocks.at(-1).id],
+        async onTranslateRange() {
+            await Promise.resolve();
+            view.render(done);
+        },
+    };
+    const { view } = createView(partial);
+    t.after(() => view.destroy());
+    view.editor.measureReadingWindow = () => ({ visible: { from: 0, to: done.comparisonMarkdown.length } });
+    view.handleTabSelection(true);
+    const { sectionToggle, sectionMenu } = view.elements;
+    sectionToggle.click();
+    assert.match(sectionMenu.textContent, /Document 6\/7 blocks translated/);
+    sectionMenu.querySelector('[data-section-action="follow"]').click();
+    assert.equal(sectionToggle.classList.contains('is-following'), true);
+    t.mock.timers.tick(600);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sectionToggle.classList.contains('is-following'), false);
+    assert.equal(sectionToggle.hidden, false);
+    sectionToggle.click();
+    assert.equal(sectionMenu.querySelectorAll('[data-section-action="follow"]').length, 0);
+});
+
+test('retranslation requires a current, confirmed document or section', async t => {
+    const calls = [];
+    const model = completedPaper({
+        onTranslateDocument: options => calls.push(options),
+        onTranslateRange: options => calls.push(options),
+    });
+    const { view, shadow } = createView(model);
+    t.after(() => view.destroy());
+    const choose = action => shadow.querySelector('[data-section-action="' + action + '"]').click();
+    const answer = async action => {
+        shadow.querySelector('[data-confirmation-action="' + action + '"]').click();
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    assert.equal(shadow.querySelectorAll('[data-translation-retranslate]').length, 0);
+    view.elements.sectionToggle.click();
+    choose('document-again');
+    assert.equal(calls.length, 0);
+    await answer('cancel');
+    assert.equal(calls.length, 0);
+    const start = model.markdown.indexOf('## Method');
+    shadow.querySelector('[data-translate-section="' + start + '"]').click();
+    choose('again');
+    assert.match(shadow.querySelector('.mktero-confirmation-dialog').textContent, /Method.*subsections/);
+    await answer('confirm');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].scope.from, start);
+    assert.equal(calls[0].scope.to, model.markdown.indexOf('## Results'));
+    assert.equal(calls[0].forceRetranslate, true);
+    view.elements.sectionToggle.click();
+    choose('document-again');
+    view.render({ ...model, translationTargetLanguage: 'ja-JP' });
+    await answer('confirm');
+    assert.equal(calls.length, 1);
+});
+
+test('toolbar scope and completed section menu use original offsets in a translated view', async t => {
     const markdown = '## First\n\nHello.\n\n## Second\n\nNext.';
     const blocks = collectMarkdownTranslationBlocks(markdown);
     const translations = blocks.map(block => ({
@@ -13765,8 +13853,12 @@ test('toolbar scope and completed section menu use original offsets in a transla
     const again = shadow.querySelector('[data-section-action="again"]');
     assert.equal(again.getAttribute('title'), 'First');
     again.click();
+    assert.equal(calls.length, 1);
+    shadow.querySelector('[data-confirmation-action="confirm"]').click();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls[1].scope.to, start);
     assert.equal(calls[1].forceRetranslate, true);
+    view.editor.measureReadingWindow = () => null;
     view.render({
         ...model, translationCachedLanguages: ['ja-JP'],
         translationUntranslatedBlockIDs: [], translationFailedBlocks: [{ id: blocks.at(-1).id }],
@@ -13774,6 +13866,8 @@ test('toolbar scope and completed section menu use original offsets in a transla
     assert.equal(view.elements.translateDocument.hidden, true);
     view.elements.sectionToggle.click();
     assert.equal(shadow.querySelector('[data-section-action="document"]').textContent, 'Retry incomplete translation');
+    assert.equal(shadow.querySelectorAll('[data-section-action="follow"]').length, 0);
+    assert.equal(shadow.querySelectorAll('[data-section-action="document-again"]').length, 0);
     view.render({ ...model, translationStatus: 'loading', translationScopeCompleted: 1, translationScopeTotal: 2 });
     assert.match(view.elements.translationStatus.textContent, /Section 1\/2/);
     assert.match(view.elements.translateDocument.title, /Section 1\/2/);

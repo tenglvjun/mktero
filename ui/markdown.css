@@ -2834,6 +2834,35 @@ main {
     transform: none;
 }
 
+.markdown-section-summary {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    font: 12px/1.4 var(--ui-font);
+    letter-spacing: -0.015em;
+}
+
+.markdown-section-summary svg {
+    flex: none;
+    color: var(--accent-strong);
+}
+
+.markdown-section-actions {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+}
+
+.markdown-section-summary + .markdown-section-actions {
+    padding-top: 2px;
+    border-top: 1px solid var(--border-subtle);
+}
+
 .markdown-section-menu [data-section-action] {
     display: block;
     padding: 7px 10px;

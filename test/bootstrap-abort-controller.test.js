@@ -1162,8 +1162,9 @@ test('uses the language menu without changing the default translation language',
 
     const invalidReply = headingTranslationReply('<script>invalid</script>');
     providerReplies.push(invalidReply, invalidReply, invalidReply);
-    translatedMode.click();
-    shadow.querySelector('#mktero-retranslate-document').click();
+    shadow.querySelector('#mktero-translation-scope').click();
+    shadow.querySelector('[data-section-action="document-again"]').click();
+    shadow.querySelector('[data-confirmation-action="confirm"]').click();
     await waitFor(() => providerRequests.length === 6);
     await waitFor(() => languageOptions().every(option => !option.disabled));
     assert.equal(translatedMode.textContent, 'Korean');
@@ -1460,6 +1461,10 @@ test('uses the language menu without changing the default translation language',
         assert.equal(toast(second).textContent, 'Document translated');
         assert.equal(second.querySelector('.markdown-translation-context').hidden, true);
         assert.equal(readerPresentation.model.translationStatus, 'ready');
+        second.querySelector('#mktero-translation-scope').click();
+        assert.match(second.querySelector('#mktero-section-menu').textContent, /Document translated · Korean/);
+        assert.equal(second.querySelectorAll('[data-section-action]').length, 1);
+        second.querySelector('#mktero-translation-scope').click();
         assert.equal(requests.slice(2).reduce((sum, size) => sum + size, 0), 18);
         assert.equal((await cache.getTranslationByLanguage(cacheKey, 'ko-KR')).partial, false);
 
@@ -1498,6 +1503,8 @@ test('uses the language menu without changing the default translation language',
         providerReplies.push(...Array(16).fill(() => '[]'));
         section(second, '### 2.1').click();
         second.querySelector('[data-section-action="again"]').click();
+        second.querySelector('[data-confirmation-action="confirm"]').click();
+        await waitFor(() => model.translationStatus === 'loading');
         second.querySelector('[data-translation-view="original"]').click();
         await waitFor(() => model.translationStatus === 'ready' && model.translationError);
         assert.equal(toast(second).hidden, true);
@@ -1621,6 +1628,15 @@ test('uses the language menu without changing the default translation language',
         assert.equal(model.translationView, 'compare');
         assert.equal(model.translationCompletedBlocks, 1);
         assert.equal(providerRequests.length, first + 1);
+        root.querySelector('[data-translation-view="original"]').click();
+        assert.equal(model.translationView, 'original');
+        assert.equal(toggle().getAttribute('aria-checked'), 'false');
+        root.querySelector('[data-section-action="follow"]').click();
+        assert.equal(toggle().getAttribute('aria-checked'), 'true');
+        preferenceObservers.get('extensions.mktero.aiModel').callback('other');
+        assert.equal(root.querySelector('#mktero-section-menu').hidden, true);
+        assert.equal(toggle().getAttribute('aria-checked'), 'false');
+        root.querySelector('[data-section-action="follow"]').click();
         await model.onSelectTranslationLanguage(model.translationTargetLanguage);
         assert.equal(model.translationView, 'translated');
         assert.equal(toggle().getAttribute('aria-checked'), 'true');
@@ -1642,23 +1658,16 @@ test('uses the language menu without changing the default translation language',
         assert.equal(pending.signal.aborted, true);
         assert.equal(model.translationCompletedBlocks, 8);
         assert.equal(providerRequests.length, first + 3);
-        assert.equal(toggle().getAttribute('aria-checked'), 'false');
-        root.querySelector('[data-section-action="follow"]').click();
-        root.querySelector('[data-translation-view="original"]').click();
-        assert.equal(model.translationView, 'original');
-        assert.equal(toggle().getAttribute('aria-checked'), 'false');
-        root.querySelector('[data-section-action="follow"]').click();
-        assert.equal(toggle().getAttribute('aria-checked'), 'true');
-        preferenceObservers.get('extensions.mktero.aiModel').callback('other');
-        assert.equal(root.querySelector('#mktero-section-menu').hidden, true);
-        assert.equal(toggle().getAttribute('aria-checked'), 'false');
-        root.querySelector('[data-section-action="follow"]').click();
+        assert.equal(toggle(), null);
+        assert.ok(root.querySelector('[data-section-action="document-again"]'));
         mainWindow.Zotero_Tabs.close('tab-12');
         toolbarButtons[0].click();
         const reopened = (await waitFor(() => mainWindow.tabRoot('tab-13'))).shadowRoot;
         await waitFor(() => readerPresentation.model !== model && readerPresentation.model.translationCompletedBlocks === 8);
         reopened.querySelector('#mktero-translation-scope').click();
-        assert.equal(reopened.querySelector('[data-section-action="follow"]').getAttribute('aria-checked'), 'false');
+        assert.equal(reopened.querySelector('#mktero-section-menu').hidden, false);
+        assert.equal(reopened.querySelectorAll('[data-section-action="follow"]').length, 0);
+        assert.ok(reopened.querySelector('[data-section-action="document-again"]'));
         assert.equal(providerRequests.length, first + 3);
     });
 

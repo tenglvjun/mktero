@@ -115,7 +115,7 @@ Mktero requests the batch containing your current passage first when it needs tr
 
 Use `Cancel` to stop. You can keep reading the latest visible translation in this tab. Reopening the paper loads the last progress saved on this computer. Choose `Continue` or `Finish document translation` to resume. If saving fails, the reader shows a warning and you can keep reading in the open tab.
 
-Choose `Translated` beside a heading to read the saved translation or explicitly retranslate the section. The toolbar menu also offers `Retranslate document`. Retranslation sends the chosen range to your provider again and may incur charges. While a completed translation is being redone, you can read the previous version. Cancelling or a failed retry keeps that version available.
+Open the toolbar translation menu to check the progress for the selected language. Once the entire document is translated, the menu shows the language and `Retranslate document…` wherever you are in the paper. Choose `Translated` beside a heading to view or retranslate that section. The confirmation shows the language and whether the section includes subsections. Confirming sends that range to your provider again and may incur charges. You can read the previous translation while waiting or after cancellation or failure.
 
 The language menu opens existing translations and section progress locally. Choosing `Translate document into` a new language starts a full translation. When a section covers all translatable blocks, the action is labeled `Translate document`. You can use selection, document or as-you-read translation even without an outline.
 
@@ -123,7 +123,7 @@ Mktero groups the article into bounded Markdown batches, protects formulas, cita
 
 ### Translate as I read
 
-Open the translation menu in the toolbar and click anywhere on the `Translate as I read` row. A check mark means it is on for this tab. The box starts unchecked each time you open a paper. With no translation yet, the first verified result opens in `Bilingual`. You can keep reading in `Bilingual` or `Translation`.
+Open the translation menu in the toolbar and click anywhere on the `Translate as I read` row. A check mark means it is on for this tab. It starts off each time you open a paper. When the document is complete or only failed blocks remain, it turns off and the option disappears. With no translation yet, the first verified result opens in `Bilingual`. You can keep reading in `Bilingual` or `Translation`.
 
 After you pause for 600 ms, Mktero sends visible untranslated blocks to your AI provider first. It may include up to two blocks in the next screen and two in the half screen above. These requests may incur charges. A table or list counts as one whole block. The reader keeps sentences that span a display equation together. Each round uses at most two batches. If more visible text remains, another round can finish it while you stay there. To retry a failed passage, request its section or finish the document manually.
 
