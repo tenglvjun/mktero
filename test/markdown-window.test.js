@@ -7169,6 +7169,9 @@ test('keeps the saved reading position as the model restore target', () => {
 
     assert.equal(anchors.length, 1);
     assert.equal(model.restoreReadingOffset, anchors[0].offset);
+    editorOptions.onViewportChange(0);
+    assert.equal(anchors.at(-1).offset, 0);
+    assert.equal(model.restoreReadingOffset, 0);
     view.destroy();
 });
 
@@ -13814,6 +13817,69 @@ test('retranslation requires a current, confirmed document or section', async t 
     view.render({ ...model, translationTargetLanguage: 'ja-JP' });
     await answer('confirm');
     assert.equal(calls.length, 1);
+});
+
+test('saves a changed mode without scrolling at the document start', () => {
+    const writes = [];
+    const model = completedPaper({
+        onReadingPositionChange: (anchor, details) => writes.push({ anchor, details }),
+    });
+    const { view } = createView(model);
+    view.syncActiveNavigation(0);
+    view.flushPersistedReadingPosition();
+    assert.equal(writes.at(-1)?.details?.readingMode?.view, 'compare');
+    view.render({ ...model, translationView: 'original' });
+    view.destroy();
+    assert.equal(writes.at(-1).anchor.offset, 0);
+    assert.equal(writes.at(-1).details.positionChanged, false);
+    assert.deepEqual(writes.at(-1).details.readingMode, { view: 'original', targetLanguage: 'zh-CN' });
+});
+
+test('a temporary source reveal survives refresh without changing the preferred reading mode', t => {
+    const writes = [];
+    const model = completedPaper({
+        translationView: 'translated',
+        onReadingPositionChange: (anchor, details) => writes.push({ anchor, details }),
+        onSetTranslationView(next) {
+            model.translationView = next;
+            view.render(model);
+        },
+    });
+    const { view, shadow } = createView(model);
+    t.after(() => view.destroy());
+    const offset = model.markdown.indexOf('Text.');
+    model.revealMarkdownOffset = offset;
+    model.onSetTranslationView('original');
+    model.annotationOverlay = { matched: [], unmatched: [] };
+    view.render(model);
+    view.flushPersistedReadingPosition();
+    assert.equal(writes.at(-1).anchor.offset, offset);
+    assert.equal(writes.at(-1).details.readingMode.view, 'translated');
+    shadow.querySelector('[data-translation-view="original"]').click();
+    view.flushPersistedReadingPosition();
+    assert.equal(writes.at(-1).details.readingMode.view, 'original');
+    assert.equal(writes.at(-1).details.positionChanged, false);
+});
+
+test('maps the saved source passage into the requested view on reopen', t => {
+    const model = completedPaper();
+    const sourceOffset = model.markdown.indexOf('## Results');
+    const range = model.translationBlockRanges.find(block => block.sourceFrom === sourceOffset);
+    for (const [translationView, expected] of [
+        ['compare', range.comparisonSourceFrom], ['translated', range.translatedFrom],
+    ]) {
+        const writes = [];
+        const { view } = createView({
+            ...model, translationView, restoreReadingOffset: sourceOffset,
+            onReadingPositionChange: anchor => writes.push(anchor),
+        });
+        t.after(() => view.destroy());
+        assert.notEqual(expected, sourceOffset);
+        assert.equal(view.editor.scrolledOffsets.at(-1), expected);
+        assert.equal(view.translationSourceOffset(), sourceOffset);
+        view.flushPersistedReadingPosition();
+        assert.deepEqual(writes, [], 'restoring an unchanged passage must not overwrite another window');
+    }
 });
 
 test('toolbar scope and completed section menu use original offsets in a translated view', async t => {

@@ -178,6 +178,7 @@ export function createTranslationLoadingChanges({
 
 export function createConversionReadyChanges(result) {
     const changes = {
+        restoreReadingOffset: null,
         assets: [],
         assetBasePath: '',
         cacheKey: null,
@@ -253,6 +254,7 @@ export function createConversionFailureChanges(
 
 export function createEmptyTranslationState() {
     return {
+        restoreReadingMode: null,
         translationView: 'original',
         translationStatus: 'none',
         translationProgress: 0,

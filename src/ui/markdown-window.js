@@ -555,7 +555,9 @@ class MarkdownTabView {
         this.didRestorePersistedPosition = false;
         this.readingPositionTimer = null;
         this.readingFocusTimer = null;
-        this.lastPersistedReadingSignature = '';
+        this.currentReadingMode = null;
+        this.temporaryReadingView = null;
+        this.lastSavedReading = null;
         this.renderedSourceMap = [];
         this.sourcePeekTimer = null;
         this.sourcePeekMicrotask = false;
@@ -1257,18 +1259,19 @@ class MarkdownTabView {
                 && previousCacheKey !== nextCacheKey
             );
             this.renderedCacheKey = nextCacheKey;
-            // Annotation-only updates republish the same document. Rebuilding
             // A republished result can carry a new cache key for the very same
             // document. There is nothing to restore in that case: the reader is
             // already looking at the content, and re-applying the saved position
             // (or scrolling to the top) would move the view for no reason.
             if (conversionIdentityChanged) {
-                this.lastPersistedReadingSignature = '';
+                this.lastSavedReading = null;
+                this.currentReadingMode = null;
+                this.temporaryReadingView = null;
                 if (!documentChanged) {
                     this.didRestorePersistedPosition = true;
                 }
                 else if (Number.isFinite(model.restoreReadingOffset)) {
-                    this.restoreReadingPosition(model.restoreReadingOffset);
+                    this.restoreSourceReadingPosition(model.restoreReadingOffset);
                     this.didRestorePersistedPosition = true;
                 }
                 else {
@@ -1291,8 +1294,21 @@ class MarkdownTabView {
             }
             else if (!this.didRestorePersistedPosition
                 && Number.isFinite(model.restoreReadingOffset)) {
-                this.restoreReadingPosition(model.restoreReadingOffset);
+                this.restoreSourceReadingPosition(model.restoreReadingOffset);
                 this.didRestorePersistedPosition = true;
+            }
+            const previousReadingMode = this.currentReadingMode;
+            this.rememberReadingMode(model);
+            if (!sameSource && Number.isFinite(model.restoreReadingOffset)) {
+                const anchor = createMarkdownReadingPositionAnchor(model.markdown, this.translationSourceOffset());
+                this.lastSavedReading = {
+                    signature: readingPositionSignature(anchor), readingMode: this.currentReadingMode,
+                };
+            }
+            else if (previousReadingMode !== this.currentReadingMode && !model.restoreReadingMode) {
+                // Two items can share one PDF. Queue mode choices in the order they
+                // were made, even when another window closes before the scroll timer.
+                this.flushPersistedReadingPosition();
             }
             this.revealRequestedMarkdown();
             if (this.documentSearchOpen) {
@@ -4952,6 +4968,7 @@ class MarkdownTabView {
         }
         if (!this.canFollowReading() || this.model.translationStatus === 'loading') return;
         this.followLanguage = this.model.translationTargetLanguage || this.model.translationConfiguredTargetLanguage;
+        this.model.restoreReadingMode = null;
         this.model.onFollowReading?.();
         this.viewportTranslation.setEnabled(true);
         if (hasAvailableTranslation(this.model) && this.model.translationView === 'original') {
@@ -5201,6 +5218,7 @@ class MarkdownTabView {
         if (this.elements.translationViewButtons.every(button => button.disabled)
             || typeof this.model.onSetTranslationView !== 'function') return;
         this.setTranslationLanguagesOpen(false);
+        this.temporaryReadingView = null;
         if (view === 'original') this.stopViewportTranslation();
         this.model.onSetTranslationView(view);
     }
@@ -9351,6 +9369,19 @@ class MarkdownTabView {
         }
     }
 
+    restoreSourceReadingPosition(offset) {
+        const view = this.renderedTranslationView;
+        if (view === 'original' || offset === 0) return this.restoreReadingPosition(offset);
+        const ranges = this.renderedTranslationBlockRanges;
+        let anchor = createTranslationReadingPositionAnchor(offset, 'original', ranges);
+        if (!anchor) {
+            // A saved position can land in the whitespace between two blocks.
+            const adjacent = ranges.find(block => block.sourceFrom >= offset) || ranges.at(-1);
+            anchor = createTranslationReadingPositionAnchor(adjacent?.sourceFrom, 'original', ranges);
+        }
+        this.restoreReadingPosition(resolveTranslationReadingPosition(anchor, view, ranges) ?? 0);
+    }
+
     restoreReadingPosition(offset, viewportAnchor) {
         const requestedOffset = Number(offset);
         if (!Number.isFinite(requestedOffset)) return;
@@ -9358,6 +9389,26 @@ class MarkdownTabView {
         this.syncActiveNavigation(normalizedOffset);
         if (viewportAnchor) this.editor.scrollToOffset?.(normalizedOffset, viewportAnchor);
         else this.editor.scrollToOffset?.(normalizedOffset);
+    }
+
+    rememberReadingMode(model) {
+        if (model.restoreReadingMode) {
+            this.currentReadingMode = model.restoreReadingMode;
+            return;
+        }
+        const view = this.renderedTranslationView;
+        // A source reveal is consumed on the first render. Later annotation or
+        // figure updates must not turn that temporary view into a preference.
+        if (model.correctionMode || Number.isFinite(model.revealMarkdownOffset)) {
+            this.temporaryReadingView = view;
+            return;
+        }
+        const targetLanguage = normalizedTranslationLanguage(model.translationTargetLanguage);
+        if (!targetLanguage || !hasAvailableTranslation(model)) return;
+        if (this.temporaryReadingView === view && this.currentReadingMode?.targetLanguage === targetLanguage) return;
+        this.temporaryReadingView = null;
+        if (this.currentReadingMode?.view === view && this.currentReadingMode.targetLanguage === targetLanguage) return;
+        this.currentReadingMode = { view, targetLanguage };
     }
 
     schedulePersistedReadingPosition() {
@@ -9395,22 +9446,29 @@ class MarkdownTabView {
             this.model.markdown || '',
             sourceOffset
         );
-        if (anchor.offset <= 0) return;
+        const readingMode = this.currentReadingMode;
+        const previous = this.lastSavedReading;
+        if (!anchor.offset && !readingMode && !previous && !this.model.restoreReadingOffset) return;
         const signature = readingPositionSignature(anchor);
-        if (signature === this.lastPersistedReadingSignature) return;
-        this.lastPersistedReadingSignature = signature;
+        if (previous?.signature === signature && previous.readingMode === readingMode) return;
+        const positionChanged = previous ? signature !== previous.signature
+            : anchor.offset !== this.model.restoreReadingOffset;
+        const saved = { signature, readingMode };
+        this.lastSavedReading = saved;
         // This anchor describes the live viewport. Restoring it on the next
         // annotation refresh would snap the current line to the top.
         this.model.restoreReadingOffset = anchor.offset;
         this.didRestorePersistedPosition = true;
+        const failed = error => {
+            if (this.lastSavedReading === saved) this.lastSavedReading = null;
+            this.zotero?.logError?.(error);
+        };
         try {
-            const result = this.model.onReadingPositionChange(anchor);
-            if (result && typeof result.catch === 'function') {
-                result.catch(error => this.zotero?.logError?.(error));
-            }
+            const result = this.model.onReadingPositionChange(anchor, { readingMode, positionChanged });
+            result?.catch?.(failed);
         }
         catch (error) {
-            this.zotero?.logError?.(error);
+            failed(error);
         }
     }
 

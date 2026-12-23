@@ -47,6 +47,25 @@ test('restores a reading position across store instances', async t => {
     );
 });
 
+test('keeps a reading mode at offset zero and ignores damaged optional metadata', async t => {
+    const options = await createStoreOptions(t);
+    const store = new MarkdownReadingPositionStore(options);
+    const readingMode = { view: 'compare', targetLanguage: 'zh-CN' };
+    await store.save(SOURCE_HASH, {
+        cacheKey: MINERU_CACHE_KEY, anchor: { offset: 0 }, readingMode,
+    });
+    const restored = await new MarkdownReadingPositionStore(options).load(SOURCE_HASH, MINERU_CACHE_KEY);
+    assert.deepEqual(restored.readingMode, readingMode);
+    assert.equal(restored.anchor.offset, 0);
+    const file = path.join(options.rootPath, SOURCE_HASH + '.json');
+    const record = JSON.parse(await readFile(file, 'utf8'));
+    record.readingMode = { view: 'compare', targetLanguage: 'unsupported' };
+    await writeFile(file, JSON.stringify(record));
+    const fallback = await store.load(SOURCE_HASH, MINERU_CACHE_KEY);
+    assert.deepEqual(fallback.anchor, { offset: 0 });
+    assert.equal(Object.hasOwn(fallback, 'readingMode'), false);
+});
+
 test('keeps only the current conversion key for one PDF', async t => {
     const options = await createStoreOptions(t);
     const store = new MarkdownReadingPositionStore(options);

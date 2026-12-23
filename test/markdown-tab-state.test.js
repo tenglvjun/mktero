@@ -212,6 +212,7 @@ test('uses the normal empty and error states without a previous result', () => {
         correctionCount: 0,
         hasCorrections: false,
         correctionMode: false,
+        restoreReadingMode: null,
         translationView: 'original',
         translationStatus: 'none',
         translationProgress: 0,
@@ -264,6 +265,7 @@ test('clears figures when a successful reparse has no assets', () => {
         markdown: '# Reparsed',
         sourceKind: 'markdown',
     }), {
+        restoreReadingOffset: null,
         assets: [],
         assetBasePath: '',
         cacheKey: null,
@@ -279,6 +281,7 @@ test('clears figures when a successful reparse has no assets', () => {
         correctionCount: 0,
         hasCorrections: false,
         correctionMode: false,
+        restoreReadingMode: null,
         translationView: 'original',
         translationStatus: 'none',
         translationProgress: 0,

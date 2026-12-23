@@ -1798,7 +1798,7 @@ async function openItemAsMarkdown(itemID, {
             runtime.referenceImportService,
             { getSourceItemID: () => itemID }
         ),
-        onReadingPositionChange: anchor => saveReadingPosition(itemID, anchor),
+        onReadingPositionChange: (anchor, details) => saveReadingPosition(itemID, anchor, details),
         zoteroNotes: createTabNotesBridge(() => itemID),
     });
     if (cachedSelection) {
@@ -3127,6 +3127,7 @@ async function attachReadingPosition(result) {
         if (!record?.anchor) return result;
         return {
             ...result,
+            restoreReadingMode: record.readingMode ?? null,
             restoreReadingOffset: resolveMarkdownReadingPosition(
                 result.markdown,
                 record.anchor
@@ -3291,22 +3292,23 @@ function recordTranslationStarted() {
     }
 }
 
-function saveReadingPosition(itemID, anchor) {
+function saveReadingPosition(itemID, anchor, { readingMode, positionChanged = true } = {}) {
     const model = runtime.presenter?.get(itemID)?.model;
     // Reading activity is counted before the cache-key guard below: a document
     // whose position cannot be persisted is still being read, and dropping the
     // signal because of a storage detail would undercount the thing this exists
     // to measure.
-    recordReadingProgress(itemID, anchor, model?.markdown);
+    if (positionChanged) recordReadingProgress(itemID, anchor, model?.markdown);
     if (!runtime.readingPositions
         || typeof model?.sourceHash !== 'string'
         || typeof model?.cacheKey !== 'string') {
         return;
     }
-    Promise.resolve(runtime.readingPositions.save(model.sourceHash, {
+    return runtime.readingPositions.save(model.sourceHash, {
         cacheKey: model.cacheKey,
         anchor,
-    })).catch(error => logMkteroError(error));
+        readingMode,
+    });
 }
 
 function revisionBase(itemID, result) {
@@ -3409,7 +3411,7 @@ function setCorrectionMode(itemID, enabled) {
     }
     runtime.presenter.update(presentation, {
         correctionMode: Boolean(enabled),
-        ...(enabled ? { translationView: 'original' } : {}),
+        ...(enabled ? { translationView: 'original', restoreReadingMode: null } : {}),
     });
     return true;
 }
@@ -3439,6 +3441,7 @@ function setTranslationView(documentID, view) {
     }
     runtime.presenter.update(presentation, {
         translationView: normalized,
+        restoreReadingMode: null,
         ...(normalized !== 'original' ? { correctionMode: false } : {}),
     });
     return true;
@@ -3527,6 +3530,7 @@ async function translateDocument(documentID, {
     });
     runtime.presenter.update(presentation, {
         correctionMode: false,
+        restoreReadingMode: null,
         ...(previousTranslation ? {} : { translationView: 'original' }),
         translationStatus: 'loading',
         ...loadingTranslation,
@@ -4317,7 +4321,11 @@ async function attachCachedDocumentTranslation(result, signal, { deferPublish } 
         ...cachedTranslationLanguageState(variants),
         translationOutdatedLanguages: outdatedLanguages,
     };
-    const visibleTranslation = variants.find(translation => !translation.partial)
+    const wanted = result.restoreReadingMode;
+    const matching = wanted && variants.find(translation => (
+        translation.targetLanguage === wanted.targetLanguage && translation.completedBlocks > 0
+    ));
+    const visibleTranslation = matching || variants.find(translation => !translation.partial)
         || variants.find(translation => translation.targetLanguage === targetLanguage)
         || variants[0];
     if (!visibleTranslation) {
@@ -4330,8 +4338,9 @@ async function attachCachedDocumentTranslation(result, signal, { deferPublish } 
     return {
         ...result,
         ...languageState,
+        restoreReadingMode: matching ? null : wanted ?? null,
         ...documentTranslationChanges(visibleTranslation, {
-            translationView: 'original',
+            translationView: matching ? wanted.view : 'original',
             configuredTargetLanguage: targetLanguage,
         }),
     };
@@ -4372,27 +4381,38 @@ async function readSyncedDocumentTranslations(itemID, model, options) {
 
 async function loadSyncedDocumentTranslations(presentation, itemID, signal) {
     const { model } = presentation;
-    const { cacheKey, markdown } = model;
+    const { cacheKey, markdown, restoreReadingMode } = model;
     const selection = presentation.translationLanguageSelection;
     const read = {};
     presentation.translationAttachmentRead = read;
-    const variants = await readSyncedDocumentTranslations(itemID, model, { signal });
+    const variants = await readSyncedDocumentTranslations(itemID, model, { signal }).catch(error => {
+        logMkteroError(error);
+        return [];
+    });
     const current = presentation.model;
-    if (!variants.length || presentation.translationAttachmentRead !== read
+    if (presentation.translationAttachmentRead !== read || current.status !== 'ready'
         || presentation.closed || signal?.aborted
         || current.cacheKey !== cacheKey || current.markdown !== markdown) return;
+    if (!variants.length && !restoreReadingMode) return;
+    // A manual view change can happen while Zotero is still reading the attachment.
+    const canApply = presentation.translationLanguageSelection === selection
+        && current.restoreReadingMode === restoreReadingMode
+        && current.translationStatus !== 'loading' && !current.correctionMode;
     const complete = new Set(current.translationCachedLanguages || []);
     for (const variant of variants) complete.add(variant.targetLanguage);
-    const visible = current.translationTargetLanguage
+    const preferred = restoreReadingMode && variants.find(entry => (
+        entry.targetLanguage === restoreReadingMode.targetLanguage
+    ));
+    const visible = preferred || (current.translationTargetLanguage
         ? variants.find(entry => entry.targetLanguage === current.translationTargetLanguage)
-        : variants.find(entry => entry.targetLanguage === current.translationConfiguredTargetLanguage) || variants[0];
+        : variants.find(entry => entry.targetLanguage === current.translationConfiguredTargetLanguage) || variants[0]);
     runtime.presenter?.update(presentation, {
+        restoreReadingMode: null,
         translationCachedLanguages: [...complete],
         translationPartialLanguages: (current.translationPartialLanguages || []).filter(language => !complete.has(language)),
-        ...(visible && current.translationStatus !== 'loading'
-            && presentation.translationLanguageSelection === selection
+        ...(visible && canApply
             ? documentTranslationChanges(visible, {
-                translationView: current.translationView || 'original',
+                translationView: preferred ? restoreReadingMode.view : current.translationView || 'original',
                 configuredTargetLanguage: current.translationConfiguredTargetLanguage,
             }) : {}),
     });
@@ -4428,6 +4448,7 @@ async function selectTranslationLanguage(documentID, targetLanguage) {
     const presentation = runtime.presenter?.get(documentID);
     if (!presentation || !isSupportedAITargetLanguage(targetLanguage)) return false;
     const current = presentation.model;
+    current.restoreReadingMode = null;
     if (hasCurrentTranslationProfile(current) && current.translationTargetLanguage === targetLanguage
         && (current.translationStatus === 'ready' || current.translationUntranslatedBlockIDs?.length)) {
         return setTranslationView(documentID, 'translated');
@@ -6218,6 +6239,7 @@ async function openExcerptMarkdown(row, { isCurrent, getViewports }) {
 
 function excerptRevealChanges(range) {
     return {
+        restoreReadingMode: null,
         translationView: 'original',
         revealMarkdownOffset: range.markdownFrom,
         revealMarkdownTo: range.markdownTo,
@@ -6264,6 +6286,7 @@ function consumeSelectionRevealChanges(itemID, model) {
     const target = selectionRevealChanges(model, sourceRange);
     if (!target) return {};
     return {
+        restoreReadingMode: null,
         translationView: target.view,
         revealMarkdownOffset: target.offset,
         ...(Number.isSafeInteger(target.to) && target.to > target.offset

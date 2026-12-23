@@ -1071,8 +1071,11 @@ test('uses the language menu without changing the default translation language',
     const secondTranslatedMode = secondShadow.querySelector(
         '[data-translation-view="translated"]'
     );
-    await waitFor(() => secondTranslatedMode.textContent
-        === 'Simplified Chinese');
+    // Both Zotero items point at the same PDF and conversion. The second window
+    // opens at the latest choice, even before the first window's scroll timer.
+    await waitFor(() => !secondTranslatedMode.disabled);
+    assert.equal(secondTranslatedMode.textContent, 'Japanese');
+    assert.equal(secondTranslatedMode.getAttribute('aria-checked'), 'true');
     assert.deepEqual(readerOpenCounts.map(counts => counts.translations), [0, 0]);
     secondTranslatedMode.click();
     secondShadow.querySelector(
@@ -1271,6 +1274,10 @@ test('uses the language menu without changing the default translation language',
             const restoreTranslate = restoredShadow.querySelector(
                 '#mktero-translate-document'
             );
+            await waitFor(() => !restoredShadow.querySelector('[data-translation-view="translated"]').disabled);
+            assert.equal(readerPresentation.model.translationView, 'translated');
+            assert.match(restoredShadow.querySelector('.cm-content').textContent, /수정된 논문/);
+            restoredShadow.querySelector('[data-translation-view="original"]').click();
             await waitFor(() => restoredShadow.querySelector(
                 '.cm-content'
             ).textContent.includes('Study'));
@@ -1370,6 +1377,12 @@ test('uses the language menu without changing the default translation language',
         const localShadow = (await waitFor(() => mainWindow.tabRoot('tab-5'))).shadowRoot;
         const localMode = localShadow.querySelector('[data-translation-view="translated"]');
         await waitFor(() => !localMode.disabled);
+        assert.equal(readerPresentation.model.translationTargetLanguage, 'ja-JP');
+        assert.equal(readerPresentation.model.translationView, 'translated');
+        assert.equal(localMode.getAttribute('aria-checked'), 'true');
+        await waitFor(() => localShadow.querySelector('.cm-content').textContent.includes('同期済みの論文'));
+        assert.equal(localShadow.querySelector('.markdown-translation-toast').hidden, true);
+        assert.equal(providerRequests.length, 7);
         localMode.click();
         localShadow.querySelector('[data-translation-language="zh-CN"]').click();
         await waitFor(() => localShadow.querySelector('.cm-content').textContent.includes('论文'));
@@ -1416,9 +1429,15 @@ test('uses the language menu without changing the default translation language',
         section(first, '## 2. Method').click();
         await coverage(first, 6);
         assert.deepEqual(requests, [3, 3]);
+        first.querySelector('#mktero-translation-scope').click();
+        first.querySelector('[data-section-action="follow"]').click();
         mainWindow.Zotero_Tabs.close('tab-6');
         let second = await open('tab-7');
         await coverage(second, 6);
+        assert.equal(readerPresentation.model.translationView, 'compare');
+        second.querySelector('#mktero-translation-scope').click();
+        assert.equal(second.querySelector('[data-section-action="follow"]').getAttribute('aria-checked'), 'false');
+        second.querySelector('#mktero-translation-scope').click();
         assert.equal(toast(second).hidden, true);
         section(second, '## 2. Method').click();
         second.querySelector('[data-section-action="show"]').click();
@@ -1453,6 +1472,7 @@ test('uses the language menu without changing the default translation language',
         mainWindow.Zotero_Tabs.close('tab-7');
         second = await open('tab-8');
         await coverage(second, 14);
+        assert.equal(readerPresentation.model.translationView, 'original');
         finish = second.querySelector('#mktero-translate-document');
         providerReplies.push(reply, reply);
         startTranslation(second, /10 blocks left/);
@@ -1664,11 +1684,62 @@ test('uses the language menu without changing the default translation language',
         toolbarButtons[0].click();
         const reopened = (await waitFor(() => mainWindow.tabRoot('tab-13'))).shadowRoot;
         await waitFor(() => readerPresentation.model !== model && readerPresentation.model.translationCompletedBlocks === 8);
+        assert.equal(readerPresentation.model.translationView, 'translated');
         reopened.querySelector('#mktero-translation-scope').click();
         assert.equal(reopened.querySelector('#mktero-section-menu').hidden, false);
         assert.equal(reopened.querySelectorAll('[data-section-action="follow"]').length, 0);
         assert.ok(reopened.querySelector('[data-section-action="document-again"]'));
         assert.equal(providerRequests.length, first + 3);
+    });
+
+    await t.test('restores a translation available only as an attachment until the reader chooses another view', async () => {
+        const requestCount = providerRequests.length;
+        mainWindow.Zotero_Tabs.close('tab-13');
+        await cache.put(cacheKey, { markdown, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        await cache.deleteTranslation(cacheKey);
+        await putCachedTranslation(cache, cacheKey, markdown, {
+            targetLanguage: 'zh-CN', translatedMarkdown: '# 论文',
+        });
+        const open = async id => {
+            toolbarButtons[0].click();
+            const shadow = (await waitFor(() => mainWindow.tabRoot(id))).shadowRoot;
+            await waitFor(() => readerPresentation.tabID === id && readerPresentation.model.status === 'ready');
+            return shadow;
+        };
+        const original = await open('tab-14');
+        await waitFor(() => readerPresentation.model.translationCachedLanguages.includes('ja-JP'));
+        original.querySelector('[data-translation-view="translated"]').click();
+        original.querySelector('[data-translation-language="ja-JP"]').click();
+        await waitFor(() => readerPresentation.model.translationTargetLanguage === 'ja-JP');
+        original.querySelector('[data-translation-view="compare"]').click();
+        mainWindow.Zotero_Tabs.close('tab-14');
+
+        const restored = await open('tab-15');
+        await waitFor(() => readerPresentation.model.translationCachedLanguages.includes('ja-JP'));
+        assert.equal(readerPresentation.model.translationView, 'compare');
+        assert.match(restored.querySelector('.cm-content').textContent, /同期済みの論文/);
+        mainWindow.Zotero_Tabs.close('tab-15');
+
+        const delay = Promise.withResolvers();
+        const relations = globalThis.Zotero.Relations;
+        const lookup = relations.getByPredicateAndObject;
+        relations.getByPredicateAndObject = async (...args) => {
+            await delay.promise;
+            return lookup(...args);
+        };
+        const pending = await open('tab-16');
+        try {
+            assert.equal(readerPresentation.model.translationView, 'original');
+            pending.querySelector('[data-translation-view="compare"]').click();
+        }
+        finally {
+            relations.getByPredicateAndObject = lookup;
+            delay.resolve();
+        }
+        await waitFor(() => readerPresentation.model.translationCachedLanguages.includes('ja-JP'));
+        assert.equal(readerPresentation.model.translationTargetLanguage, 'zh-CN');
+        assert.match(pending.querySelector('.cm-content').textContent, /论文/);
+        assert.equal(providerRequests.length, requestCount);
     });
 
     const targetObserverID = preferenceObservers.get(

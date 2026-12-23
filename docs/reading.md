@@ -115,6 +115,8 @@ Mktero requests the batch containing your current passage first when it needs tr
 
 Use `Cancel` to stop. You can keep reading the latest visible translation in this tab. Reopening the paper loads the last progress saved on this computer. Choose `Continue` or `Finish document translation` to resume. If saving fails, the reader shows a warning and you can keep reading in the open tab.
 
+Reopening a paper restores your reading position, view and selected translation language, including partially translated papers. If the matching translation is unavailable, the paper opens in `Original`. You can switch views and read a saved translation without starting an AI request.
+
 Open the toolbar translation menu to check the progress for the selected language. Once the entire document is translated, the menu shows the language and `Retranslate document…` wherever you are in the paper. Choose `Translated` beside a heading to view or retranslate that section. The confirmation shows the language and whether the section includes subsections. Confirming sends that range to your provider again and may incur charges. You can read the previous translation while waiting or after cancellation or failure.
 
 The language menu opens existing translations and section progress locally. Choosing `Translate document into` a new language starts a full translation. When a section covers all translatable blocks, the action is labeled `Translate document`. You can use selection, document or as-you-read translation even without an outline.
