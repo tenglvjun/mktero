@@ -58,6 +58,7 @@ import {
     setReferenceHighlight,
     setTableHighlight,
     setTranslationRanges,
+    setTranslationPlaceholders,
     setTranslationFailures,
     setTranslationPairs,
     setTranslationPairHighlight,
@@ -2227,6 +2228,9 @@ export function createInlineMarkdownEditor({
         return sharedEmptyAnnotationOverlay;
     };
     let openSelectionKey = null;
+    const placeholderEffect = ranges => setTranslationPlaceholders.of({
+        ranges, translated: currentTranslationView === 'translated',
+    });
     const setDocument = ({
         markdown,
         annotationOverlay,
@@ -2239,6 +2243,7 @@ export function createInlineMarkdownEditor({
         documentTitle = '',
         sourceActionRanges,
         translationRanges,
+        translationPlaceholders = NO_EDITOR_RANGES,
         translationFailures,
         translationPairs,
         translationView = 'original',
@@ -2415,6 +2420,7 @@ export function createInlineMarkdownEditor({
                 ? [setRestoredFigures.of(currentRestoredFigures)]
                 : []),
             setTranslationRanges.of(translationRanges || NO_EDITOR_RANGES),
+            placeholderEffect(translationPlaceholders),
             setTranslationFailures.of(translationFailures || NO_EDITOR_RANGES),
             setTranslationPairs.of(currentTranslationPairs.filter(pair => !pair.displayEquation).map(pair => {
                 const sourceFrom = translationView === 'compare'
@@ -2638,6 +2644,10 @@ export function createInlineMarkdownEditor({
                 options.align === 'center' ? 'center' : 'start',
                 Number.isFinite(options.viewportOffset) ? options : null
             );
+        },
+        setTranslationPlaceholders(ranges) {
+            activateDOMGlobals(ownerWindow);
+            view.dispatch({ effects: placeholderEffect(ranges) });
         },
         setDocumentSearchHighlights(value = {}) {
             activateDOMGlobals(ownerWindow);

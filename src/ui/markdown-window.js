@@ -692,13 +692,15 @@ class MarkdownTabView {
         this.setReaderAlignment(this.readerAlignment);
         this.syncSourcePeekToggle();
         this.readerWindowFocused = document.hasFocus?.() ?? true;
+        this.followRequestIDs = null;
+        this.followWork = { requested: null, waiting: new Set() };
         this.viewportTranslation = createViewportTranslation({
             setTimer: (fn, delay) => this.ownerWindow.setTimeout(fn, delay),
             clearTimer: id => this.ownerWindow.clearTimeout(id),
             read: remainingVisibleIDs => this.readTranslationViewport(remainingVisibleIDs),
             run: (request, isCurrent) => this.translateViewport(request, isCurrent),
-            onReset: () => this.setFollowStatus(null),
-            onWaiting: () => this.syncFollowStatus(),
+            onReset: ({ keepRunning } = {}) => this.showFollowWork(keepRunning ? this.followRequestIDs : null),
+            onWaiting: () => this.showQueuedTranslation(),
             onError: error => {
                 this.closeSectionMenu();
                 this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
@@ -1064,14 +1066,20 @@ class MarkdownTabView {
                 const previousTranslationBlockRanges = sameSource && previousTranslationView === 'original'
                     && !this.renderedTranslationBlockRanges?.length
                     ? model.translationBlockRanges : this.renderedTranslationBlockRanges;
+                let readingOffset = this.activeNavigationOffset;
                 if (documentChanged && sameSource) {
-                    viewportAnchor = this.editor.readingViewportAnchor?.(this.activeNavigationOffset);
+                    // A status row can occupy the blank line between blocks.
+                    // Anchor its paragraph, which has an ID across snapshots.
+                    if (this.viewportTranslation.enabled && readingOffset > 0) {
+                        while (this.renderedMarkdown[readingOffset] === '\n') readingOffset++;
+                    }
+                    viewportAnchor = this.editor.readingViewportAnchor?.(readingOffset);
                 }
                 translationAnchor = documentChanged
                     && this.renderedMarkdown !== undefined
-                    && (this.activeNavigationOffset > 0 || viewportAnchor?.viewportOffset < 0)
+                    && (readingOffset > 0 || viewportAnchor?.viewportOffset < 0)
                     ? createTranslationReadingPositionAnchor(
-                        this.activeNavigationOffset,
+                        readingOffset,
                         previousTranslationView,
                         previousTranslationBlockRanges
                     )
@@ -1164,6 +1172,7 @@ class MarkdownTabView {
                                 : {}),
                         }))
                         : [],
+                    translationPlaceholders: this.followPlaceholders(nextView),
                     translationFailures: createVisibleTranslationFailures(
                         model,
                         translatedView,
@@ -1313,7 +1322,6 @@ class MarkdownTabView {
                 this.flushPersistedReadingPosition();
             }
             this.revealRequestedMarkdown();
-            if (!documentLayerUnchanged && !elements.followStatus.hidden) this.syncFollowStatus();
             if (this.documentSearchOpen) {
                 this.runDocumentSearch({
                     keepIndex: true,
@@ -2253,11 +2261,6 @@ class MarkdownTabView {
             translationToastLabel
         );
         readingLayout.appendChild(translationToast);
-        const followStatus = this.createElement('div', {
-            class: 'markdown-follow-status', role: 'status', 'aria-atomic': 'true',
-        });
-        followStatus.hidden = true;
-        readingLayout.appendChild(followStatus);
         const sourcePeekImage = this.createElement('img', {
             class: 'markdown-source-peek-image',
             alt: '',
@@ -2566,7 +2569,6 @@ class MarkdownTabView {
             readingProgressBar,
             translationToast,
             translationToastLabel,
-            followStatus,
             editorSection,
             actionToggle: documentActions.toggle,
             actionMenu: documentActions.menu,
@@ -5007,17 +5009,6 @@ class MarkdownTabView {
 
     bindReadingScroll(scroller) {
         const activate = () => this.setViewportTranslationActive(this.readerTabSelected);
-        const { followStatus, readingLayout } = this.elements;
-        // Keep the text under the indicator readable and selectable. The
-        // indicator itself never receives pointer events.
-        this.listen(readingLayout, 'pointermove', ({ clientX, clientY }) => {
-            if (followStatus.hidden) return;
-            const box = followStatus.getBoundingClientRect();
-            followStatus.classList.toggle('is-obscuring-text',
-                clientX >= box.left - 6 && clientX <= box.right + 6
-                && clientY >= box.top - 6 && clientY <= box.bottom + 6);
-        });
-        this.listen(readingLayout, 'pointerleave', () => followStatus.classList.remove('is-obscuring-text'));
         this.listen(this.ownerWindow, 'focus', () => {
             this.readerWindowFocused = true;
             activate();
@@ -5111,31 +5102,35 @@ class MarkdownTabView {
         return candidates.blockIDs.length ? candidates : null;
     }
 
-    syncFollowStatus() {
+    showQueuedTranslation() {
         if (!this.canFollowReading() || this.editor.hasReadingSelection?.()
-            || this.deferredTranslationView || this.readingOverlayOpen()) return this.setFollowStatus(null);
-        const candidates = this.readingCandidates();
-        if (!candidates) return this.setFollowStatus(null);
-        // A small scroll may reveal a passage already included in the nearby batch.
-        const inFlight = candidates.visibleIDs.some(id => this.followRequestIDs?.has(id));
-        this.setFollowStatus(inFlight ? 'ai.followTranslating' : 'ai.followWaiting');
+            || this.deferredTranslationView || this.readingOverlayOpen()) return;
+        this.showFollowWork(this.followRequestIDs, this.readingCandidates()?.visibleIDs);
     }
 
-    setFollowStatus(message) {
-        const { followStatus } = this.elements;
-        if (!message) {
-            if (followStatus.hidden) return;
-            followStatus.hidden = true;
-            followStatus.classList.remove('is-obscuring-text');
-            followStatus.replaceChildren();
-            return;
+    showFollowWork(requested = null, visibleIDs = []) {
+        if (this.destroyed) return;
+        const waiting = visibleIDs.filter(id => !requested?.has(id));
+        if (this.followWork.requested === requested && !waiting.length && !this.followWork.waiting.size) return;
+        this.followWork = { requested, waiting: new Set(waiting) };
+        this.editor.setTranslationPlaceholders?.(this.followPlaceholders(this.renderedTranslationView));
+    }
+
+    followPlaceholders(view) {
+        const work = this.followWork;
+        const index = this.readerSections;
+        if (!index || (!work.requested && !work.waiting.size)) return [];
+        const failed = new Set(this.model.translationFailedBlocks?.map(block => block.id));
+        const ranges = view === 'original' ? index.blocks : this.model.translationBlockRanges || [];
+        const placeholders = [];
+        for (const block of ranges) {
+            const { id } = block;
+            const waiting = work.waiting.has(id);
+            if (!waiting && !work.requested?.has(id)) continue;
+            if (index.completed.has(id) || failed.has(id)) continue;
+            placeholders.push({ id, ...displayedSourceRange(block, view), waiting });
         }
-        const label = this.t(message);
-        if (followStatus.textContent === label) return;
-        this.clearTranslationToast();
-        const icon = message === 'ai.followWaiting' ? LUCIDE_ICONS.clock : LUCIDE_ICONS.loaderCircle;
-        followStatus.replaceChildren(createLucideIcon(this.document, icon, { size: 15 }), label);
-        followStatus.hidden = false;
+        return placeholders;
     }
 
     async translateViewport({ visibleIDs, ...request }, isCurrent) {
@@ -5147,14 +5142,13 @@ class MarkdownTabView {
                 onViewportStart: ids => {
                     if (!isCurrent()) return;
                     this.followRequestIDs = new Set(ids);
-                    if (visibleIDs.some(id => this.followRequestIDs.has(id))) {
-                        this.setFollowStatus('ai.followTranslating');
-                    }
+                    this.showFollowWork(this.followRequestIDs, visibleIDs);
                 },
             });
         }
         finally {
             this.followRequestIDs = null;
+            if (this.followWork.requested) this.showFollowWork(null, [...this.followWork.waiting]);
         }
         const requested = new Set(request.scope.blockIDs);
         if (result?.failedBlocks?.some(block => requested.has(block.id))) {
@@ -7793,6 +7787,7 @@ class MarkdownTabView {
         const outdatedLanguage = outdatedTranslationLanguage(model);
         this.syncTranslatedViewLabel(model, translationReady);
         this.syncTranslationLanguageOptions(model, translationReady, outdatedLanguage);
+        this.elements.editorActions.classList.toggle('has-translation-view', translationReady);
         this.elements.translationViewLabel.hidden = !translationReady;
         this.elements.translationView.hidden = !translationReady;
         this.elements.translationFailureNavigation.hidden = !model.translationFailedBlocks?.length;
@@ -10732,6 +10727,12 @@ function visibleTranslationFailureRanges(model) {
         .sort((left, right) => left.from - right.from);
 }
 
+function displayedSourceRange(block, view) {
+    if (view === 'translated') return { from: block.translatedFrom, to: block.translatedTo };
+    if (view === 'compare') return { from: block.comparisonSourceFrom, to: block.comparisonSourceTo };
+    return { from: block.sourceFrom ?? block.from, to: block.sourceTo ?? block.to };
+}
+
 function translationFailureRangesForView(model, view, includeUntranslated = false) {
     const rangesByID = new Map(
         (model.translationBlockRanges || []).map(range => [range.id, range])
@@ -10742,16 +10743,8 @@ function translationFailureRangesForView(model, view, includeUntranslated = fals
     }
     return failures.flatMap(failure => {
         const block = rangesByID.get(failure.id);
-        const from = view === 'translated'
-            ? block?.translatedFrom
-            : view === 'compare'
-                ? block?.comparisonSourceFrom
-                : block?.sourceFrom;
-        const to = view === 'translated'
-            ? block?.translatedTo
-            : view === 'compare'
-                ? block?.comparisonSourceTo
-                : block?.sourceTo;
+        if (!block) return [];
+        const { from, to } = displayedSourceRange(block, view);
         return Number.isSafeInteger(from)
             && Number.isSafeInteger(to)
             && to > from

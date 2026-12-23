@@ -1641,12 +1641,31 @@ test('uses the language menu without changing the default translation language',
         });
         let visible = { from: 0, to: 11 };
         view.editor.measureReadingWindow = () => ({ visible });
-        const status = root.querySelector('.markdown-reading-layout .markdown-follow-status');
-        providerReplies.push(reply);
+        const placeholders = () => [...root.querySelectorAll('.cm-content .cm-mktero-translation-pending')];
+        const gate = Promise.withResolvers();
+        providerReplies.push(async body => {
+            await gate.promise;
+            return reply(body);
+        });
         toggle().click();
-        assert.equal(status.hidden, true);
-        await dwell();
-        assert.equal(status.hidden, true);
+        assert.equal(placeholders().length, 0);
+        const opening = dwell();
+        try {
+            await waitFor(() => providerRequests[first]);
+            assert.equal(placeholders().length, 1);
+            const [placeholder] = placeholders();
+            assert.equal(placeholder.previousElementSibling.textContent, 'Viewport 0.');
+            assert.equal(placeholder.textContent, 'Translating…');
+            assert.ok(placeholder.querySelector('.lucide-loader-circle'));
+            assert.equal(root.querySelector('.markdown-follow-status'), null);
+            assert.equal(view.editor.getMarkdown(), markdown);
+        }
+        finally {
+            gate.resolve();
+            await opening;
+        }
+        assert.equal(placeholders().length, 0);
+        assert.equal(root.querySelector('.cm-mktero-translation-line').textContent, '区域 0.');
         assert.equal(root.querySelector('.markdown-translation-toast').hidden, true);
         assert.equal(model.translationView, 'compare');
         assert.equal(model.translationCompletedBlocks, 1);
@@ -1675,16 +1694,21 @@ test('uses the language menu without changing the default translation language',
         const inFlight = dwell();
         const pending = await waitFor(() => providerRequests[first + 1]);
         assert.equal(JSON.parse(pending.body.messages.at(-1).content).length, 2);
-        assert.equal(status.hidden, false);
-        assert.equal(status.getAttribute('role'), 'status');
-        assert.equal(status.textContent, 'Translating visible text…');
+        assert.deepEqual(placeholders().map(row => row.nextElementSibling.textContent), ['Viewport 6.', 'Viewport 7.']);
+        assert.equal(view.editor.getMarkdown(), model.translatedMarkdown);
+        root.querySelector('[data-translation-view="compare"]').click();
+        assert.deepEqual(placeholders().map(row => row.previousElementSibling.textContent), ['Viewport 6.', 'Viewport 7.']);
+        assert.equal(root.querySelector('.cm-mktero-translation-line').textContent, '区域 0.');
+        await model.onSelectTranslationLanguage(model.translationTargetLanguage);
+        assert.deepEqual(placeholders().map(row => row.nextElementSibling.textContent), ['Viewport 6.', 'Viewport 7.']);
+        assert.equal(providerRequests.length, first + 2);
         assert.equal(root.querySelector('.markdown-translation-progress').hidden, true);
         assert.equal(root.querySelector('.markdown-translation-context').hidden, true);
         assert.equal(root.querySelector('.markdown-translation-toast').hidden, true);
         providerReplies.push(reply);
         await model.onTranslateDocument();
         await inFlight;
-        assert.equal(status.hidden, true);
+        assert.equal(placeholders().length, 0);
         assert.equal(pending.signal.aborted, true);
         assert.equal(model.translationCompletedBlocks, 8);
         assert.equal(providerRequests.length, first + 3);

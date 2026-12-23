@@ -2533,11 +2533,11 @@ main {
     clip: rect(0 0 0 0);
 }
 
-.markdown-follow-status,
 .markdown-translation-toast {
     position: absolute;
     z-index: 3;
     inset-block-end: 20px;
+    left: 50%;
     display: flex;
     width: max-content;
     max-width: calc(100% - 32px);
@@ -2551,38 +2551,9 @@ main {
     box-shadow: var(--shadow-float);
     font: 500 13px/1.4 var(--ui-font);
     overflow-wrap: anywhere;
+    transform: translateX(-50%);
     pointer-events: none;
     user-select: none;
-}
-
-.markdown-follow-status {
-    inset-inline-end: 18px;
-    inset-block-end: 8px;
-    gap: 6px;
-    padding: 5px 10px;
-    border-radius: 16px;
-    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
-    font: 12px/1.4 var(--ui-font);
-}
-
-.markdown-follow-status.is-obscuring-text {
-    opacity: 0;
-}
-
-.markdown-follow-status svg {
-    flex: none;
-    color: var(--accent-strong);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    .markdown-follow-status .lucide-loader-circle {
-        animation: mktero-spin 0.85s linear infinite;
-    }
-}
-
-.markdown-translation-toast {
-    left: 50%;
-    transform: translateX(-50%);
 }
 
 .markdown-translation-toast svg {
@@ -4307,11 +4278,48 @@ blockquote.mktero-note,
     text-wrap: pretty;
 }
 
+.cm-mktero-translation-pending:not(.is-compact) > span,
 .markdown-editor-host > .cm-editor .cm-mktero-translation-line {
     padding-inline: 18px 4px !important;
     box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 78%, transparent);
     color: var(--reader-text);
     background: var(--paper-translation-fill, color-mix(in srgb, var(--accent) 3%, transparent));
+}
+
+.cm-mktero-translation-pending {
+    padding-block-start: 0.8em;
+    user-select: none;
+}
+
+.markdown-editor-host .cm-mktero-translation-pending > span {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding-block: 11px;
+    color: var(--muted);
+    font: 13px/1.4 var(--ui-font);
+}
+
+.cm-mktero-translation-pending.is-compact {
+    display: flex;
+    min-height: calc(1em * var(--reader-line-height));
+    align-items: flex-end;
+    padding-block: 0 2px;
+}
+
+.cm-mktero-translation-pending.is-compact > span {
+    padding-block: 0;
+}
+
+.cm-mktero-translation-pending svg {
+    flex: none;
+    color: var(--accent-strong);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .cm-mktero-translation-pending .lucide-loader-circle {
+        animation: mktero-spin 0.85s linear infinite;
+    }
 }
 
 .markdown-editor-host > .cm-editor
@@ -6683,29 +6691,31 @@ blockquote.mktero-note,
     }
 }
 
-.has-annotation-tools .markdown-reader-controls { flex: none; }
-.has-annotation-tools .markdown-translation-view { flex: 0 1 auto; }
-.has-annotation-tools .markdown-translation-view-button { min-width: 0; }
+/* In translated mode the annotation tools disappear, but the language
+   selector still shares this row with the follow toggle. */
+:is(.has-annotation-tools, .has-translation-view) .markdown-reader-controls { flex: none; }
+.markdown-reader-toolbar .markdown-translation-view { flex: 0 1 auto; }
+.markdown-reader-toolbar .markdown-translation-view-button { min-width: 0; }
 
 @container markdown-reader (max-width: 860px) {
-    .has-annotation-tools.markdown-reader-toolbar { --toolbar-control-gap: 6px; }
-    .has-annotation-tools .markdown-translation-view-button { padding-inline: 5px; }
+    .markdown-reader-toolbar:is(.has-annotation-tools, .has-translation-view) { --toolbar-control-gap: 6px; }
+    .markdown-reader-toolbar .markdown-translation-view-button { padding-inline: 5px; }
 }
 
 @container markdown-reader (max-width: 620px) {
-    .has-annotation-tools.markdown-reader-toolbar { --toolbar-control-gap: 4px; }
+    .markdown-reader-toolbar:is(.has-annotation-tools, .has-translation-view) { --toolbar-control-gap: 4px; }
 }
 
 @container markdown-reader (max-width: 580px) {
-    .has-annotation-tools.markdown-reader-toolbar {
+    .markdown-reader-toolbar:is(.has-annotation-tools, .has-translation-view) {
         flex-wrap: wrap;
         row-gap: 4px;
     }
-    .has-annotation-tools .markdown-translation-controls {
+    .has-translation-view .markdown-translation-controls {
         flex: 0 1 230px;
         max-width: 100%;
     }
-    .has-annotation-tools .markdown-translation-view-button { padding-inline: 4px; }
+    .markdown-reader-toolbar .markdown-translation-view-button { padding-inline: 4px; }
 }
 
 @container mktero-view (max-width: 760px) {

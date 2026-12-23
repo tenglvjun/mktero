@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
 import { parseHTML } from 'linkedom';
 import { createLocalization } from '../src/i18n/localization.js';
 import {
@@ -2312,6 +2313,7 @@ test('updates Markdown and PDF annotations as one editor document', () => {
         sourceActionRanges: null,
         figureViews: [],
         translationRanges: [],
+        translationPlaceholders: [],
         translationFailures: [],
         translationPairs: [],
         translationView: 'original',
@@ -14041,6 +14043,41 @@ test('verified batches anchor the first bilingual view and wait for selection th
     assert.equal(view.translationSourceOffset(), offset);
 });
 
+test('a follow snapshot anchors the paragraph below a status row in the translated view', t => {
+    const markdown = 'Publisher.\n\nAbove.\n\nReading here.';
+    const article = completedPaper({ markdown, translationView: 'translated' });
+    const [first, above, current] = article.translationBlocks;
+    const model = {
+        ...article, translationStatus: 'partial', translationCompletedBlocks: 1,
+        translationUntranslatedBlockIDs: [above.id, current.id],
+    };
+    const paragraph = model.translatedMarkdown.indexOf('Reading here.');
+    const scrolls = [];
+    let reportViewport;
+    const { view, shadow } = createView(model, {}, {
+        editorFactory(options) {
+            reportViewport = options.onViewportChange;
+            return {
+                ...createTestInlineEditor(options),
+                measureReadingWindow: () => null,
+                readingViewportAnchor: offset => ({ viewportOffset: offset === paragraph ? 61 : 29 }),
+                scrollToOffset: (...args) => scrolls.push(args),
+            };
+        },
+    });
+    t.after(() => view.destroy());
+    view.elements.sectionToggle.click();
+    shadow.querySelector('[data-section-action="follow"]').click();
+    reportViewport(paragraph - 1);
+    const translations = [first, { ...above, markdown: '上一段。' }, current];
+    const views = createDocumentTranslationViews(markdown, collectMarkdownTranslationBlocks(markdown), translations);
+    view.render({
+        ...model, ...views, translationBlocks: translations, translationBlockRanges: views.blockRanges,
+        translationStatus: 'loading', translationCompletedBlocks: 2, translationUntranslatedBlockIDs: [current.id],
+    });
+    assert.deepEqual(scrolls.at(-1), [views.translatedMarkdown.indexOf('Reading here.'), { viewportOffset: 61 }]);
+});
+
 test('following a reader requires opt-in, a foreground tab and a deliberate reading movement', async t => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
     const markdown = 'First.\n\nSecond.\n\nThird.';
@@ -14123,6 +14160,29 @@ test('following a reader requires opt-in, a foreground tab and a deliberate read
     assert.equal(calls.length, 2);
 });
 
+function openFollowReader(t, model, measureReadingWindow) {
+    const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    const view = createMarkdownTabView({
+        document, model, stylesheetText: MARKDOWN_STYLES,
+        localization: createLocalization({ zoteroLocale: 'zh-CN' }),
+    });
+    t.after(() => {
+        view.destroy();
+        dom.window.close();
+    });
+    document.body.appendChild(view.root);
+    view.render(model);
+    view.editor.measureReadingWindow = measureReadingWindow;
+    view.handleTabSelection(true);
+    dom.window.dispatchEvent(new dom.window.Event('focus'));
+    const shadow = view.host.shadowRoot;
+    shadow.querySelector('#mktero-translation-scope').click();
+    shadow.querySelector('[data-section-action="follow"]').click();
+    const rows = () => [...shadow.querySelectorAll('.cm-content .cm-mktero-translation-pending')];
+    return { view, shadow, document, rows };
+}
+
 test('follow feedback distinguishes visible work from a new passage waiting behind it', async t => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
     const markdown = 'First.\n\nSecond.\n\nThird.';
@@ -14139,56 +14199,49 @@ test('follow feedback distinguishes visible work from a new passage waiting behi
             return task.promise;
         },
     });
-    const { view, shadow, document } = createView(model, {}, {
-        localization: createLocalization({ zoteroLocale: 'zh-CN' }),
-        editorFactory: options => ({
-            ...createTestInlineEditor(options),
-            measureReadingWindow: () => ({ visible, below: blocks[1] }),
-        }),
-    });
-    t.after(() => view.destroy());
+    const { view, shadow, document, rows } = openFollowReader(t, model, () => ({ visible, below: blocks[1] }));
     const scroller = shadow.querySelector('.cm-scroller');
-    const status = shadow.querySelector('.markdown-follow-status');
+    const status = () => rows().map(row => [row.previousElementSibling.textContent, row.textContent]);
     const scrollTo = block => {
         visible = block;
         scroller.dispatchEvent(new document.defaultView.Event('wheel'));
         scroller.scrollTop = block.from;
         scroller.dispatchEvent(new document.defaultView.Event('scroll'));
     };
-    view.handleTabSelection(true);
-    view.elements.sectionToggle.click();
-    shadow.querySelector('[data-section-action="follow"]').click();
     t.mock.timers.tick(599);
-    assert.equal(status.hidden, true);
+    assert.deepEqual(status(), []);
     t.mock.timers.tick(1);
-    assert.equal(status.textContent, '正在翻译当前内容…');
+    const started = [['First.', '正在翻译…'], ['Second.', '正在翻译…']];
+    assert.deepEqual(status(), started);
     scrollTo(blocks[2]);
-    assert.equal(status.hidden, true);
+    assert.deepEqual(status(), started);
     t.mock.timers.tick(600);
-    assert.equal(status.textContent, '当前内容等待翻译');
+    assert.deepEqual(status(), [...started, ['Third.', '等待翻译']]);
+    assert.ok(rows()[2].querySelector('.lucide-clock'));
     assert.equal(calls.length, 1);
     scrollTo(blocks[1]);
+    assert.deepEqual(status(), started);
     t.mock.timers.tick(600);
-    assert.equal(status.textContent, '正在翻译当前内容…', 'a prefetched passage is already in flight');
+    assert.deepEqual(status(), started, 'a prefetched passage is already in flight');
     scrollTo(blocks[2]);
     t.mock.timers.tick(600);
     calls[0].resolve();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(status.textContent, '当前内容等待翻译', 'keep the queue visible until the next request starts');
+    assert.deepEqual(status(), [['Third.', '等待翻译']], 'only the queued passage remains during handoff');
     t.mock.timers.tick(600);
     assert.equal(calls.length, 2);
-    assert.equal(status.textContent, '正在翻译当前内容…');
+    assert.deepEqual(status().at(-1), ['Third.', '正在翻译…']);
     view.handleTabSelection(false);
-    assert.equal(status.hidden, true);
+    assert.deepEqual(status(), []);
     calls[1].resolve();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(status.textContent, '');
+    assert.deepEqual(status(), []);
 });
 
-test('a visible translation clears its indicator while nearby work continues', async t => {
+test('a visible translation replaces only its placeholder while nearby work continues', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const tail = Promise.withResolvers();
-    const article = completedPaper({ markdown: 'First.\n\nSecond.\n\nThird.' });
+    const article = completedPaper({ markdown: 'Publisher.\n\nSecond.\n\nThird.' });
     const [, second, third] = article.translationBlocks;
     const model = {
         ...article, translationStatus: 'partial', translationCompletedBlocks: 1,
@@ -14198,25 +14251,62 @@ test('a visible translation clears its indicator while nearby work continues', a
             return tail.promise;
         },
     };
-    const { view, shadow } = createView(model);
-    t.after(() => view.destroy());
     const ranges = model.translationBlockRanges.map(block => ({
         from: block.comparisonSourceFrom, to: block.comparisonSourceTo,
     }));
-    view.editor.measureReadingWindow = () => ({ visible: ranges[1], below: ranges[2] });
-    view.handleTabSelection(true);
-    view.elements.sectionToggle.click();
-    shadow.querySelector('[data-section-action="follow"]').click();
-    const status = shadow.querySelector('.markdown-follow-status');
+    const { view, shadow, rows } = openFollowReader(t, model, () => ({ visible: ranges[1], below: ranges[2] }));
     t.mock.timers.tick(600);
-    assert.equal(status.hidden, false);
+    const sources = () => rows().map(row => row.previousElementSibling.textContent);
+    assert.deepEqual(sources(), ['Second.', 'Third.']);
+    const translations = [article.translationBlocks[0], { ...second, markdown: '第二段。' }, third];
+    const views = createDocumentTranslationViews(article.markdown,
+        collectMarkdownTranslationBlocks(article.markdown), translations);
     view.render({
-        ...model, translationStatus: 'loading', translationCompletedBlocks: 2,
+        ...model, ...views, translationBlocks: translations, translationBlockRanges: views.blockRanges,
+        translationStatus: 'loading', translationCompletedBlocks: 2,
         translationUntranslatedBlockIDs: [third.id],
     });
-    assert.equal(status.hidden, true);
+    assert.deepEqual(sources(), ['Third.']);
+    assert.deepEqual([...shadow.querySelectorAll('.cm-mktero-translation-line')].map(el => el.textContent),
+        ['出版信息。', '第二段。']);
     tail.resolve();
     await new Promise(resolve => setImmediate(resolve));
+    assert.equal(rows().length, 0);
+});
+
+test('a limited follow request keeps later visible blocks queued across batches', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const markdown = 'First.\n\n- List entry\n- Second entry\n\n| Column |\n| --- |\n| Table entry |';
+    const article = completedPaper({ markdown });
+    const [first, list, table] = article.translationBlocks;
+    const initial = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    const model = {
+        ...article, translationStatus: 'partial', translationCompletedBlocks: 0,
+        translationUntranslatedBlockIDs: [first.id, list.id, table.id],
+        onTranslateRange(request) {
+            if (request.scope.blockIDs.includes(first.id)) {
+                request.onViewportStart([first.id, list.id]);
+                return initial.promise;
+            }
+            request.onViewportStart([table.id]);
+            return next.promise;
+        },
+    };
+    const { view, rows } = openFollowReader(t, model, () => ({ visible: { from: 0, to: markdown.length } }));
+    t.mock.timers.tick(600);
+    assert.deepEqual(rows().map(row => row.textContent), ['正在翻译…', '正在翻译…', '等待翻译']);
+    assert.match(rows()[1].previousElementSibling.textContent, /Second entry/);
+    assert.match(rows()[2].previousElementSibling.textContent, /Table entry/);
+    view.render({ ...model, translationCompletedBlocks: 2, translationUntranslatedBlockIDs: [table.id] });
+    initial.resolve({ untranslatedBlockIDs: [table.id] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(rows().map(row => row.textContent), ['等待翻译']);
+    t.mock.timers.tick(600);
+    assert.deepEqual(rows().map(row => row.textContent), ['正在翻译…']);
+    next.resolve({ failedBlocks: [{ id: table.id }] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(rows().length, 0);
 });
 
 test('a reading dialog pauses follow requests and an invalid batch stops them', async t => {
