@@ -1653,9 +1653,13 @@ globalThis.onMainWindowUnload = function onMainWindowUnload({ window }) {
     runtime.citationPresenter?.closeForWindow(window);
 };
 
+function readerMainWindow(reader) {
+    return reader._window?.Zotero_Tabs ? reader._window : undefined;
+}
+
 async function openReaderAsMarkdown(reader, { forceRefresh = false } = {}) {
     return openItemAsMarkdown(reader.itemID, {
-        ownerWindow: reader._window?.Zotero_Tabs ? reader._window : undefined,
+        ownerWindow: readerMainWindow(reader),
         forceRefresh,
         entryPoint: 'reader-toolbar',
     });
@@ -6267,7 +6271,7 @@ async function openPdfSelectionAsMarkdown(reader, annotation, report) {
         openMarkdown: async itemID => {
             try {
                 await openItemAsMarkdown(itemID, {
-                    ownerWindow: reader._window?.Zotero_Tabs ? reader._window : undefined,
+                    ownerWindow: readerMainWindow(reader),
                     entryPoint: 'reader-selection',
                 });
                 return finishSelectionReveal(itemID);

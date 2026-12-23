@@ -339,6 +339,12 @@ test('only the active Zotero 11 splitter controls the native pane in each layout
     standard.hidden = true;
     h.sidenav.classList.add('stacked');
     h.pane.style.width = '320px';
+    h.pane.style.left = '10px';
+    h.pane.style.right = '20px';
+    h.controller.updateLayout = () => {
+        h.pane.style.left = '0px';
+        h.pane.style.right = '0px';
+    };
     const entry = h.presentation('mktero-a');
     await h.select(entry);
     assert.equal(standard.hidden, false);
@@ -364,6 +370,8 @@ test('only the active Zotero 11 splitter controls the native pane in each layout
     assert.equal(h.sidenav.parentElement, h.pane);
     assert.equal(h.sidenav.classList.contains('stacked'), true);
     assert.equal(h.pane.style.width, '320px');
+    assert.equal(h.pane.style.left, '10px');
+    assert.equal(h.pane.style.right, '20px');
     assert.equal(h.pane.classList.contains('stacked'), false);
     assert.equal(h.pane.classList.contains('standard'), false);
     assert.equal(standard.hidden, true);
@@ -372,6 +380,22 @@ test('only the active Zotero 11 splitter controls the native pane in each layout
     await turn();
     assert.equal(standard.hidden, true);
     assert.equal(stacked.hidden, true);
+});
+
+test('a failed native rail repaint on teardown still restores the original window', async () => {
+    const h = harness();
+    h.window.Zotero_Tabs.selectedIsLibrary = false;
+    h.controller.splitter = h.document.getElementById('zotero-context-splitter-stacked');
+    h.pane.style.width = '310px';
+    const wrapped = h.context._selectItemContext;
+    await h.select(h.presentation('mktero-a'));
+    h.sidenav.render = () => { throw new Error('rail unavailable'); };
+    h.manager.dispose();
+    assert.equal(h.sidenav.parentElement, h.pane);
+    assert.equal(h.pane.style.width, '310px');
+    assert.notEqual(h.context._selectItemContext, wrapped);
+    assert.equal(h.document.getElementById('mktero-context-pane-style'), null);
+    assert.equal(h.controller.collapsed, false);
 });
 
 test('hides native reader controls when returning to a loading library tab', async () => {

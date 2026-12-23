@@ -323,7 +323,8 @@ ${root} #zotero-context-pane-inner${collapsed} > #zotero-context-pane-deck {
         const placeRail = parent => {
             if (rail.parentElement === parent) return;
             parent.append(rail);
-            rail.render?.();
+            try { rail.render?.(); }
+            catch (error) { this.zotero?.logError?.(error); }
         };
         const layout = () => {
             if (!this.isCurrent()) return;
@@ -340,7 +341,7 @@ ${root} #zotero-context-pane-inner${collapsed} > #zotero-context-pane-deck {
         };
         if (!this.nativeSnapshot.restoreLayout) {
             const parent = rail.parentElement;
-            const width = pane.style.width;
+            const { width, left, right } = pane.style;
             const minHeight = inner.style.minHeight;
             const wasStandard = pane.classList.contains('standard');
             const wasStacked = pane.classList.contains('stacked');
@@ -356,9 +357,9 @@ ${root} #zotero-context-pane-inner${collapsed} > #zotero-context-pane-deck {
                 pane.classList.toggle('standard', wasStandard);
                 pane.classList.toggle('stacked', wasStacked);
                 rail.classList.toggle('stacked', railStacked);
-                placeRail(parent);
                 inner.style.minHeight = minHeight;
-                pane.style.width = width;
+                Object.assign(pane.style, { width, left, right });
+                placeRail(parent);
             };
         }
         layout();
@@ -489,12 +490,16 @@ ${root} #zotero-context-pane-inner${collapsed} > #zotero-context-pane-deck {
             this.removeContext(tabID);
         }
         this.records.clear();
-        for (const attribute of OWN_ATTRIBUTES) this.attribute(attribute, false);
-        if (this.nativeSnapshot) this.restoreNativeLayout();
-        this.nativeSnapshot = null;
-        this.active = null;
-        for (const restore of this.restorers) restore();
-        this.restorers.length = 0;
-        this.style?.remove?.();
+        try {
+            for (const attribute of OWN_ATTRIBUTES) this.attribute(attribute, false);
+            if (this.nativeSnapshot) this.restoreNativeLayout();
+        }
+        finally {
+            this.nativeSnapshot = null;
+            this.active = null;
+            for (const restore of this.restorers) restore();
+            this.restorers.length = 0;
+            this.style?.remove?.();
+        }
     }
 }

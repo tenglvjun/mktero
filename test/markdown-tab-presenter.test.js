@@ -222,6 +222,18 @@ test('opens in the initiating window even when another library is most recent', 
     assert.deepEqual(first.selected, [paper.tabID]);
 });
 
+test('a failed tab notification keeps session-only tabs and icons scoped to their live window', t => {
+    const win = createMainWindow(parseHTML('<html><body></body></html>').document);
+    const presenter = createPresenter(win, createViewHarness());
+    t.after(() => presenter.dispose());
+    const paper = presenter.open(42);
+    win.Zotero_Tabs.selectedID = paper.tabID;
+    paper.view.setViewportTranslationActive = () => { throw new Error('render failed'); };
+    presenter.syncTabWindows('select');
+    assert.deepEqual(win.Zotero_Tabs.getState().map(tab => tab.type), ['library', 'other']);
+    assert.ok(win.document.getElementById('mktero-markdown-tab-icon-style'));
+});
+
 test('filters session tabs and releases tab styles independently in both windows', () => {
     const first = createMainWindow(parseHTML('<html><body></body></html>').document);
     const second = createMainWindow(parseHTML('<html><body></body></html>').document);
