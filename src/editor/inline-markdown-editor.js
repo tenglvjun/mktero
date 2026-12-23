@@ -442,6 +442,7 @@ export function createInlineMarkdownEditor({
     onSourceNavigationError,
     onAnnotationActionError,
     onViewportChange,
+    onReadingNavigation,
     onNavigationBackChange,
     onNavigationForwardChange,
     onScrollProgress,
@@ -700,6 +701,7 @@ export function createInlineMarkdownEditor({
         activateDOMGlobals(ownerWindow);
         view.focus();
         view.scrollDOM.scrollTop = point.scrollTop;
+        onReadingNavigation?.();
         view.requestMeasure();
         return true;
     };
@@ -742,14 +744,17 @@ export function createInlineMarkdownEditor({
     const activateCitation = (editorView, target) => {
         recordNavigationPoint();
         referenceFeatures.citation.highlight.activate(editorView, target);
+        onReadingNavigation?.();
     };
     const activateTableReference = (editorView, target) => {
         recordNavigationPoint();
         referenceFeatures.table.highlight.activate(editorView, target);
+        onReadingNavigation?.();
     };
     const activateFigureReference = (editorView, target) => {
         recordNavigationPoint();
         referenceFeatures.figure.highlight.activate(editorView, target);
+        onReadingNavigation?.();
     };
     const activateFootnoteJump = (editorView, target) => {
         const from = Number(target?.from);
@@ -762,6 +767,7 @@ export function createInlineMarkdownEditor({
         recordNavigationPoint();
         flashEditorRange(from, to);
         requestEditorScroll(editorView, from, editorView.state.doc);
+        onReadingNavigation?.();
     };
     let scrollProgressFrame = null;
     let lastScrollProgress;

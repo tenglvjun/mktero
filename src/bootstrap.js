@@ -54,6 +54,7 @@ import {
     AI_TARGET_LANGUAGES,
     getAISettings,
     isSupportedAITargetLanguage,
+    observeAIProviderSettings,
     observeAITargetLanguage,
 } from './config/ai-preferences.js';
 import {
@@ -498,6 +499,7 @@ const runtime = {
     disposeCacheObserver: null,
     disposeCacheCleanupStatus: null,
     disposeAITargetLanguageObserver: null,
+    disposeAIProviderObserver: null,
     disposeClientHeartbeat: null,
     // The daily reading totals sent to the Mktero service. Both fields are null
     // unless an account is signed in AND the hosted converter is the selected
@@ -1252,6 +1254,11 @@ globalThis.startup = async function startup({ id, rootURI }) {
         typeof Services === 'undefined' ? null : Services,
         handleLocalCacheCleared
     );
+    runtime.disposeAIProviderObserver = observeAIProviderSettings(Zotero, () => {
+        for (const presentation of runtime.presenter?.list?.() || []) {
+            presentation.view.stopViewportTranslation?.();
+        }
+    });
     runtime.disposeAITargetLanguageObserver = observeAITargetLanguage(
         Zotero,
         targetLanguage => {
@@ -1505,6 +1512,7 @@ globalThis.shutdown = function shutdown() {
     runtime.disposeCacheObserver?.();
     runtime.disposeCacheCleanupStatus?.();
     runtime.disposeAITargetLanguageObserver?.();
+    runtime.disposeAIProviderObserver?.();
     runtime.disposeConversionProfileObserver?.();
     runtime.disposeReadingActivityProviderObserver?.();
     runtime.disposeReadingActivityAccountObserver?.();
@@ -1596,6 +1604,7 @@ globalThis.shutdown = function shutdown() {
     runtime.disposeCacheObserver = null;
     runtime.disposeCacheCleanupStatus = null;
     runtime.disposeAITargetLanguageObserver = null;
+    runtime.disposeAIProviderObserver = null;
     runtime.annotationOverlayRefresher = null;
     runtime.localAnnotations = null;
     runtime.zoteroNotes = null;
@@ -1721,6 +1730,7 @@ async function openItemAsMarkdown(itemID, {
         onRestoreCorrection: blockID => restoreCorrection(itemID, blockID),
         onRestoreAllCorrections: () => restoreAllCorrections(itemID),
         onTranslateDocument: options => translateDocument(itemID, options),
+        onFollowReading: recordTranslationStarted,
         onTranslateRange: options => translateDocument(itemID, {
             ...options, scope: options?.scope ?? null,
         }),
@@ -3393,7 +3403,10 @@ function destroyAllRevisionSessions() {
 function setCorrectionMode(itemID, enabled) {
     const presentation = runtime.presenter?.get(itemID);
     if (!presentation || presentation.model.status !== 'ready') return false;
-    if (enabled) abortDocumentTranslations(itemID);
+    if (enabled) {
+        presentation.view.stopViewportTranslation?.();
+        abortDocumentTranslations(itemID);
+    }
     runtime.presenter.update(presentation, {
         correctionMode: Boolean(enabled),
         ...(enabled ? { translationView: 'original' } : {}),
@@ -3420,6 +3433,7 @@ function setTranslationView(documentID, view) {
     const normalized = ['original', 'translated', 'compare'].includes(view)
         ? view
         : 'original';
+    if (normalized === 'original') presentation.view.stopViewportTranslation?.();
     if (presentation.model.translationStatus === 'loading' && presentation.translationLanguageSelection) {
         presentation.translationLanguageSelection.view = normalized;
     }
@@ -3432,6 +3446,8 @@ function setTranslationView(documentID, view) {
 
 async function translateDocument(documentID, {
     scope,
+    priorityOffset: viewportOffset,
+    isCurrent,
     alignmentBlockID,
     retryBlockIDs = null,
     forceRetranslate = false,
@@ -3460,8 +3476,15 @@ async function translateDocument(documentID, {
         error.code = 'AI_CONFIGURATION_ERROR';
         throw error;
     }
-    if (presentation.model.translationStatus === 'loading') return false;
+    const viewport = scope?.type === 'viewport';
     const { cacheKey, markdown } = presentation.model;
+    if (!viewport) {
+        const stopping = presentation.view.stopViewportTranslation?.();
+        if (stopping) await stopping;
+        if (runtime.presenter?.get(documentID) !== presentation || presentation.closed
+            || presentation.model.cacheKey !== cacheKey || presentation.model.markdown !== markdown) return false;
+    }
+    if (presentation.model.translationStatus === 'loading') return false;
     const previousTranslation = currentTranslationResult(
         presentation.model
     );
@@ -3484,7 +3507,7 @@ async function translateDocument(documentID, {
             throw Object.assign(new Error('Invalid translation scope'), { code: 'AI_INVALID_REQUEST' });
         }
     }
-    const priorityOffset = presentation.view?.translationSourceOffset?.();
+    const priorityOffset = viewport ? viewportOffset : presentation.view?.translationSourceOffset?.();
     const translationRequest = { view: completedTranslationView || (!previousTranslation ? 'compare' : undefined) };
     let lastSnapshot = null;
     presentation.translationLanguageSelection = translationRequest;
@@ -3493,8 +3516,8 @@ async function translateDocument(documentID, {
         && presentation.model.cacheKey === cacheKey && presentation.model.markdown === markdown;
     const ownsRequest = () => ownsDocument()
         && presentation.model.translationRequestedTargetLanguage === targetLanguage;
-    // Count each manual start once, including attempts that fail at the provider.
-    recordTranslationStarted();
+    // The follow switch already recorded the reader's explicit action.
+    if (!viewport) recordTranslationStarted();
     const loadingTranslation = createTranslationLoadingChanges({
         model: presentation.model,
         previousTranslation,
@@ -3533,6 +3556,7 @@ async function translateDocument(documentID, {
                 existingTranslation: previousTranslation,
                 forceRetranslate,
                 priorityOffset,
+                isCurrent: viewport ? () => ownsRequest() && isCurrent?.() : undefined,
                 // A different main window can gain focus and close mid-request.
                 timers: createWindowTimers(() => presentation.owner.document.defaultView),
                 onSnapshot: snapshot => {
@@ -3811,6 +3835,8 @@ async function updateRevisionSession(itemID, mutate, {
     if (!entry || !presentation) {
         throw new Error('The Markdown correction session is unavailable');
     }
+    const stopping = presentation.view.stopViewportTranslation?.();
+    if (stopping) await stopping;
     const previousTranslation = currentTranslationResult(presentation.model);
     const annotationRanges = collectMatchedAnnotationRanges(
         presentation.model.annotationOverlay
@@ -3964,6 +3990,7 @@ function resetOpenDocumentTranslations() {
     abortAllTranslations();
     for (const presentation of runtime.presenter?.list?.() || []) {
         if (presentation.model.status !== 'ready') continue;
+        presentation.view.stopViewportTranslation?.();
         runtime.presenter.update(presentation, createEmptyTranslationState());
     }
 }
@@ -4205,6 +4232,7 @@ async function publishMinerUSwitch(itemID, result, change, signal) {
 
 async function requestItemReparse(itemID, entryPoint, check) {
     const presentation = runtime.presenter?.get(itemID);
+    presentation?.view.stopViewportTranslation?.();
     let target;
     if (check) {
         try { target = await check(); }
@@ -4374,6 +4402,7 @@ async function listOutdatedTranslationLanguages(documentKey) {
 
 function updateOpenDocumentTranslationLanguage(targetLanguage) {
     for (const presentation of runtime.presenter?.list?.() || []) {
+        presentation.view.stopViewportTranslation?.();
         runtime.presenter.update(presentation, {
             translationConfiguredTargetLanguage: targetLanguage,
             translationHintTargetLanguage: '',
@@ -4383,7 +4412,9 @@ function updateOpenDocumentTranslationLanguage(targetLanguage) {
 
 async function selectTranslationLanguage(documentID, targetLanguage) {
     const presentation = runtime.presenter?.get(documentID);
-    if (!presentation
+    const stopping = presentation?.view.stopViewportTranslation?.();
+    if (stopping) await stopping;
+    if (!presentation || runtime.presenter?.get(documentID) !== presentation
         || !isSupportedAITargetLanguage(targetLanguage)
         || presentation.model.translationStatus === 'loading') {
         return false;

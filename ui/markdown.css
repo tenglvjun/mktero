@@ -2791,6 +2791,11 @@ main {
 
 .markdown-section-toggle { width: 22px; }
 
+.markdown-section-toggle.is-following {
+    color: var(--accent-strong);
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface-raised));
+}
+
 .markdown-section-menu {
     width: min(280px, 95%);
     max-width: 95%;
@@ -2804,6 +2809,19 @@ main {
     padding: 7px 10px;
     overflow-wrap: anywhere;
     line-height: 1.4;
+}
+
+.markdown-section-menu [data-section-action='follow'] {
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr);
+    gap: 3px 7px;
+}
+
+.markdown-section-menu small {
+    grid-column: 2;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted);
 }
 
 .markdown-translation-language-options[hidden] {

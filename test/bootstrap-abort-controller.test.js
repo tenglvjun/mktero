@@ -1572,6 +1572,61 @@ test('uses the language menu without changing the default translation language',
         assert.equal(readerPresentation.model.translationView, 'compare');
     });
 
+    await t.test('follow reading stops on takeover, provider changes and closing a tab', async () => {
+        mainWindow.Zotero_Tabs.close('tab-11');
+        const markdown = Array.from({ length: 8 }, (_, i) => 'Viewport ' + i + '.').join('\n\n');
+        await cache.put(cacheKey, { markdown, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
+        toolbarButtons[0].click();
+        const root = (await waitFor(() => mainWindow.tabRoot('tab-12'))).shadowRoot;
+        await waitFor(() => readerPresentation.model.markdown === markdown);
+        const { model, view } = readerPresentation;
+        const win = mainWindow.document.defaultView;
+        win.dispatchEvent(new win.Event('focus'));
+        const toggle = () => {
+            root.querySelector('#mktero-translation-scope').click();
+            return root.querySelector('[data-section-action="follow"]');
+        };
+        const first = providerRequests.length;
+        const reply = body => JSON.stringify(JSON.parse(body.messages.at(-1).content).map(entry => ({
+            id: entry.id,
+            units: entry.units.map(unit => ({ id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Viewport', '区域') })),
+        })));
+        let visible = { from: 0, to: 11 };
+        view.editor.measureReadingWindow = () => ({ visible });
+        providerReplies.push(reply);
+        toggle().click();
+        await waitFor(() => model.translationView === 'compare', { attempts: 200 });
+        assert.equal(model.translationCompletedBlocks, 1);
+        assert.equal(providerRequests.length, first + 1);
+        visible = { from: model.comparisonMarkdown.indexOf('Viewport 6.'), to: model.comparisonMarkdown.length };
+        const scroller = root.querySelector('.cm-scroller');
+        // JSDOM has no layout. Simulate a scrollable surface for CodeMirror.
+        let scrollTop = 0;
+        Object.defineProperty(scroller, 'scrollTop', { get: () => scrollTop, set() {} });
+        scroller.dispatchEvent(new win.WheelEvent('wheel', { deltaY: 30 }));
+        scrollTop = 300;
+        scroller.dispatchEvent(new win.Event('scroll'));
+        const pending = await waitFor(() => providerRequests[first + 1], { attempts: 200 });
+        assert.equal(JSON.parse(pending.body.messages.at(-1).content).length, 2);
+        providerReplies.push(reply);
+        await model.onTranslateDocument();
+        assert.equal(pending.signal.aborted, true);
+        assert.equal(model.translationCompletedBlocks, 8);
+        assert.equal(providerRequests.length, first + 3);
+        assert.equal(toggle().getAttribute('aria-checked'), 'false');
+        root.querySelector('[data-section-action="follow"]').click();
+        preferenceObservers.get('extensions.mktero.aiModel').callback('other');
+        assert.equal(toggle().getAttribute('aria-checked'), 'false');
+        root.querySelector('[data-section-action="follow"]').click();
+        mainWindow.Zotero_Tabs.close('tab-12');
+        toolbarButtons[0].click();
+        const reopened = (await waitFor(() => mainWindow.tabRoot('tab-13'))).shadowRoot;
+        await waitFor(() => readerPresentation.model !== model && readerPresentation.model.translationCompletedBlocks === 8);
+        reopened.querySelector('#mktero-translation-scope').click();
+        assert.equal(reopened.querySelector('[data-section-action="follow"]').getAttribute('aria-checked'), 'false');
+        assert.equal(providerRequests.length, first + 3);
+    });
+
     const targetObserverID = preferenceObservers.get(
         'extensions.mktero.aiTargetLanguage'
     ).id;

@@ -13832,3 +13832,77 @@ test('verified batches anchor the first bilingual view and wait for selection th
     assert.deepEqual(scrolls.at(-1), [final.blockRanges[2].comparisonSourceFrom + 2, { viewportOffset: -17 }]);
     assert.equal(view.translationSourceOffset(), offset);
 });
+
+test('following a reader requires opt-in, a foreground tab and a deliberate reading movement', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+    const markdown = 'First.\n\nSecond.\n\nThird.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const calls = [];
+    let starts = 0;
+    const model = createModel({
+        status: 'ready', markdown, cacheKey: 'c'.repeat(64), sourceKind: 'markdown',
+        translationConfiguredTargetLanguage: 'zh-CN', onTranslateDocument: assert.fail,
+        onTranslateRange: options => calls.push(options), onFollowReading: () => starts++,
+    });
+    const { view, shadow, document } = createView(model);
+    t.after(() => view.destroy());
+    const win = document.defaultView;
+    const scroller = shadow.querySelector('.cm-scroller');
+    const scroll = top => {
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new win.Event('scroll'));
+    };
+    const menu = () => {
+        view.elements.sectionToggle.click();
+        return shadow.querySelector('[role="menuitemcheckbox"][data-section-action="follow"]');
+    };
+    view.handleTabSelection(true);
+    let position = 0;
+    view.editor.measureReadingWindow = () => ({ visible: blocks[position] });
+    view.render();
+    scroller.dispatchEvent(new win.Event('wheel'));
+    scroll(10);
+    t.mock.timers.tick(800);
+    assert.equal(calls.length, 0);
+    const toggle = menu();
+    assert.equal(toggle.getAttribute('aria-checked'), 'false');
+    assert.match(toggle.textContent, /charges/);
+    toggle.click();
+    t.mock.timers.tick(599);
+    position = 1;
+    scroller.dispatchEvent(new win.Event('wheel'));
+    scroll(20);
+    t.mock.timers.tick(599);
+    assert.equal(calls.length, 0);
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].scope.type, 'viewport');
+    assert.deepEqual(calls[0].scope.blockIDs, [blocks[1].id]);
+    assert.equal(calls[0].translationView, 'compare');
+    assert.equal(calls[0].targetLanguage, 'zh-CN');
+    position = 2;
+    scroll(30);
+    t.mock.timers.tick(800);
+    assert.equal(calls.length, 1, 'restoring the anchor cannot request a translation');
+    view.handleTabSelection(false);
+    scroller.dispatchEvent(new win.Event('wheel'));
+    scroll(40);
+    t.mock.timers.tick(800);
+    view.handleTabSelection(true);
+    win.dispatchEvent(new win.Event('blur'));
+    t.mock.timers.tick(800);
+    assert.equal(calls.length, 1);
+    win.dispatchEvent(new win.Event('focus'));
+    t.mock.timers.tick(600);
+    assert.equal(calls.length, 2);
+    assert.equal(starts, 1);
+    const enabled = menu();
+    assert.equal(enabled.getAttribute('aria-checked'), 'true');
+    enabled.click();
+    scroller.dispatchEvent(new win.Event('wheel'));
+    scroll(50);
+    t.mock.timers.tick(800);
+    assert.equal(calls.length, 2);
+});

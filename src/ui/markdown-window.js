@@ -150,7 +150,10 @@ import {
     indexTranslationSections,
     missingTranslationIDs,
     MAX_DOCUMENT_TRANSLATION_BLOCKS,
+    MAX_SCOPED_SOURCE_BLOCKS,
+    viewportCandidates,
 } from '../markdown/translation-scope.js';
+import { createViewportTranslation } from './viewport-translation.js';
 import {
     createLucideIcon,
     LUCIDE_ICONS,
@@ -684,6 +687,17 @@ class MarkdownTabView {
         this.setReaderWidth(this.readerWidth);
         this.setReaderAlignment(this.readerAlignment);
         this.syncSourcePeekToggle();
+        this.readerWindowFocused = document.hasFocus?.() ?? true;
+        this.viewportTranslation = createViewportTranslation({
+            setTimer: (fn, delay) => this.ownerWindow.setTimeout(fn, delay),
+            clearTimer: id => this.ownerWindow.clearTimeout(id),
+            read: frozen => this.readTranslationViewport(frozen),
+            run: (request, isCurrent) => this.translateViewport(request, isCurrent),
+            onError: error => {
+                this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
+                this.reportTranslationError(error);
+            },
+        });
         this.editor = editorFactory({
             document: this.document,
             parent: this.elements.editorHost,
@@ -758,6 +772,7 @@ class MarkdownTabView {
             onAnnotationActionError: (messageKey, error) => (
                 this.reportAnnotationActionFailure(messageKey, error)
             ),
+            onReadingNavigation: () => this.viewportTranslation.moved(),
             onViewportChange: offset => {
                 this.syncActiveNavigation(offset);
                 this.schedulePersistedReadingPosition();
@@ -804,19 +819,21 @@ class MarkdownTabView {
             ),
             onCorrectionError: error => this.reportCorrectionError(error),
             onTableCorrectionActivityChange: active => {
+                if (active) this.stopViewportTranslation();
                 this.tableCorrectionActive = active;
                 this.syncAnnotationTools(this.model);
             },
             onReadingSelectionChange: () => {
-                if (!this.deferredTranslationView) return;
+                if (!this.deferredTranslationView && !this.pausedReading) return;
                 // A pointer release may immediately open the selection popup.
                 Promise.resolve().then(() => {
-                    if (!this.destroyed && this.deferredTranslationView && !this.editor.hasReadingSelection()) {
-                        this.render();
-                    }
+                    if (this.destroyed || this.editor.hasReadingSelection()) return;
+                    if (this.deferredTranslationView) this.render();
+                    this.resumeReadingMeasurement();
                 });
             },
             onActiveCorrectionChange: active => {
+                if (active) this.stopViewportTranslation();
                 this.syncAnnotationTools(this.model);
                 if (active || !this.deferredRenderModel) return;
                 const model = this.deferredRenderModel;
@@ -845,6 +862,11 @@ class MarkdownTabView {
 
     render(model = this.model) {
         this.model = model;
+        if (this.viewportTranslation.enabled && (model.status !== 'ready' || model.correctionMode
+            || this.readerSections?.source !== model.markdown || this.readerSections.documentKey !== model.cacheKey
+            || this.followLanguage !== (model.translationTargetLanguage || model.translationConfiguredTargetLanguage))) {
+            this.stopViewportTranslation();
+        }
         const elements = this.elements;
         this.syncLocalization();
         this.syncTranslatedAnnotationFeedback();
@@ -1280,6 +1302,7 @@ class MarkdownTabView {
             this.zotero?.logError?.(error);
         }
         this.destroyed = true;
+        this.viewportTranslation.dispose();
         this.deferredTranslationView = null;
         this.dialogThemeListeners.clear();
         this.printPreview?.close({ restoreFocus: false });
@@ -4017,7 +4040,9 @@ class MarkdownTabView {
             if (!action || !this.sectionMenuAnchor) return;
             const section = this.menuSection;
             this.closeSectionMenu(true);
-            if (action === 'document') this.runDocumentTranslationAction();
+            if (action === 'follow') this.toggleViewportTranslation();
+            else if (action === 'document') this.runDocumentTranslationAction();
+            else if (action === 'finish') this.runDocumentTranslationAction(this.model.translationView === 'translated' ? 'translated' : 'compare');
             else if (action === 'document-again') this.runDocumentRetranslationAction();
             else this.runSectionTranslation(section, action);
         });
@@ -4344,6 +4369,7 @@ class MarkdownTabView {
                 this.recordNavigationPoint();
                 this.syncActiveNavigation(offset);
                 this.editor.scrollToOffset?.(offset);
+                this.viewportTranslation.moved();
             }
         });
         // Focusing the card would scroll it into view through every ancestor
@@ -4507,6 +4533,7 @@ class MarkdownTabView {
         );
         if (editorScroller) {
             this.listen(editorScroller, 'scroll', cancelSidePanelResizes);
+            this.bindReadingScroll(editorScroller);
         }
         this.listen(
             this.elements.editorHost,
@@ -4819,8 +4846,30 @@ class MarkdownTabView {
         else if (section && !section.fullDocument) {
             add('translate', sectionActionLabel(section, this.t, true));
         }
+        if (anchor === sectionToggle && this.canFollowReading()) {
+            const follow = this.createElement('button', {
+                class: 'markdown-translation-language-option', type: 'button',
+                role: 'menuitemcheckbox', tabindex: '-1', 'data-section-action': 'follow',
+                'aria-checked': String(this.viewportTranslation.enabled),
+            });
+            appendChildren(follow,
+                createLucideIcon(this.document, LUCIDE_ICONS.check, {
+                    size: 14, className: 'markdown-translation-language-option-check',
+                }),
+                this.createElement('span', {}, this.t('ai.followReading')),
+                this.createElement('small', {}, this.t('ai.followReadingHint'))
+            );
+            sectionMenu.appendChild(follow);
+        }
         if (anchor === sectionToggle || section?.fullDocument) {
-            if (!translateDocument.hidden) add('document', translateDocument.getAttribute('title'));
+            if (this.viewportTranslation.enabled && this.model.translationStatus === 'loading') {
+                if (this.readerSections.total <= MAX_DOCUMENT_TRANSLATION_BLOCKS) {
+                    add('finish', this.t('ai.finishDocument', {
+                        count: this.readerSections.total - this.readerSections.completed.size,
+                    }));
+                }
+            }
+            else if (!translateDocument.hidden) add('document', translateDocument.getAttribute('title'));
             if (!retranslateDocument.hidden) add('document-again', this.t('ai.retranslateDocument'));
         }
         if (!sectionMenu.firstElementChild) return;
@@ -4840,6 +4889,132 @@ class MarkdownTabView {
         sectionMenu.firstElementChild.focus?.();
     }
 
+    canFollowReading() {
+        const index = this.readerSections;
+        return Boolean(index && !index.outdated && index.total && index.total <= MAX_SCOPED_SOURCE_BLOCKS
+            && !this.model.correctionMode && typeof this.editor.measureReadingWindow === 'function');
+    }
+
+    toggleViewportTranslation() {
+        if (this.viewportTranslation.enabled) {
+            this.stopViewportTranslation();
+            return;
+        }
+        if (!this.canFollowReading() || this.model.translationStatus === 'loading') return;
+        this.followLanguage = this.model.translationTargetLanguage || this.model.translationConfiguredTargetLanguage;
+        this.model.onFollowReading?.();
+        this.viewportTranslation.setEnabled(true);
+        if (hasAvailableTranslation(this.model) && this.model.translationView === 'original') {
+            this.setTranslationView('compare');
+        }
+        this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
+    }
+
+    stopViewportTranslation() {
+        const queue = this.viewportTranslation;
+        if (queue.enabled) {
+            queue.setEnabled(false);
+            this.pausedReading = null;
+            if (queue.running) this.model.onCancelDocumentTranslation?.();
+            this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
+        }
+        // Manual translation must wait for the cancelled request to restore its
+        // last validated snapshot and release the document request slot.
+        return queue.running?.catch(() => {});
+    }
+
+    setViewportTranslationActive(selected) {
+        this.readerTabSelected = selected;
+        this.viewportTranslation.setActive(selected && this.readerWindowFocused && !this.document.hidden);
+    }
+
+    bindReadingScroll(scroller) {
+        const activate = () => this.setViewportTranslationActive(this.readerTabSelected);
+        this.listen(this.ownerWindow, 'focus', () => {
+            this.readerWindowFocused = true;
+            activate();
+        });
+        this.listen(this.ownerWindow, 'blur', () => {
+            this.readerWindowFocused = false;
+            activate();
+        });
+        this.listen(this.document, 'visibilitychange', activate);
+        this.listen(this.document, 'selectionchange', () => this.resumeReadingMeasurement());
+
+        // CodeMirror scrolls for anchor repair, zoom, images and snapshots too.
+        // Require a recent input in the reading surface and actual vertical motion.
+        let inputUntil = 0;
+        let lastTop;
+        let dragging = false;
+        const arm = () => {
+            lastTop = scroller.scrollTop;
+            inputUntil = Date.now() + 200;
+        };
+        this.listen(scroller, 'wheel', event => {
+            if (!event.ctrlKey && event.deltaY !== 0) arm();
+        }, { passive: true });
+        this.listen(scroller, 'touchmove', arm, { passive: true });
+        this.listen(scroller, 'pointerdown', event => {
+            dragging = event.target === scroller && event.button === 0;
+            if (dragging) arm();
+        });
+        const release = () => { dragging = false; };
+        this.listen(this.ownerWindow, 'pointerup', release);
+        this.listen(this.ownerWindow, 'pointercancel', release);
+        this.listen(this.ownerWindow, 'blur', release);
+        this.listen(scroller, 'keydown', event => {
+            if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+                || event.target.closest?.('input,textarea,button,[contenteditable=true]')) return;
+            if (['ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) arm();
+        });
+        this.listen(scroller, 'scroll', () => {
+            if ((!dragging && Date.now() > inputUntil) || lastTop === scroller.scrollTop) return;
+            arm();
+            this.viewportTranslation.moved();
+        });
+    }
+
+    resumeReadingMeasurement() {
+        if (!this.pausedReading || this.destroyed || this.editor.hasReadingSelection?.()) return;
+        this.viewportTranslation.moved(this.pausedReading.frozen);
+        this.pausedReading = null;
+    }
+
+    readTranslationViewport(frozen) {
+        this.pausedReading = null;
+        if (!this.canFollowReading() || this.model.translationStatus === 'loading') return null;
+        if (this.editor.hasReadingSelection?.() || this.deferredTranslationView) {
+            this.pausedReading = { frozen };
+            return null;
+        }
+        const window = this.editor.measureReadingWindow();
+        if (!window?.visible) return null;
+        const { blocks, completed, source, documentKey } = this.readerSections;
+        const { visibleIDs, blockIDs } = viewportCandidates({
+            blocks, completed, failures: this.model.translationFailedBlocks,
+            ranges: this.renderedTranslationBlockRanges, view: this.renderedTranslationView, window, frozen,
+        });
+        if (!blockIDs.length) return null;
+        return {
+            visibleIDs,
+            scope: { type: 'viewport', documentKey, sourceMarkdown: source, blockIDs },
+            priorityOffset: blocks.find(block => block.id === blockIDs[0]).from,
+            targetLanguage: this.followLanguage,
+            translationView: this.renderedTranslationView === 'translated' ? 'translated' : 'compare',
+        };
+    }
+
+    async translateViewport({ visibleIDs, ...request }, isCurrent) {
+        const result = await this.model.onTranslateRange({
+            ...request, isCurrent: () => isCurrent() && !this.editor.hasReadingSelection?.(),
+        });
+        if (!result?.untranslatedBlockIDs?.length) return;
+        const waiting = new Set(result.untranslatedBlockIDs);
+        const remaining = visibleIDs.filter(id => waiting.has(id));
+        // Continue only the initial visible set, and only after making progress.
+        if (remaining.length < visibleIDs.length) return remaining;
+    }
+
     translationSourceOffset() {
         return sourceOffsetForDisplayedReadingPosition(
             this.activeNavigationOffset,
@@ -4853,7 +5028,7 @@ class MarkdownTabView {
         const index = this.readerSections;
         if (!section || index?.sections.get(section.from) !== section
             || index.source !== model.markdown || index.documentKey !== model.cacheKey
-            || this.elements.sectionToggle.disabled || model.translationStatus === 'loading'
+            || this.elements.sectionToggle.disabled || model.translationStatus === 'loading' && !this.viewportTranslation.enabled
             || typeof model.onTranslateRange !== 'function') return;
         const item = this.outlineHeadingItems().find(item => item.sourceOffset === section.from);
         if (!item) return;
@@ -4867,6 +5042,7 @@ class MarkdownTabView {
         const translationView = model.translationView === 'translated' ? 'translated' : 'compare';
         if (action === 'show') {
             this.setTranslationView(translationView);
+            this.viewportTranslation.moved();
             return;
         }
         if (section.fullDocument) {
@@ -4901,7 +5077,11 @@ class MarkdownTabView {
                 && targetLanguage === this.model.translationHintTargetLanguage
                 && targetLanguage !== this.model.translationConfiguredTargetLanguage
                 && !hasAvailableTranslation(this.model);
-            operation = this.model.translationStatus === 'loading'
+            if (!translationView && this.model.translationStatus === 'loading' && this.viewportTranslation.enabled) {
+                this.stopViewportTranslation();
+                return;
+            }
+            operation = this.model.translationStatus === 'loading' && !translationView
                 ? this.model.onCancelDocumentTranslation?.()
                 : this.model.onTranslateDocument?.(
                     translationView ? { translationView } : retryOutdated ? { targetLanguage } : undefined
@@ -4919,7 +5099,7 @@ class MarkdownTabView {
     runDocumentRetranslationAction() {
         if (this.elements.retranslateDocument.disabled
             || this.documentActionBusy
-            || this.model.translationStatus === 'loading'
+            || this.model.translationStatus === 'loading' && !this.viewportTranslation.enabled
             || typeof this.model.onTranslateDocument !== 'function') {
             return;
         }
@@ -4939,6 +5119,7 @@ class MarkdownTabView {
         if (this.elements.translationViewButtons.every(button => button.disabled)
             || typeof this.model.onSetTranslationView !== 'function') return;
         this.setTranslationLanguagesOpen(false);
+        if (view === 'original') this.stopViewportTranslation();
         this.model.onSetTranslationView(view);
     }
 
@@ -5002,7 +5183,8 @@ class MarkdownTabView {
         this.setTranslationLanguagesOpen(false);
         this.translatedViewButton()?.focus?.();
         try {
-            this.model.onCancelDocumentTranslation();
+            if (this.viewportTranslation.enabled) this.stopViewportTranslation();
+            else this.model.onCancelDocumentTranslation();
         }
         catch (error) {
             this.reportTranslationError(error);
@@ -5145,6 +5327,7 @@ class MarkdownTabView {
                     || failures.at(-1);
         this.activeTranslationFailureID = next.id;
         this.restoreReadingPosition(next.from);
+        this.viewportTranslation.moved();
         this.editor.highlightTranslationBlock?.(next.id);
     }
 
@@ -6081,6 +6264,7 @@ class MarkdownTabView {
     // claim the reading surface unless a note or another field has the caret.
     handleTabSelection(selected) {
         if (this.destroyed) return;
+        this.setViewportTranslationActive(selected);
         if (!selected) {
             this.cancelAnnotationGesture();
             this.printPreview?.close({ restoreFocus: false });
@@ -6369,6 +6553,7 @@ class MarkdownTabView {
         if (reveal && active) {
             this.recordSearchNavigationPoint();
             this.editor?.scrollToOffset?.(active.from);
+            this.viewportTranslation.moved();
         }
     }
 
@@ -6389,6 +6574,7 @@ class MarkdownTabView {
         this.editor?.scrollToOffset?.(
             matches[this.documentSearchActiveIndex].from
         );
+        this.viewportTranslation.moved();
     }
 
     // Stepping through matches is one trip: record where the search started
@@ -6639,6 +6825,7 @@ class MarkdownTabView {
         this.recordNavigationPoint();
         this.syncActiveNavigation(target.offset);
         this.editor?.scrollToOffset?.(target.offset);
+        this.viewportTranslation.moved();
     }
 
     // The cheat sheet is a passive reference panel: it blocks the landmark
@@ -7416,7 +7603,8 @@ class MarkdownTabView {
             || Boolean(this.documentActionBusy);
         const translationReady = hasAvailableTranslation(model);
         const completeTranslationReady = hasCompleteTranslation(model);
-        const sectionMode = Boolean(this.readerSections?.sections.size);
+        const following = this.viewportTranslation.enabled;
+        const sectionMode = this.canFollowReading() || Boolean(this.readerSections?.sections.size);
         const fullTooLarge = this.readerSections?.total > MAX_DOCUMENT_TRANSLATION_BLOCKS;
         const hasWaiting = Boolean(model.translationUntranslatedBlockIDs?.length);
         const translating = model.translationStatus === 'loading';
@@ -7433,10 +7621,11 @@ class MarkdownTabView {
             || translationReady && !partial && !translating;
         this.elements.retranslateDocument.hidden = !translationReady || fullTooLarge;
         const sectionToggle = this.elements.sectionToggle;
-        sectionToggle.hidden = !sectionMode || translating;
-        sectionToggle.disabled = !sectionMode || translating || !translationAvailable
+        sectionToggle.hidden = !sectionMode || translating && !following;
+        sectionToggle.classList.toggle('is-following', following);
+        sectionToggle.disabled = sectionToggle.hidden || !translationAvailable
             || loadingView.visible || Boolean(this.documentActionBusy);
-        const label = this.t(fullTooLarge ? 'ai.localSections' : 'ai.translationOptions');
+        const label = this.t(following ? 'ai.followReadingOn' : fullTooLarge ? 'ai.localSections' : 'ai.translationOptions');
         sectionToggle.setAttribute('aria-label', label);
         sectionToggle.title = label;
         this.elements.sectionMenu.setAttribute('aria-label', label);
@@ -7448,7 +7637,7 @@ class MarkdownTabView {
             }
         }
         this.elements.retranslateDocument.disabled = !translationReady || fullTooLarge
-            || translating
+            || translating && !following
             || loadingView.visible
             || Boolean(this.documentActionBusy);
         this.elements.translateDocument.disabled = !translationAvailable || fullTooLarge && !translating
@@ -7609,7 +7798,7 @@ class MarkdownTabView {
             model.translationPartialLanguages
         ));
         if (model.translationUntranslatedBlockIDs?.length) partialLanguages.add(model.translationTargetLanguage);
-        const translating = model.translationStatus === 'loading';
+        const translating = model.translationStatus === 'loading' && !this.viewportTranslation.enabled;
         const options = AI_TARGET_LANGUAGES.map(language => ({
             language,
             label: this.t(translationLanguageMessageKey(language)),
@@ -7653,7 +7842,7 @@ class MarkdownTabView {
             if (optionHadFocus) button.focus?.();
         }
         const available = translationReady
-            && !(model.translationStatus === 'loading' && model.translationUntranslatedBlockIDs?.length)
+            && !(translating && model.translationUntranslatedBlockIDs?.length)
             && (completeOptions.length > 0 || Boolean(outdatedLanguage)
                 || Boolean(model.translationUntranslatedBlockIDs?.length))
             && typeof model.onSelectTranslationLanguage === 'function';
@@ -9716,7 +9905,8 @@ function computeReaderSections(cache, model) {
         for (const id of missing) completed.delete(id);
         const sections = outdated ? new Map()
             : indexTranslationSections(headings, source.length, blocks, completed);
-        return { source, documentKey: model.cacheKey, headings, sections, total: blocks.length };
+        return { source, documentKey: model.cacheKey, headings, sections, total: blocks.length,
+            blocks, completed, outdated };
     });
 }
 

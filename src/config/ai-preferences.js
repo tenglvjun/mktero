@@ -191,6 +191,18 @@ export function switchAIProvider(zotero, currentSettings, nextProviderValue) {
     return getAISettings(zotero);
 }
 
+export function observeAIProviderSettings(zotero, onChange) {
+    if (typeof zotero?.Prefs?.registerObserver !== 'function') return () => {};
+    const keys = [
+        AI_PROVIDER_PREF, AI_PROTOCOL_PREF, AI_API_BASE_PREF, AI_API_KEY_PREF,
+        AI_MODEL_PREF, AI_REASONING_PREF, AI_REQUEST_TIMEOUT_PREF, AI_STREAMING_PREF,
+    ];
+    const observers = keys.map(key => zotero.Prefs.registerObserver(key, () => onChange(), true));
+    return () => {
+        for (const observer of observers) zotero.Prefs.unregisterObserver?.(observer);
+    };
+}
+
 export function observeAITargetLanguage(zotero, onChange) {
     if (typeof zotero?.Prefs?.registerObserver !== 'function'
         || typeof onChange !== 'function') {

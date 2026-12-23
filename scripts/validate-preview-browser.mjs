@@ -427,6 +427,7 @@ async function checkReadingAppearance(page) {
 // produce.
 async function runInteractions(page, engine) {
     assert.equal(await page.locator('[data-translate-section]').count(), 0);
+    assert.equal(await page.locator('#mktero-translation-scope').isVisible(), false);
     const results = [];
     // macOS WebKit uses Option-Tab for sequential focus on buttons.
     const tabToButton = process.platform === 'darwin' && engine === 'webkit' ? 'Alt+Tab' : 'Tab';
