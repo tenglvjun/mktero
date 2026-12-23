@@ -697,6 +697,8 @@ class MarkdownTabView {
             clearTimer: id => this.ownerWindow.clearTimeout(id),
             read: remainingVisibleIDs => this.readTranslationViewport(remainingVisibleIDs),
             run: (request, isCurrent) => this.translateViewport(request, isCurrent),
+            onReset: () => this.setFollowStatus(null),
+            onWaiting: () => this.syncFollowStatus(),
             onError: error => {
                 this.closeSectionMenu();
                 this.syncDocumentActions(this.model, createLoadingPresentation(this.model, this.t));
@@ -1311,6 +1313,7 @@ class MarkdownTabView {
                 this.flushPersistedReadingPosition();
             }
             this.revealRequestedMarkdown();
+            if (!documentLayerUnchanged && !elements.followStatus.hidden) this.syncFollowStatus();
             if (this.documentSearchOpen) {
                 this.runDocumentSearch({
                     keepIndex: true,
@@ -2250,6 +2253,11 @@ class MarkdownTabView {
             translationToastLabel
         );
         readingLayout.appendChild(translationToast);
+        const followStatus = this.createElement('div', {
+            class: 'markdown-follow-status', role: 'status', 'aria-atomic': 'true',
+        });
+        followStatus.hidden = true;
+        readingLayout.appendChild(followStatus);
         const sourcePeekImage = this.createElement('img', {
             class: 'markdown-source-peek-image',
             alt: '',
@@ -2558,6 +2566,7 @@ class MarkdownTabView {
             readingProgressBar,
             translationToast,
             translationToastLabel,
+            followStatus,
             editorSection,
             actionToggle: documentActions.toggle,
             actionMenu: documentActions.menu,
@@ -4998,6 +5007,17 @@ class MarkdownTabView {
 
     bindReadingScroll(scroller) {
         const activate = () => this.setViewportTranslationActive(this.readerTabSelected);
+        const { followStatus, readingLayout } = this.elements;
+        // Keep the text under the indicator readable and selectable. The
+        // indicator itself never receives pointer events.
+        this.listen(readingLayout, 'pointermove', ({ clientX, clientY }) => {
+            if (followStatus.hidden) return;
+            const box = followStatus.getBoundingClientRect();
+            followStatus.classList.toggle('is-obscuring-text',
+                clientX >= box.left - 6 && clientX <= box.right + 6
+                && clientY >= box.top - 6 && clientY <= box.bottom + 6);
+        });
+        this.listen(readingLayout, 'pointerleave', () => followStatus.classList.remove('is-obscuring-text'));
         this.listen(this.ownerWindow, 'focus', () => {
             this.readerWindowFocused = true;
             activate();
@@ -5067,14 +5087,10 @@ class MarkdownTabView {
             this.viewportTranslation.moved(remainingVisibleIDs);
             return null;
         }
-        const window = this.editor.measureReadingWindow();
-        if (!window?.visible) return null;
-        const { blocks, completed, source, documentKey } = this.readerSections;
-        const { visibleIDs, blockIDs } = viewportCandidates({
-            blocks, completed, failures: this.model.translationFailedBlocks,
-            ranges: this.renderedTranslationBlockRanges, view: this.renderedTranslationView, window, remainingVisibleIDs,
-        });
-        if (!blockIDs.length) return null;
+        const candidates = this.readingCandidates(remainingVisibleIDs);
+        if (!candidates) return null;
+        const { visibleIDs, blockIDs } = candidates;
+        const { blocks, source, documentKey } = this.readerSections;
         return {
             visibleIDs,
             scope: { type: 'viewport', documentKey, sourceMarkdown: source, blockIDs },
@@ -5084,11 +5100,62 @@ class MarkdownTabView {
         };
     }
 
-    async translateViewport({ visibleIDs, ...request }, isCurrent) {
-        const result = await this.model.onTranslateRange({
-            ...request,
-            isCurrent: () => isCurrent() && !this.editor.hasReadingSelection?.() && !this.readingOverlayOpen(),
+    readingCandidates(remainingVisibleIDs) {
+        const window = this.editor.measureReadingWindow();
+        if (!window?.visible) return null;
+        const { blocks, completed } = this.readerSections;
+        const candidates = viewportCandidates({
+            blocks, completed, failures: this.model.translationFailedBlocks,
+            ranges: this.renderedTranslationBlockRanges, view: this.renderedTranslationView, window, remainingVisibleIDs,
         });
+        return candidates.blockIDs.length ? candidates : null;
+    }
+
+    syncFollowStatus() {
+        if (!this.canFollowReading() || this.editor.hasReadingSelection?.()
+            || this.deferredTranslationView || this.readingOverlayOpen()) return this.setFollowStatus(null);
+        const candidates = this.readingCandidates();
+        if (!candidates) return this.setFollowStatus(null);
+        // A small scroll may reveal a passage already included in the nearby batch.
+        const inFlight = candidates.visibleIDs.some(id => this.followRequestIDs?.has(id));
+        this.setFollowStatus(inFlight ? 'ai.followTranslating' : 'ai.followWaiting');
+    }
+
+    setFollowStatus(message) {
+        const { followStatus } = this.elements;
+        if (!message) {
+            if (followStatus.hidden) return;
+            followStatus.hidden = true;
+            followStatus.classList.remove('is-obscuring-text');
+            followStatus.replaceChildren();
+            return;
+        }
+        const label = this.t(message);
+        if (followStatus.textContent === label) return;
+        this.clearTranslationToast();
+        const icon = message === 'ai.followWaiting' ? LUCIDE_ICONS.clock : LUCIDE_ICONS.loaderCircle;
+        followStatus.replaceChildren(createLucideIcon(this.document, icon, { size: 15 }), label);
+        followStatus.hidden = false;
+    }
+
+    async translateViewport({ visibleIDs, ...request }, isCurrent) {
+        let result;
+        try {
+            result = await this.model.onTranslateRange({
+                ...request,
+                isCurrent: () => isCurrent() && !this.editor.hasReadingSelection?.() && !this.readingOverlayOpen(),
+                onViewportStart: ids => {
+                    if (!isCurrent()) return;
+                    this.followRequestIDs = new Set(ids);
+                    if (visibleIDs.some(id => this.followRequestIDs.has(id))) {
+                        this.setFollowStatus('ai.followTranslating');
+                    }
+                },
+            });
+        }
+        finally {
+            this.followRequestIDs = null;
+        }
         const requested = new Set(request.scope.blockIDs);
         if (result?.failedBlocks?.some(block => requested.has(block.id))) {
             this.stopViewportTranslation();
@@ -7795,8 +7862,8 @@ class MarkdownTabView {
             translationReady,
             outdatedLanguage,
         });
-        this.elements.translationContext.hidden =
-            this.elements.translationStatus.hidden;
+        this.elements.translationContext.hidden = this.elements.translationStatus.hidden
+            || following && translating;
         this.elements.translationControls.hidden = !translationAvailable
             || (
                 this.elements.translationView.hidden
@@ -8137,11 +8204,11 @@ class MarkdownTabView {
         sectionToggle.title = detail ? label + ' · ' + detail : label;
         if (detail) sectionToggle.setAttribute('aria-description', detail);
         else sectionToggle.removeAttribute('aria-description');
-        translationProgress.hidden = !translating;
-        this.elements.translationProgressBar.style.width = translating
+        translationProgress.hidden = !translating || this.viewportTranslation.enabled;
+        this.elements.translationProgressBar.style.width = !translationProgress.hidden
             ? `${progress}%`
             : '0%';
-        if (translating) {
+        if (!translationProgress.hidden) {
             translateDocument.title = translateDocument.getAttribute('aria-label') + ' · ' + status;
             translationProgress.setAttribute('aria-valuetext', status);
             translationProgress.setAttribute('aria-valuenow', String(progress));

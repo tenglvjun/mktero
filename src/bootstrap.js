@@ -3451,6 +3451,7 @@ async function translateDocument(documentID, {
     scope,
     priorityOffset: viewportOffset,
     isCurrent,
+    onViewportStart,
     alignmentBlockID,
     retryBlockIDs = null,
     forceRetranslate = false,
@@ -3561,6 +3562,7 @@ async function translateDocument(documentID, {
                 forceRetranslate,
                 priorityOffset,
                 isCurrent: viewport ? () => ownsRequest() && isCurrent?.() : undefined,
+                onViewportStart,
                 // A different main window can gain focus and close mid-request.
                 timers: createWindowTimers(() => presentation.owner.document.defaultView),
                 onSnapshot: snapshot => {

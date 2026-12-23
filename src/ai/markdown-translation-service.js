@@ -349,6 +349,7 @@ export class MarkdownTranslationService {
         onCheckpoint,
         priorityOffset,
         isCurrent,
+        onViewportStart,
         timers = this.timers,
         alignmentBlockID,
         scope,
@@ -546,7 +547,9 @@ export class MarkdownTranslationService {
             let requested;
             try {
                 requested = await requestDocumentTranslationBatches({
-                    aiGateway: viewport && isCurrent ? currentViewportGateway(this.aiGateway, isCurrent) : this.aiGateway,
+                    aiGateway: viewport
+                        ? currentViewportGateway(this.aiGateway, { isCurrent, onViewportStart, batches })
+                        : this.aiGateway,
                     settings,
                     batches,
                     sessionId: this.createSessionId(),
@@ -1034,10 +1037,18 @@ function collectUnitResponse(blocks, plans, entries, response, targetLanguage) {
 
 // Cache lookup, per-key serialization and validation retries can all outlive
 // the user's position. Check again at dispatch, including SDK fallbacks.
-function currentViewportGateway(gateway, isCurrent) {
+function currentViewportGateway(gateway, { isCurrent, onViewportStart, batches }) {
     const send = method => request => {
-        if (!isCurrent()) throw Object.assign(new Error('The reading position changed'), { name: 'AbortError' });
-        return gateway[method]({ ...request, isCurrent });
+        if (isCurrent && !isCurrent()) {
+            throw Object.assign(new Error('The reading position changed'), { name: 'AbortError' });
+        }
+        // A cache hit never reaches the gateway. Both concurrent batches and
+        // any validation retries belong to the same reading position.
+        if (onViewportStart) {
+            onViewportStart(batches.flatMap(batch => batch.translatableBlocks.map(block => block.id)));
+            onViewportStart = null;
+        }
+        return gateway[method](isCurrent ? { ...request, isCurrent } : request);
     };
     return {
         generateText: send('generateText'),

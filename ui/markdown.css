@@ -2533,11 +2533,11 @@ main {
     clip: rect(0 0 0 0);
 }
 
+.markdown-follow-status,
 .markdown-translation-toast {
     position: absolute;
     z-index: 3;
     inset-block-end: 20px;
-    left: 50%;
     display: flex;
     width: max-content;
     max-width: calc(100% - 32px);
@@ -2551,9 +2551,38 @@ main {
     box-shadow: var(--shadow-float);
     font: 500 13px/1.4 var(--ui-font);
     overflow-wrap: anywhere;
-    transform: translateX(-50%);
     pointer-events: none;
     user-select: none;
+}
+
+.markdown-follow-status {
+    inset-inline-end: 18px;
+    inset-block-end: 8px;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 16px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+    font: 12px/1.4 var(--ui-font);
+}
+
+.markdown-follow-status.is-obscuring-text {
+    opacity: 0;
+}
+
+.markdown-follow-status svg {
+    flex: none;
+    color: var(--accent-strong);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .markdown-follow-status .lucide-loader-circle {
+        animation: mktero-spin 0.85s linear infinite;
+    }
+}
+
+.markdown-translation-toast {
+    left: 50%;
+    transform: translateX(-50%);
 }
 
 .markdown-translation-toast svg {

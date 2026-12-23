@@ -4024,9 +4024,11 @@ test('viewport ids cannot expand into a document request', async () => {
     const documentKey = 'd'.repeat(64);
     const id = collectMarkdownTranslationBlocks(markdown)[1].id;
     const scope = { type: 'viewport', documentKey, sourceMarkdown: markdown, blockIDs: [id] };
-    const options = { markdown, documentKey, scope };
+    const starts = [];
+    const options = { markdown, documentKey, scope, isCurrent: () => true, onViewportStart: ids => starts.push(ids) };
     await service.translateDocument(options);
     await service.translateDocument(options);
+    assert.deepEqual(starts, [[id]], 'reopening a cached passage does not announce a request');
     for (const blockIDs of [[], [id, id], [id, 'unknown']]) {
         await assert.rejects(service.translateDocument({ ...options, scope: { ...scope, blockIDs } }),
             { code: 'AI_INVALID_REQUEST' });
@@ -4055,12 +4057,18 @@ test('viewport caps real batches at two, prioritizes visible passages and leaves
     blockIDs.unshift(...blockIDs.splice(16));
     const scope = { type: 'viewport', documentKey: doc.documentKey, sourceMarkdown: doc.markdown, blockIDs };
     const priorityOffset = doc.markdown.indexOf('Paragraph 27.');
-    const result = await service.translateDocument({ ...doc, scope, priorityOffset });
+    const starts = [];
+    const result = await service.translateDocument({
+        ...doc, scope, priorityOffset, onViewportStart: ids => starts.push(ids),
+    });
     assert.equal(sent.length, 12);
+    assert.deepEqual(starts.map(ids => new Set(ids)), [new Set(blockIDs.slice(0, 12))]);
     assert.equal(sent[0].sourceMarkdown, 'Paragraph 24.');
     assert.equal(result.completedBlocks, 12);
     assert.deepEqual(result.untranslatedBlockIDs, scope.blockIDs.slice(12));
     assert.deepEqual(result.failedBlocks, []);
-    await assert.rejects(service.translateDocument({ ...doc, scope, isCurrent: () => false }), { name: 'AbortError' });
+    await assert.rejects(service.translateDocument({
+        ...doc, scope, isCurrent: () => false, onViewportStart: assert.fail,
+    }), { name: 'AbortError' });
     assert.equal(sent.length, 12);
 });

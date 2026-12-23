@@ -127,6 +127,8 @@ Mktero groups the article into bounded Markdown batches, protects formulas, cita
 
 Open the translation menu in the toolbar and click anywhere on the `Translate as I read` row. A check mark means it is on for this tab. It starts off each time you open a paper. When the document is complete or only failed blocks remain, it turns off and the option disappears. With no translation yet, the first verified result opens in `Bilingual`. You can keep reading in `Bilingual` or `Translation`.
 
+When you stop scrolling, look in the lower-right corner of the reading pane. A clock means the visible text is waiting for the previous batch to finish. A spinner means Mktero is translating text on screen. The indicator disappears when the visible passages are translated. Move the pointer near it to read or select the text underneath.
+
 After you pause for 600 ms, Mktero sends visible untranslated blocks to your AI provider first. It may include up to two blocks in the next screen and two in the half screen above. These requests may incur charges. A table or list counts as one whole block. The reader keeps sentences that span a display equation together. Each round uses at most two batches. If more visible text remains, another round can finish it while you stay there. To retry a failed passage, request its section or finish the document manually.
 
 Moving to another tab or window pauses new requests. Return to resume. To stop, turn the option off in the same menu or choose `Original`. Starting a manual section or document translation, changing language or provider settings, editing a correction, reparsing or closing the tab also turns it off. You can reuse saved progress the next time you open the paper.

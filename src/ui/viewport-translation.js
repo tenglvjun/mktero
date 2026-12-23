@@ -1,6 +1,6 @@
 const DWELL_MS = 600;
 
-export function createViewportTranslation({ read, run, onError, setTimer, clearTimer }) {
+export function createViewportTranslation({ read, run, onError, onReset, onWaiting, setTimer, clearTimer }) {
     let enabled = false;
     let active = false;
     let disposed = false;
@@ -12,6 +12,7 @@ export function createViewportTranslation({ read, run, onError, setTimer, clearT
     function schedule(remainingVisibleIDs) {
         generation++;
         pending = false;
+        if (running || timer !== null) onReset?.();
         if (timer !== null) clearTimer(timer);
         timer = null;
         if (!enabled || !active || disposed) return;
@@ -24,6 +25,7 @@ export function createViewportTranslation({ read, run, onError, setTimer, clearT
         timer = null;
         if (running) {
             pending = true;
+            onWaiting?.();
             return;
         }
         const isCurrent = () => generation === position;
@@ -43,7 +45,10 @@ export function createViewportTranslation({ read, run, onError, setTimer, clearT
         }
         finally {
             running = null;
+            // Keep the queued passage visible across the handoff. Its next
+            // measurement can still find a cache hit or an empty viewport.
             if (pending) schedule();
+            else if (!disposed) onReset?.();
         }
     }
 

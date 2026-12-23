@@ -14123,6 +14123,102 @@ test('following a reader requires opt-in, a foreground tab and a deliberate read
     assert.equal(calls.length, 2);
 });
 
+test('follow feedback distinguishes visible work from a new passage waiting behind it', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+    const markdown = 'First.\n\nSecond.\n\nThird.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    let visible = blocks[0];
+    const calls = [];
+    const model = createModel({
+        status: 'ready', markdown, cacheKey: 'b'.repeat(64), sourceKind: 'markdown',
+        translationConfiguredTargetLanguage: 'zh-CN', onTranslateDocument: assert.fail,
+        onTranslateRange(request) {
+            const task = Promise.withResolvers();
+            calls.push(task);
+            request.onViewportStart(request.scope.blockIDs);
+            return task.promise;
+        },
+    });
+    const { view, shadow, document } = createView(model, {}, {
+        localization: createLocalization({ zoteroLocale: 'zh-CN' }),
+        editorFactory: options => ({
+            ...createTestInlineEditor(options),
+            measureReadingWindow: () => ({ visible, below: blocks[1] }),
+        }),
+    });
+    t.after(() => view.destroy());
+    const scroller = shadow.querySelector('.cm-scroller');
+    const status = shadow.querySelector('.markdown-follow-status');
+    const scrollTo = block => {
+        visible = block;
+        scroller.dispatchEvent(new document.defaultView.Event('wheel'));
+        scroller.scrollTop = block.from;
+        scroller.dispatchEvent(new document.defaultView.Event('scroll'));
+    };
+    view.handleTabSelection(true);
+    view.elements.sectionToggle.click();
+    shadow.querySelector('[data-section-action="follow"]').click();
+    t.mock.timers.tick(599);
+    assert.equal(status.hidden, true);
+    t.mock.timers.tick(1);
+    assert.equal(status.textContent, '正在翻译当前内容…');
+    scrollTo(blocks[2]);
+    assert.equal(status.hidden, true);
+    t.mock.timers.tick(600);
+    assert.equal(status.textContent, '当前内容等待翻译');
+    assert.equal(calls.length, 1);
+    scrollTo(blocks[1]);
+    t.mock.timers.tick(600);
+    assert.equal(status.textContent, '正在翻译当前内容…', 'a prefetched passage is already in flight');
+    scrollTo(blocks[2]);
+    t.mock.timers.tick(600);
+    calls[0].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(status.textContent, '当前内容等待翻译', 'keep the queue visible until the next request starts');
+    t.mock.timers.tick(600);
+    assert.equal(calls.length, 2);
+    assert.equal(status.textContent, '正在翻译当前内容…');
+    view.handleTabSelection(false);
+    assert.equal(status.hidden, true);
+    calls[1].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(status.textContent, '');
+});
+
+test('a visible translation clears its indicator while nearby work continues', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const tail = Promise.withResolvers();
+    const article = completedPaper({ markdown: 'First.\n\nSecond.\n\nThird.' });
+    const [, second, third] = article.translationBlocks;
+    const model = {
+        ...article, translationStatus: 'partial', translationCompletedBlocks: 1,
+        translationUntranslatedBlockIDs: [second.id, third.id],
+        onTranslateRange(request) {
+            request.onViewportStart(request.scope.blockIDs);
+            return tail.promise;
+        },
+    };
+    const { view, shadow } = createView(model);
+    t.after(() => view.destroy());
+    const ranges = model.translationBlockRanges.map(block => ({
+        from: block.comparisonSourceFrom, to: block.comparisonSourceTo,
+    }));
+    view.editor.measureReadingWindow = () => ({ visible: ranges[1], below: ranges[2] });
+    view.handleTabSelection(true);
+    view.elements.sectionToggle.click();
+    shadow.querySelector('[data-section-action="follow"]').click();
+    const status = shadow.querySelector('.markdown-follow-status');
+    t.mock.timers.tick(600);
+    assert.equal(status.hidden, false);
+    view.render({
+        ...model, translationStatus: 'loading', translationCompletedBlocks: 2,
+        translationUntranslatedBlockIDs: [third.id],
+    });
+    assert.equal(status.hidden, true);
+    tail.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+});
+
 test('a reading dialog pauses follow requests and an invalid batch stops them', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const markdown = 'First.\n\nSecond.';
