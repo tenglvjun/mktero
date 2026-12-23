@@ -21,6 +21,11 @@
     "jsdom": "31.1.0",
     "linkedom": "0.18.15"
   },
+  "overrides": {
+    "linkedom@0.18.15": {
+      "htmlparser2": "11.0.0"
+    }
+  },
   "dependencies": {
     "@ai-sdk/alibaba": "^2.0.107",
     "@ai-sdk/anthropic": "^4.0.124",
