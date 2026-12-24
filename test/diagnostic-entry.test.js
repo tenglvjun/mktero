@@ -106,3 +106,40 @@ test('reads the PDF of the active tab or the single selected library item', () =
         window: { Zotero_Tabs: { get selectedID() { throw new Error('closed'); } } },
     }), null);
 });
+
+test('reports the selected PDF only from the current loaded library tab', () => {
+    const pdf = { id: 42, isPDFAttachment: () => true };
+    const other = { id: 99, isPDFAttachment: () => true };
+    const zotero = { getActiveZoteroPane: () => ({ getSelectedItems: () => [other] }) };
+    const view = { tabID: 'tab-B', loaded: true };
+    const window = {
+        Zotero_Tabs: { selectedID: 'tab-B', selectedIsLibrary: true },
+        ZoteroPane: { libraryView: view, getSelectedItems: () => [pdf] },
+    };
+    const current = () => selectedDiagnosticItemID({ zotero, window });
+    assert.equal(current(), 42);
+    view.loaded = false;
+    assert.equal(current(), null);
+    view.loaded = true;
+    view.tabID = 'tab-A';
+    assert.equal(current(), null);
+    view.tabID = 'tab-B';
+    window.Zotero_Tabs.selectedID = null;
+    assert.equal(current(), null);
+    window.Zotero_Tabs.selectedID = 'tab-B';
+    window.closed = true;
+    assert.equal(current(), null);
+    window.closed = false;
+    window.ZoteroPane = null;
+    assert.equal(current(), null);
+});
+
+test('a reader keeps its source even with no open library view', () => {
+    const window = {
+        Zotero_Tabs: { selectedID: 'mktero-B', selectedIsLibrary: false },
+        ZoteroPane: { libraryView: null },
+    };
+    assert.equal(selectedDiagnosticItemID({
+        zotero: {}, window, sourceItemForTab: id => id === 'mktero-B' ? 31 : null,
+    }), 31);
+});

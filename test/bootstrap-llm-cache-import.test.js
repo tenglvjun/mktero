@@ -459,7 +459,26 @@ test('imports a local MinerU cache through bootstrap and preserves its offline s
     };
 
     await import('../src/bootstrap.js?llm-cache-import-integration');
-    await globalThis.startup(STARTUP_OPTIONS);
+    const other = new JSDOM('<menupopup id="zotero-itemmenu"></menupopup>'
+        + '<menupopup id="menu_HelpPopup"></menupopup>').window;
+    zotero.getMainWindows = () => [owner, other];
+    try {
+        await globalThis.startup(STARTUP_OPTIONS);
+        const count = id => other.document.querySelectorAll('#' + id).length;
+        assert.equal(count('mktero-read-as-markdown'), 1);
+        assert.equal(count('mktero-report-problem'), 1);
+        globalThis.onMainWindowLoad({ window: other });
+        assert.equal(count('mktero-read-as-markdown'), 1);
+        assert.equal(count('mktero-report-problem'), 1);
+        globalThis.onMainWindowUnload({ window: other });
+        assert.equal(count('mktero-read-as-markdown'), 0);
+        assert.equal(count('mktero-report-problem'), 0);
+        assert.equal(window.document.querySelectorAll('#mktero-read-as-markdown').length, 1);
+    }
+    finally {
+        delete zotero.getMainWindows;
+        other.close();
+    }
     let firstSelection;
     let secondSelection;
     let firstIdentity;

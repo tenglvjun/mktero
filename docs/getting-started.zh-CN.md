@@ -6,7 +6,7 @@
 
 ## 准备条件
 
-- **Zotero：**桌面版 `7.0` 至 `10.0.*`。
+- **Zotero：**桌面版 `7.0` 至 `11.*`。
 - **PDF：**已下载、能在本机访问的附件。
 - **账号：**默认托管转换需要 Mktero 账号，无需 MinerU 或 Mistral 密钥。
 - **网络：**新的转换需要能访问 Mktero 或你选择的转换服务。
@@ -20,8 +20,10 @@
 
 1. 从 [GitHub Releases](https://github.com/tenglvjun/mktero/releases/latest) 下载最新的 `mktero-<version>.xpi`。
 2. 在 Zotero 中打开 `工具 -> 插件`。
-3. 打开齿轮菜单，选择 `Install Add-on From File...`。
+3. 打开齿轮菜单，选择 `从文件安装插件…`。
 4. 选择 XPI 文件并按 Zotero 提示完成安装。
+
+升级到 Zotero 11 后，如果 Mktero 显示为不兼容，请下载最新兼容版 XPI，在 `工具 → 插件` 的齿轮菜单里选择 `从文件安装插件…`，覆盖安装后重新打开 PDF。
 
 正式 GitHub Release 可以通过 Zotero 自动更新；草稿和预发布版本不会成为自动更新目标。
 

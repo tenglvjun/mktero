@@ -6,7 +6,10 @@ import path from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { fixturePrefs, prepareFixtures } from './annotation-persistence-zotero/fixtures.mjs';
 import { runSmoke } from './annotation-persistence-zotero/smoke.mjs';
-import { isolatedEnvironment, launchPhase, sandboxPolicy, verifySandbox } from './research-note-zotero/isolation.mjs';
+import { sendMouseEvent } from './sidebar-zotero/smoke.mjs';
+import {
+    isolatedEnvironment, launchPhase, sandboxPolicy, testGraphicsPrefs, verifySandbox,
+} from './research-note-zotero/isolation.mjs';
 
 const productID = 'mktero@tenglvjun.github.io';
 const helperID = 'annotation-persistence-smoke@mktero.local';
@@ -62,13 +65,15 @@ try {
             function shutdown() {}
             var running;
             function startup() {
-                if (running) return running;
+                if (running) return;
+                // Zotero waits for startup before loading the next plugin.
                 running = (async () => {
                     const config = ${JSON.stringify(config)};
                     Object.assign(config, await IOUtils.readJSON(config.phasePath));
                     const smoke = ${runSmoke.toString()};
+                    const mouse = ${sendMouseEvent.toString()};
                     let result;
-                    try { result = { ok: true, value: await smoke(config) }; }
+                    try { result = { ok: true, value: await smoke(config, mouse) }; }
                     catch (error) { result = { ok: false, error: String(error), stack: error.stack }; }
                     result.phase = config.phase;
                     result.stage = await IOUtils.readUTF8(config.stagePath);
@@ -77,17 +82,17 @@ try {
                     await IOUtils.writeUTF8(config.stagePath, 'requesting normal exit (eAttemptQuit)', { tmpPath: config.stagePath + '.tmp' });
                     Services.startup.quit(Components.interfaces.nsIAppStartup.eAttemptQuit);
                 })().catch(error => Zotero.logError(error));
-                return running;
             }
         `;
         await writeFile(path.join(extensions, `${helperID}.xpi`), zipSync({
             'manifest.json': strToU8(JSON.stringify({ manifest_version: 2,
                 name: 'Mktero Annotation Persistence Driver', version: '1.0.0',
                 applications: { zotero: { id: helperID, update_url: 'https://annotation-persistence.invalid/updates.json',
-                    strict_min_version: '7.0', strict_max_version: '10.0.*' } } })),
+                    strict_min_version: '7.0', strict_max_version: '11.*' } } })),
             'bootstrap.js': strToU8(bootstrap),
         }));
         const prefs = {
+            ...testGraphicsPrefs,
             'extensions.enabledScopes': 1, 'extensions.autoDisableScopes': 0,
             'extensions.update.enabled': false, 'extensions.getAddons.cache.enabled': false,
             'extensions.logging.enabled': true, 'browser.dom.window.dump.enabled': true,

@@ -120,9 +120,7 @@ export class MarkdownTabPresenter {
             zotero,
             enabled => this.applyReaderSourcePeek(enabled)
         );
-        this.sessionStateTabs = null;
-        this.disposeSessionStateFilter = null;
-        this.tabIconStyle = null;
+        this.sessionFilters = new Map();
         this.contextPanes = new Map();
         this.tabNotifierID = null;
         this.removeStaleSessionTabs();
@@ -131,6 +129,7 @@ export class MarkdownTabPresenter {
     }
 
     open(documentID, {
+        ownerWindow,
         sourceItemID = documentID,
         select = true,
         onClose,
@@ -184,12 +183,12 @@ export class MarkdownTabPresenter {
         onReadingPositionChange,
         zoteroNotes,
     } = {}) {
-        this.ensureSessionStateFilter();
-        const owner = this.zotero.getMainWindow?.();
+        const owner = ownerWindow ?? this.zotero.getMainWindow?.();
         const tabs = owner?.Zotero_Tabs;
-        if (!owner?.document || !tabs?.add || !tabs?.select) {
+        if (owner?.closed === true || !owner?.document || !tabs?.add || !tabs?.select) {
             throw new Error(this.localization.t('error.tabManagerUnavailable'));
         }
+        this.ensureSessionStateFilter(owner);
         this.ensureTabIconStyle(owner.document);
         this.ensureContextPaneStyle(owner);
 
@@ -802,9 +801,6 @@ export class MarkdownTabPresenter {
         this.disposeReaderSourcePeekObserver?.();
         this.disposeReaderSourcePeekObserver = null;
         this.closeAll({ reason: MARKDOWN_TAB_CLOSE_REASONS.SHUTDOWN });
-        this.restoreSessionStateFilter();
-        this.tabIconStyle?.remove?.();
-        this.tabIconStyle = null;
         this.releaseContextPanes();
     }
 
@@ -822,7 +818,7 @@ export class MarkdownTabPresenter {
                 MARKDOWN_TAB_CLOSE_REASONS.USER
             );
         }
-        this.releaseContextPane(window);
+        this.releaseWindow(window);
     }
 
     closePresentation(presentation, reason) {
@@ -889,11 +885,7 @@ export class MarkdownTabPresenter {
     }
 
     ensureTabIconStyle(document) {
-        const existing = document.getElementById?.(TAB_ICON_STYLE_ID);
-        if (existing) {
-            this.tabIconStyle = existing;
-            return;
-        }
+        if (document.getElementById?.(TAB_ICON_STYLE_ID)) return;
         if (!document.createElementNS || !document.documentElement?.appendChild) return;
 
         const style = document.createElementNS(XHTML_NAMESPACE, 'style');
@@ -907,7 +899,6 @@ export class MarkdownTabPresenter {
 }
 `;
         document.documentElement.appendChild(style);
-        this.tabIconStyle = style;
     }
 
     ensureContextPaneStyle(window) {
@@ -937,11 +928,24 @@ export class MarkdownTabPresenter {
         }
     }
 
+    releaseWindow(window) {
+        this.releaseContextPane(window);
+        const restore = this.sessionFilters.get(window);
+        this.sessionFilters.delete(window);
+        try {
+            restore?.();
+            window.document?.getElementById?.(TAB_ICON_STYLE_ID)?.remove();
+        }
+        catch {
+            // The tab manager may also be gone during window teardown.
+        }
+    }
+
     syncTabWindows(event) {
         for (const window of [...this.contextPanes.keys()]) {
             try {
                 if (window.closed === true) {
-                    this.releaseContextPane(window);
+                    this.releaseWindow(window);
                     continue;
                 }
                 this.syncContextPane(window);
@@ -990,26 +994,15 @@ export class MarkdownTabPresenter {
             }
             this.tabNotifierID = null;
         }
-        for (const window of [...this.contextPanes.keys()]) {
-            this.releaseContextPane(window);
+        for (const window of new Set([...this.contextPanes.keys(), ...this.sessionFilters.keys()])) {
+            this.releaseWindow(window);
         }
     }
 
-    ensureSessionStateFilter() {
-        const owner = this.zotero.getMainWindow?.();
-        const tabs = owner?.Zotero_Tabs;
-        if (!tabs?.getState) return;
-        if (this.sessionStateTabs === tabs) return;
-
-        this.restoreSessionStateFilter();
-        this.disposeSessionStateFilter = installMkteroSessionStateFilter(tabs);
-        this.sessionStateTabs = tabs;
-    }
-
-    restoreSessionStateFilter() {
-        this.disposeSessionStateFilter?.();
-        this.disposeSessionStateFilter = null;
-        this.sessionStateTabs = null;
+    ensureSessionStateFilter(window = this.zotero.getMainWindow?.()) {
+        const tabs = window?.Zotero_Tabs;
+        if (!tabs?.getState || this.sessionFilters.has(window)) return;
+        this.sessionFilters.set(window, installMkteroSessionStateFilter(tabs));
     }
 
     debug(message) {

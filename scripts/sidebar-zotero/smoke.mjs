@@ -68,6 +68,18 @@ export async function collectDiagnostics(config) {
     return result;
 }
 
+// Firefox 153 moved synthetic mouse input from nsIDOMWindowUtils to Window.
+// Serialize this function with each driver so clicks and drags use Gecko hit testing.
+export function sendMouseEvent(window, type, x, y) {
+    if (typeof window.synthesizeMouseEvent === 'function') {
+        const options = type === 'mousemove' ? { buttons: 1, clickCount: 0 } : {};
+        window.synthesizeMouseEvent(type, x, y, options);
+    }
+    else {
+        window.windowUtils.sendMouseEvent(type, x, y, 0, type === 'mousemove' ? 0 : 1, 0);
+    }
+}
+
 // Query scopes may be ordinary elements; hit testing belongs to their DOM root.
 // Serialize this helper alongside runSmoke into the isolated driver XPI.
 export async function clickControl(queryScope, selector, label, { wait, visible, check, window }) {
@@ -93,8 +105,8 @@ export async function clickControl(queryScope, selector, label, { wait, visible,
     // button. Observe it first, retaining the composed path for shadow DOM.
     domRoot.addEventListener('click', record, true);
     try {
-        window.windowUtils.sendMouseEvent('mousedown', x, y, 0, 1, 0);
-        window.windowUtils.sendMouseEvent('mouseup', x, y, 0, 1, 0);
+        sendMouseEvent(window, 'mousedown', x, y);
+        sendMouseEvent(window, 'mouseup', x, y);
         check(clicks === 1, `Expected one native click on ${label}; received ${clicks}`);
     }
     finally { domRoot.removeEventListener('click', record, true); }
@@ -485,7 +497,8 @@ export async function runSmoke(config, clickControl) {
         await step('tab-close-releases-contexts-and-native-editors', null, async () => {
             tabs.close(readers.map(reader => reader.tab));
             if (nativeReaderTab) tabs.close(nativeReaderTab);
-            tabs.select('zotero-pane');
+            if (tabs.selectLibraryTab) tabs.selectLibraryTab();
+            else tabs.select('zotero-pane');
             await wait(() => readers.every(reader => !controller.context._getItemContext(reader.tab))
                 && !a.noteEditor.isConnected
                 && !doc.documentElement.hasAttribute('mktero-tab-selected'),
@@ -620,7 +633,7 @@ export async function runSmoke(config, clickControl) {
 
     async function openPDF(fixture, menu) {
         await stage(`opening article ${fixture.label} using the product item menu`);
-        tabs.select('zotero-pane');
+        if (!tabs.selectLibraryTab) tabs.select('zotero-pane');
         await win.ZoteroPane.selectItem(fixture.id, { inLibraryRoot: true });
         check(win.ZoteroPane.getSelectedItems().map(item => item.id).join() === String(fixture.id),
             'Wrong PDF selected for product item menu');
@@ -631,7 +644,7 @@ export async function runSmoke(config, clickControl) {
             .map(host => host.shadowRoot).find(shadow => shadow?.querySelector('.cm-content')
                 ?.textContent.includes(fixture.markdown)), `${fixture.label} offline cached Markdown`);
         const reader = { root, tab: tabs.selectedID, label: fixture.label, fixture };
-        check(reader.tab !== 'zotero-pane' && selectedTab().type === 'mktero', 'Expected a real Mktero tab');
+        check(selectedTab().type === 'mktero', 'Expected a real Mktero tab');
         readers.push(reader);
         await wait(() => nativeContext(reader)?.item?.id === fixture.parentID
             && !doc.documentElement.hasAttribute('mktero-context-pane-pending'), `${fixture.label} current native article`);

@@ -13,7 +13,7 @@
       "id": "mktero@tenglvjun.github.io",
       "update_url": "https://github.com/tenglvjun/mktero/releases/latest/download/updates.json",
       "strict_min_version": "7.0",
-      "strict_max_version": "10.0.*"
+      "strict_max_version": "11.*"
     }
   }
 }

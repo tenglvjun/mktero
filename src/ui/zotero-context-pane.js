@@ -175,28 +175,30 @@ class ZoteroContextPane {
         this.style = document.createElementNS(XHTML_NAMESPACE, 'style');
         this.style.id = STYLE_ID;
         const root = `:root[${MKTERO_TAB_SELECTED_ATTRIBUTE}]`;
+        // Zotero 11 toggles a boolean attribute. Earlier versions write true or false.
+        const collapsed = ':is([collapsed="true"], [collapsed=""])';
         // Native library item panes keep a 37px icon rail when collapsed.
         // The reader's outer XUL box otherwise collapses the rail as well.
         this.style.textContent = `
-${root} #zotero-context-pane[collapsed="true"] {
+${root} #zotero-context-pane${collapsed} {
     visibility: visible;
 }
-${root} #zotero-context-pane:not(.stacked)[collapsed="true"] {
+${root} #zotero-context-pane:not(.stacked)${collapsed} {
     min-width: 37px;
     max-width: 37px;
     width: 37px !important;
     flex: 0 0 37px;
 }
-${root} #zotero-context-pane:not(.stacked)[collapsed="true"] > vbox {
+${root} #zotero-context-pane:not(.stacked)${collapsed} > vbox {
     display: none;
 }
-${root} #zotero-context-pane.stacked[collapsed="true"] #zotero-context-pane-inner {
+${root} #zotero-context-pane.stacked${collapsed} #zotero-context-pane-inner {
     visibility: visible;
     min-height: 37px;
     max-height: 37px;
     height: 37px !important;
 }
-${root} #zotero-context-pane-inner[collapsed="true"] > #zotero-context-pane-deck {
+${root} #zotero-context-pane-inner${collapsed} > #zotero-context-pane-deck {
     display: none;
 }
 ` + [PENDING_ATTRIBUTE, UNAVAILABLE_ATTRIBUTE, FOCUS_ATTRIBUTE]
@@ -285,8 +287,12 @@ ${root} #zotero-context-pane-inner[collapsed="true"] > #zotero-context-pane-deck
             this.setupNotes(presentation, item);
             context.mode = record.mode;
             if (this.sidenav) this.sidenav.hidden = false;
-            const splitter = this.controller.splitter;
-            splitter?.removeAttribute?.('hidden');
+            if (typeof this.window.Zotero_Tabs.selectedIsLibrary === 'boolean') {
+                this.bindLayout();
+            }
+            else {
+                this.controller.splitter?.removeAttribute?.('hidden');
+            }
             if (!this.writeCollapsed(presentation.view.focusMode || !presentation.view.nativeSidebarOpen)) {
                 throw new Error('The Zotero context pane could not change its expanded state');
             }
@@ -305,12 +311,68 @@ ${root} #zotero-context-pane-inner[collapsed="true"] > #zotero-context-pane-deck
         }
     }
 
+    // Zotero 11 skips ContextPane.update() for custom tabs. The native rail
+    // finds its splitter by visibility, so keep exactly one splitter active.
+    bindLayout() {
+        const pane = this.document.getElementById('zotero-context-pane');
+        const inner = this.document.getElementById('zotero-context-pane-inner');
+        const standard = this.document.getElementById('zotero-context-splitter');
+        const stacked = this.document.getElementById('zotero-context-splitter-stacked');
+        const rail = this.sidenav;
+        if (!pane || !inner || !standard || !stacked || !rail?.parentElement) return;
+        const placeRail = parent => {
+            if (rail.parentElement === parent) return;
+            parent.append(rail);
+            try { rail.render?.(); }
+            catch (error) { this.zotero?.logError?.(error); }
+        };
+        const layout = () => {
+            if (!this.isCurrent()) return;
+            const isStacked = this.controller.splitter === stacked;
+            standard.hidden = isStacked;
+            stacked.hidden = !isStacked;
+            pane.classList.toggle('standard', !isStacked);
+            pane.classList.toggle('stacked', isStacked);
+            rail.classList.toggle('stacked', isStacked);
+            placeRail(isStacked ? inner : pane);
+            inner.style.minHeight = isStacked ? '' : '100%';
+            pane.style.width = isStacked ? 'auto' : '';
+            this.controller.updateLayout?.();
+        };
+        if (!this.nativeSnapshot.restoreLayout) {
+            const parent = rail.parentElement;
+            const { width, left, right } = pane.style;
+            const minHeight = inner.style.minHeight;
+            const wasStandard = pane.classList.contains('standard');
+            const wasStacked = pane.classList.contains('stacked');
+            const railStacked = rail.classList.contains('stacked');
+            const hidden = [standard.hidden, stacked.hidden];
+            const observer = new this.window.MutationObserver(() => {
+                if (pane.classList.contains('stacked') !== (this.controller.splitter === stacked)) layout();
+            });
+            observer.observe(this.document.documentElement, { attributes: true, attributeFilter: ['class'] });
+            this.nativeSnapshot.restoreLayout = () => {
+                observer.disconnect();
+                [standard.hidden, stacked.hidden] = hidden;
+                pane.classList.toggle('standard', wasStandard);
+                pane.classList.toggle('stacked', wasStacked);
+                rail.classList.toggle('stacked', railStacked);
+                inner.style.minHeight = minHeight;
+                Object.assign(pane.style, { width, left, right });
+                placeRail(parent);
+            };
+        }
+        layout();
+    }
+
     restoreNativeLayout() {
+        this.nativeSnapshot.restoreLayout?.();
         this.writeCollapsed(this.nativeSnapshot.collapsed);
         // The library select handler has already hidden the reader pane. Its
         // splitter state still belongs to the next native reader, but setting
         // collapsed through the controller must not expose it in the library.
-        if (this.window?.Zotero_Tabs?.selectedType === 'library') {
+        const tabs = this.window?.Zotero_Tabs;
+        if (tabs?.selectedIsLibrary ?? (tabs?.selectedType === 'library')) {
             for (const id of ['zotero-context-pane', 'zotero-context-pane-inner']) {
                 this.document?.getElementById?.(id)?.setAttribute('collapsed', 'true');
             }
@@ -371,6 +433,8 @@ ${root} #zotero-context-pane-inner[collapsed="true"] > #zotero-context-pane-deck
         }
         if (open !== Boolean(presentation.view.nativeSidebarOpen)) {
             ++this.commandGeneration;
+            // A native toggle changes only the active splitter on Zotero 11.
+            if (this.nativeSnapshot?.restoreLayout) this.writeCollapsed(!open);
             presentation.view.setNativeSidebarOpen?.(open);
         }
     }
@@ -426,12 +490,16 @@ ${root} #zotero-context-pane-inner[collapsed="true"] > #zotero-context-pane-deck
             this.removeContext(tabID);
         }
         this.records.clear();
-        for (const attribute of OWN_ATTRIBUTES) this.attribute(attribute, false);
-        if (this.nativeSnapshot) this.restoreNativeLayout();
-        this.nativeSnapshot = null;
-        this.active = null;
-        for (const restore of this.restorers) restore();
-        this.restorers.length = 0;
-        this.style?.remove?.();
+        try {
+            for (const attribute of OWN_ATTRIBUTES) this.attribute(attribute, false);
+            if (this.nativeSnapshot) this.restoreNativeLayout();
+        }
+        finally {
+            this.nativeSnapshot = null;
+            this.active = null;
+            for (const restore of this.restorers) restore();
+            this.restorers.length = 0;
+            this.style?.remove?.();
+        }
     }
 }

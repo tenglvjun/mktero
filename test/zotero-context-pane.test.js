@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { parseHTML } from 'linkedom';
 import { createZoteroContextPane } from '../src/ui/zotero-context-pane.js';
 
@@ -295,6 +296,117 @@ test('can retry a failed context without revealing an unrelated source', async (
     await h.manager.update(a);
     assert.equal(h.contexts.get(a.tabID).itemID, 42);
     assert.equal(h.document.documentElement.hasAttribute('mktero-context-pane-unavailable'), false);
+    h.manager.dispose();
+});
+
+test('keeps the native rail accessible for both collapsed attribute formats', t => {
+    const { window } = new JSDOM(
+        '<div id="zotero-context-pane"><vbox id="zotero-context-pane-inner">'
+        + '<div id="zotero-context-pane-deck"></div></vbox></div>'
+    );
+    const manager = createZoteroContextPane({ window, zotero: {} });
+    t.after(() => {
+        manager.dispose();
+        window.close();
+    });
+    const doc = window.document;
+    doc.documentElement.setAttribute('mktero-tab-selected', '');
+    const outer = doc.getElementById('zotero-context-pane');
+    const inner = doc.getElementById('zotero-context-pane-inner');
+    const deck = doc.getElementById('zotero-context-pane-deck');
+    for (const value of ['true', 'false', '', null]) {
+        for (const node of [outer, inner]) {
+            if (value === null) node.removeAttribute('collapsed');
+            else node.setAttribute('collapsed', value);
+        }
+        const collapsed = value === '' || value === 'true';
+        outer.classList.remove('stacked');
+        assert.equal(window.getComputedStyle(outer).width === '37px', collapsed);
+        assert.equal(window.getComputedStyle(inner).display === 'none', collapsed);
+        outer.classList.add('stacked');
+        assert.equal(window.getComputedStyle(inner).height === '37px', collapsed);
+        assert.equal(window.getComputedStyle(deck).display === 'none', collapsed);
+    }
+});
+
+test('only the active Zotero 11 splitter controls the native pane in each layout', async t => {
+    const h = harness();
+    t.after(() => h.manager.dispose());
+    h.window.Zotero_Tabs.selectedIsLibrary = false;
+    const standard = h.controller.splitter;
+    const stacked = h.document.getElementById('zotero-context-splitter-stacked');
+    const inner = h.document.getElementById('zotero-context-pane-inner');
+    standard.hidden = true;
+    h.sidenav.classList.add('stacked');
+    h.pane.style.width = '320px';
+    h.pane.style.left = '10px';
+    h.pane.style.right = '20px';
+    h.controller.updateLayout = () => {
+        h.pane.style.left = '0px';
+        h.pane.style.right = '0px';
+    };
+    const entry = h.presentation('mktero-a');
+    await h.select(entry);
+    assert.equal(standard.hidden, false);
+    assert.equal(stacked.hidden, true);
+    assert.equal(h.pane.classList.contains('standard'), true);
+    assert.equal(h.sidenav.parentElement, h.pane);
+    assert.equal(h.sidenav.classList.contains('stacked'), false);
+
+    h.controller.splitter = stacked;
+    h.document.documentElement.classList.add('stacked');
+    await turn();
+    assert.equal(standard.hidden, true);
+    assert.equal(stacked.hidden, false);
+    assert.equal(h.pane.classList.contains('stacked'), true);
+    assert.equal(h.sidenav.parentElement, inner);
+    assert.equal(h.sidenav.classList.contains('stacked'), true);
+    assert.deepEqual(entry.view.nativeEvents, []);
+
+    h.window.Zotero_Tabs.selectedIsLibrary = true;
+    h.window.Zotero_Tabs.selectedType = 'library';
+    h.window.Zotero_Tabs.selectedID = 'tab-B';
+    await h.manager.select(null);
+    assert.equal(h.sidenav.parentElement, h.pane);
+    assert.equal(h.sidenav.classList.contains('stacked'), true);
+    assert.equal(h.pane.style.width, '320px');
+    assert.equal(h.pane.style.left, '10px');
+    assert.equal(h.pane.style.right, '20px');
+    assert.equal(h.pane.classList.contains('stacked'), false);
+    assert.equal(h.pane.classList.contains('standard'), false);
+    assert.equal(standard.hidden, true);
+    assert.equal(stacked.hidden, true);
+    h.document.documentElement.classList.remove('stacked');
+    await turn();
+    assert.equal(standard.hidden, true);
+    assert.equal(stacked.hidden, true);
+});
+
+test('a failed native rail repaint on teardown still restores the original window', async () => {
+    const h = harness();
+    h.window.Zotero_Tabs.selectedIsLibrary = false;
+    h.controller.splitter = h.document.getElementById('zotero-context-splitter-stacked');
+    h.pane.style.width = '310px';
+    const wrapped = h.context._selectItemContext;
+    await h.select(h.presentation('mktero-a'));
+    h.sidenav.render = () => { throw new Error('rail unavailable'); };
+    h.manager.dispose();
+    assert.equal(h.sidenav.parentElement, h.pane);
+    assert.equal(h.pane.style.width, '310px');
+    assert.notEqual(h.context._selectItemContext, wrapped);
+    assert.equal(h.document.getElementById('mktero-context-pane-style'), null);
+    assert.equal(h.controller.collapsed, false);
+});
+
+test('hides native reader controls when returning to a loading library tab', async () => {
+    const h = harness();
+    await h.select(h.presentation('mktero-b'));
+    Object.assign(h.window.Zotero_Tabs, {
+        selectedID: 'tab-B', selectedIsLibrary: true, selectedType: 'library-unloaded',
+    });
+    await h.manager.select(null);
+    assert.equal(h.sidenav.hidden, true);
+    assert.equal(h.controller.splitter.getAttribute('state'), 'open');
     h.manager.dispose();
 });
 

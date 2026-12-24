@@ -307,7 +307,7 @@ export function createZoteroNotes(zotero, {
                 await requireResearchNote(attachmentID, noteID);
                 return sourceIsCurrent();
             };
-            if (await openExcerptMarkdown?.(row, { isCurrent: ensureCurrent })) {
+            if (await openExcerptMarkdown?.(row, { isCurrent: ensureCurrent, ownerWindow: owner })) {
                 recordUsageSafely(confirmUsage);
                 return;
             }
@@ -690,14 +690,18 @@ export function createZoteroNotes(zotero, {
         // "Show in Library" from Zotero's notes pane: select the note in the
         // library tab of the tab's own window.
         async showInLibrary({ noteID, window = null } = {}) {
-            const target = window?.ZoteroPane ? window : getMainWindow();
+            const target = window ?? getMainWindow();
             const pane = target?.ZoteroPane;
             const item = zotero.Items.get(noteID);
-            if (!item?.isNote?.() || typeof pane?.selectItem !== 'function') {
+            if (target?.closed || !item?.isNote?.() || typeof pane?.selectItem !== 'function') {
                 throw noteBridgeError(NOTES_UNAVAILABLE, 'The note cannot be shown');
             }
+            const tabs = target.Zotero_Tabs;
             const selected = pane.selectItem(noteID);
-            target.Zotero_Tabs?.select?.('zotero-pane');
+            // Zotero 11 selects the matching library tab as part of selectItem.
+            if (typeof tabs?.selectLibraryTab !== 'function') {
+                tabs?.select?.('zotero-pane');
+            }
             await selected;
         },
 

@@ -1353,11 +1353,17 @@ globalThis.startup = async function startup({ id, rootURI }) {
         () => syncReadingActivityReporter(readingActivityOptions)
     );
     registerReaderToolbarAction();
-    registerMainWindowContextMenu(Zotero.getMainWindow?.());
-    registerDiagnosticMenu(Zotero.getMainWindow?.());
+    for (const window of mainWindows()) {
+        registerMainWindowContextMenu(window);
+        registerDiagnosticMenu(window);
+    }
 
     debugMktero('Mktero: started');
 };
+
+function mainWindows() {
+    return Zotero.getMainWindows?.() || [Zotero.getMainWindow?.()].filter(Boolean);
+}
 
 function mainWindowWorker() {
     const win = Zotero.getMainWindow();
@@ -1647,8 +1653,13 @@ globalThis.onMainWindowUnload = function onMainWindowUnload({ window }) {
     runtime.citationPresenter?.closeForWindow(window);
 };
 
+function readerMainWindow(reader) {
+    return reader._window?.Zotero_Tabs ? reader._window : undefined;
+}
+
 async function openReaderAsMarkdown(reader, { forceRefresh = false } = {}) {
     return openItemAsMarkdown(reader.itemID, {
+        ownerWindow: readerMainWindow(reader),
         forceRefresh,
         entryPoint: 'reader-toolbar',
     });
@@ -1684,6 +1695,7 @@ async function openCitationPaperWithMktero(node) {
 }
 
 async function openItemAsMarkdown(itemID, {
+    ownerWindow,
     forceRefresh = false,
     entryPoint = 'item-menu',
     operation = 'convert',
@@ -1697,6 +1709,7 @@ async function openItemAsMarkdown(itemID, {
     }
     const presenter = runtime.presenter;
     const presentation = presenter.open(itemID, {
+        ownerWindow,
         sourceItemID: itemID,
         select: !cachedSelection,
         onClose: ({ reason = MARKDOWN_TAB_CLOSE_REASONS.USER } = {}) => {
@@ -1809,7 +1822,7 @@ async function openItemAsMarkdown(itemID, {
             if (!range || !await cachedSelection.isCurrent()
                 || presenter.get(itemID)?.tabID !== presentation.tabID
                 || isItemPreparing(itemID)) return false;
-            if (!presenter.selectPresentation(presentation, Zotero.getMainWindow?.())) return false;
+            if (!presenter.selectPresentation(presentation, ownerWindow)) return false;
             presenter.update(presentation, { ...readyChanges, ...excerptRevealChanges(range) });
             opened = true;
             void rememberMarkdownReadiness(itemID, cachedSelection.result);
@@ -2422,9 +2435,7 @@ function ensureConversionProgress() {
 }
 
 function installProgressButtons() {
-    const windows = Zotero.getMainWindows?.()
-        || [Zotero.getMainWindow?.()].filter(Boolean);
-    for (const window of windows) installProgressButton(window);
+    for (const window of mainWindows()) installProgressButton(window);
 }
 
 function installProgressButton(window) {
@@ -2468,9 +2479,7 @@ function ensureObsidianExportProgress() {
 }
 
 function installObsidianExportProgressButtons() {
-    const windows = Zotero.getMainWindows?.()
-        || [Zotero.getMainWindow?.()].filter(Boolean);
-    for (const window of windows) installObsidianExportProgressButton(window);
+    for (const window of mainWindows()) installObsidianExportProgressButton(window);
 }
 
 function installObsidianExportProgressButton(window) {
@@ -2521,9 +2530,7 @@ function ensureDocumentExportProgress() {
 }
 
 function installDocumentExportProgressButtons() {
-    const windows = Zotero.getMainWindows?.()
-        || [Zotero.getMainWindow?.()].filter(Boolean);
-    for (const window of windows) installDocumentExportProgressButton(window);
+    for (const window of mainWindows()) installDocumentExportProgressButton(window);
 }
 
 function installDocumentExportProgressButton(window) {
@@ -2775,7 +2782,7 @@ function isCancellation(error) {
         || error?.code === 'MKTERO_CONVERSION_REPLACED';
 }
 
-async function openSavedMarkdownNote(noteID) {
+async function openSavedMarkdownNote(noteID, ownerWindow) {
     if (!runtime.savedMarkdownStore?.readManifest) {
         throw new Error('Saved Markdown notes are unavailable');
     }
@@ -2794,6 +2801,7 @@ async function openSavedMarkdownNote(noteID) {
         logMkteroError(error);
     }
     const presentation = runtime.presenter.open(noteID, {
+        ownerWindow,
         sourceItemID: sourceItem?.id ?? null,
         onClose: () => {
             abortDocumentTranslations(noteID);
@@ -5857,16 +5865,17 @@ function registerMainWindowContextMenu(window) {
         zotero: Zotero,
         window,
         rootURI: runtime.rootURI,
-        onOpen: openItemAsMarkdown,
+        onOpen: itemID => openItemAsMarkdown(itemID, { ownerWindow: window }),
         probeLLMCache: (attachment, options) => runtime.importService?.probe(attachment, options),
         onImportLLMCache: itemID => openItemAsMarkdown(itemID, {
+            ownerWindow: window,
             operation: 'import-llm-cache', localOnly: true, entryPoint: 'llm-cache-import',
         }),
         onPrepare: prepareSelectedMarkdown,
         onExport: (action, targets) => exportSelectedDocuments(action, targets, {
             ownerWindow: window,
         }),
-        onOpenSavedNote: openSavedMarkdownNote,
+        onOpenSavedNote: noteID => openSavedMarkdownNote(noteID, window),
         isPreparing: isItemPreparing,
         hasMarkdown: itemHasReadableMarkdownItem,
         isSavedMarkdownNote: item => (
@@ -6185,7 +6194,7 @@ function registerReaderToolbarAction() {
     });
 }
 
-async function openExcerptMarkdown(row, { isCurrent, getViewports }) {
+async function openExcerptMarkdown(row, { isCurrent, getViewports, ownerWindow }) {
     const itemID = row.pdfID;
     const pages = pdfSelectionPagesFromAnnotation(row.source);
     if (!pages) return false;
@@ -6223,12 +6232,13 @@ async function openExcerptMarkdown(row, { isCurrent, getViewports }) {
         const current = presenter.getForSourceItem(itemID);
         if (canUseLive(current)) {
             const range = resolveRange(current.model);
-            if (!range || !presenter.selectPresentation(current, Zotero.getMainWindow?.())) return false;
+            if (!range || !presenter.selectPresentation(current, ownerWindow)) return false;
             presenter.update(current, excerptRevealChanges(range));
             return true;
         }
         if (!cached || (current && current.model.status !== 'error') || !resolveRange(cached)) return false;
         return await openItemAsMarkdown(itemID, {
+            ownerWindow,
             entryPoint: 'research-note-excerpt',
             cachedSelection: { result: cached, resolveRange, isCurrent },
         });
@@ -6261,6 +6271,7 @@ async function openPdfSelectionAsMarkdown(reader, annotation, report) {
         openMarkdown: async itemID => {
             try {
                 await openItemAsMarkdown(itemID, {
+                    ownerWindow: readerMainWindow(reader),
                     entryPoint: 'reader-selection',
                 });
                 return finishSelectionReveal(itemID);
