@@ -181,6 +181,25 @@ async function runPlaywright(name, playwright) {
         }
         await main.context.close();
 
+        const captions = await open();
+        try {
+            await captions.page.evaluate(() => {
+                const { view, model } = window.__mkteroPreview;
+                for (const panel of ['outline', 'notes']) {
+                    view.setSidePanelVisibility(panel, false, { source: 'restore' });
+                }
+                view.setReaderSourcePeek(false);
+                model.onSetTranslationView('compare');
+            });
+            for (const width of [680, 1280]) {
+                await captions.page.setViewportSize({ width, height: 800 });
+                await checkCaptionTypography(captions.page);
+                await screenshot(captions.page, `caption-pair-${width}`);
+            }
+            report.interactions.push({ name: 'caption-typography', passed: true });
+        }
+        finally { await captions.context.close(); }
+
         for (const useTouch of engine === 'chromium' ? [false, true] : [false]) {
             const sample = await open({ hasTouch: useTouch });
             try {
@@ -287,6 +306,92 @@ async function runSandboxedEmbed(browser, external, pageErrors) {
         await context.close();
     }
     return result;
+}
+
+async function checkCaptionTypography(page) {
+    const width = await page.locator('.markdown-editor').evaluate(node => node.clientWidth);
+    const narrow = page.viewportSize().width <= 720;
+    assert.equal(width <= 720, narrow, 'Expected the reader to cross the narrow layout breakpoint');
+    const alignment = narrow ? 'start' : 'justify';
+    for (const [size, spacing, expectedSize, ratio] of [
+        [14, 'tight', 14, 1.45], [28, 'loose', 25.2, 1.8], [18, 'standard', 16.2, 1.6],
+    ]) {
+        await page.evaluate(({ size, spacing }) => {
+            const { view } = window.__mkteroPreview;
+            view.setReaderFontSize(size);
+            view.setReaderLineHeight(spacing);
+            view.setReaderAlignment('justify');
+        }, { size, spacing });
+        for (const [kind, text] of [
+            ['table', 'Table 1. Reading-order quality'],
+            ['figure', 'Figure 1. Paragraph-order error'],
+        ]) {
+            const pair = await measureCaptionPair(page, kind, text);
+            const detail = `${kind} at ${width}px, ${size}px body: ${JSON.stringify(pair)}`;
+            for (const caption of [pair.inside, pair.outside]) {
+                assert.ok(Math.abs(caption.size - expectedSize) < 0.1, detail);
+                assert.ok(Math.abs(caption.height - expectedSize * ratio) < 0.5, detail);
+                assert.equal(caption.align, alignment, detail);
+                assert.equal(caption.last, 'start', detail);
+                assert.equal(caption.weight, '650', detail);
+            }
+            assert.equal(pair.inside.color, pair.outside.color, detail);
+            assert.equal(pair.inside.label, pair.outside.label, detail);
+            if (kind === 'figure') {
+                assert.equal(pair.images, 1, detail);
+                assert.ok(Math.abs(pair.inside.start - pair.outside.start) <= 1, detail);
+                assert.ok(Math.abs(pair.gap - 7) <= 1, detail);
+            }
+            else if (width > 720 || size === 14) {
+                // Both Table 1 titles fit on a single line at these sizes.
+                assert.ok(Math.abs(pair.inside.centerOffset) <= 2, detail);
+                assert.ok(Math.abs(pair.outside.centerOffset) <= 2, detail);
+            }
+        }
+    }
+}
+
+async function measureCaptionPair(page, kind, text) {
+    // CodeMirror only mounts widgets near the viewport.
+    await page.evaluate(text => {
+        const { editor } = window.__mkteroPreview.view;
+        const offset = editor.getMarkdown().indexOf(text);
+        if (offset < 0) throw new Error(`Missing preview caption: ${text}`);
+        editor.scrollToOffset(offset, { align: 'center' });
+    }, text);
+    const inside = page.locator(kind === 'figure' ? '.cm-content figure figcaption' : '.cm-content table caption');
+    await inside.scrollIntoViewIfNeeded({ timeout: 3000 });
+    return inside.evaluate(async (caption, kind) => {
+        const content = caption.closest('.cm-content');
+        const outside = content.querySelector(kind === 'figure'
+            ? '.cm-mktero-translation-line.cm-mktero-caption-line' : '.cm-mktero-table-caption-line');
+        if (!outside) throw new Error(`Missing bilingual ${kind} caption`);
+        const images = kind === 'figure' ? [...content.querySelectorAll('figure img')] : [];
+        await Promise.all(images.map(image => image.decode()));
+        await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const column = content.getBoundingClientRect();
+        const measure = element => {
+            const style = getComputedStyle(element);
+            const label = element.querySelector(`.mktero-${kind}-label`);
+            const link = label.querySelector('[role="link"]');
+            // Measure the text, since a full-width table caption box is always centered.
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const text = range.getBoundingClientRect();
+            return {
+                size: parseFloat(style.fontSize), height: parseFloat(style.lineHeight),
+                align: style.textAlign, last: style.textAlignLast, color: style.color,
+                label: label.textContent, weight: getComputedStyle(link || label).fontWeight,
+                start: label.getBoundingClientRect().left,
+                centerOffset: (text.left + text.right - column.left - column.right) / 2,
+            };
+        };
+        return {
+            inside: measure(caption), outside: measure(outside), images: images.length,
+            gap: outside.getBoundingClientRect().top - caption.getBoundingClientRect().bottom,
+        };
+    }, kind);
 }
 
 // This page has its own context and starts on a dark system. Exercise both

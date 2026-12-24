@@ -1679,25 +1679,37 @@ function buildDecorations(state, context) {
         ...renderedFigureGroups,
         ...tableGroups,
     ].filter(group => !rangeOverlapsAny(group.from, group.to, directiveSkipRanges));
+    const captionsBySourceEnd = new Map();
+    const tableTitlesByFrom = new Map();
+    for (const range of context.translationRanges) {
+        if (range.captionSourceTo !== undefined) captionsBySourceEnd.set(range.captionSourceTo, range);
+    }
     for (const group of renderedGroups) {
         if (algorithmGroups.includes(group)) {
             decorations.push(renderedRange(group, state, 'algorithm', context));
             continue;
         }
         if (tableGroups.includes(group)) {
+            const tableTarget = tableTargetsByFrom.get(group.from);
+            if (tableTarget && rangeContainsStartOffset(group, tableTarget.labelFrom)) {
+                tableTitlesByFrom.set(tableTarget.labelFrom, tableTarget);
+            }
             decorations.push(renderedRange(
-                {
-                    ...group,
-                    tableTarget: tableTargetsByFrom.get(group.from),
-                },
+                { ...group, tableTarget },
                 state,
                 group.table.kind === 'gfm' ? 'table' : 'html-block',
                 context
             ));
             continue;
         }
-        decorations.push(renderedRange(group, state, 'image', context));
+        const caption = captionsBySourceEnd.get(group.to);
+        const paired = caption && decorateFigureCaptionPair(state, decorations, group, caption);
+        const image = paired ? { ...group, pairedCaption: true } : group;
+        decorations.push(renderedRange(image, state, 'image', context));
     }
+    decoratePairedTableTitles(
+        state, decorations, context, tableTitlesByFrom, analyzedTableReferences.references
+    );
 
     syntaxTree(state).iterate({
         enter(node) {
@@ -1849,6 +1861,67 @@ function decorateTranslationFailures(state, decorations, context) {
     }
 }
 
+function decorateFigureCaptionPair(state, decorations, figure, range) {
+    // Only collapse the blank separator inserted by the comparison view.
+    // Keep both newlines in the document for selection and PDF mapping.
+    if (!figure.caption || state.sliceDoc(figure.to, range.from) !== '\n\n') return false;
+    const paired = decorateCaptionLine(state, decorations, range, figure.caption.label, {
+        lineClass: 'cm-mktero-caption-line',
+        labelClass: 'mktero-figure-label',
+    });
+    if (paired) {
+        decorations.push(Decoration.line({ class: 'cm-mktero-caption-gap' }).range(figure.to + 1));
+    }
+    return paired;
+}
+
+function decoratePairedTableTitles(state, decorations, context, titles, references) {
+    if (!titles.size || !context.translationPairs.length) return;
+    // The table owns the closer line. Its counterpart is a reference to that same table.
+    const referenceTargets = new Map(references.map(ref => [ref.from, ref.targetId]));
+    for (const { source, translated } of context.translationPairs) {
+        if (!source || !translated || source.to + 2 !== translated.from) continue;
+        const original = titles.get(source.from);
+        const translation = titles.get(translated.from);
+        if (Boolean(original) === Boolean(translation)) continue;
+        const target = original || translation;
+        const inside = original ? source : translated;
+        const outside = original ? translated : source;
+        if (referenceTargets.get(outside.from) !== target.id
+            || !isWholeTableTitle(state, inside, target)
+            || state.sliceDoc(source.to, translated.from) !== '\n\n'
+            || state.doc.lineAt(outside.from).to !== outside.to
+            || rangesOverlapEditing(outside, context)) continue;
+        decorateCaptionLine(state, decorations, outside, target.label, {
+            lineClass: 'cm-mktero-table-caption-line',
+            labelClass: 'mktero-table-label',
+        });
+    }
+}
+
+function isWholeTableTitle(state, range, target) {
+    if (!rangeContains(target, range)
+        || (range.from < target.table.to && range.to > target.table.from)) return false;
+    const line = state.doc.lineAt(range.from);
+    // The table parser trims the title, but comparison offsets include trailing spaces.
+    return line.to === range.to && line.text.trim() === target.caption;
+}
+
+function decorateCaptionLine(state, decorations, range, label, { lineClass, labelClass }) {
+    const first = state.doc.lineAt(range.from);
+    const last = state.doc.lineAt(range.to - 1);
+    if (first.from !== range.from || last.to !== range.to || (label && !first.text.startsWith(label))) {
+        return false;
+    }
+    for (let number = first.number; number <= last.number; number++) {
+        decorations.push(Decoration.line({ class: lineClass }).range(state.doc.line(number).from));
+    }
+    if (label) {
+        decorations.push(Decoration.mark({ class: labelClass }).range(range.from, range.from + label.length));
+    }
+    return true;
+}
+
 function decorateTranslationRanges(state, decorations, context) {
     for (const range of context.translationRanges) {
         const fromLine = state.doc.lineAt(range.from).number;
@@ -1869,19 +1942,15 @@ function decorateTranslationRanges(state, decorations, context) {
 
 function normalizeTranslationRanges(ranges, documentLength) {
     if (!Array.isArray(ranges)) return [];
-    return ranges.flatMap(range => (
-        Number.isSafeInteger(range?.from)
-        && Number.isSafeInteger(range?.to)
-        && range.from >= 0
-        && range.to > range.from
-        && range.to <= documentLength
-            ? [{
-                from: range.from,
-                to: range.to,
-                language: normalizeTranslationLanguage(range.language),
-            }]
-            : []
-    ));
+    return ranges.flatMap(range => {
+        const normalized = normalizeTranslationPairRange(range?.from, range?.to, documentLength);
+        if (!normalized) return [];
+        normalized.language = normalizeTranslationLanguage(range.language);
+        if (normalized.from >= 2 && range.captionSourceTo === normalized.from - 2) {
+            normalized.captionSourceTo = range.captionSourceTo;
+        }
+        return [normalized];
+    });
 }
 
 function normalizeTranslationLanguage(language) {
@@ -4166,6 +4235,7 @@ function renderedRange(node, state, display, context) {
                 : [],
             annotations,
             extraClassName: [
+                node.pairedCaption ? 'cm-mktero-caption-pair' : '',
                 display === 'html-block'
                     && (node.table?.kind === 'html'
                         || /^\s*<table\b/i.test(source))

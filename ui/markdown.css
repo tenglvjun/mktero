@@ -19,6 +19,8 @@
     --reader-text-align: start;
     --reader-caption-font-size: calc(var(--reader-font-size) * 0.82);
     --reader-caption-line-height: 1.5;
+    --reader-academic-caption-font-size: max(14px, calc(var(--reader-font-size) * 0.9));
+    --reader-academic-caption-line-height: clamp(1.45, calc(var(--reader-line-height) - 0.18), 1.8);
     --reader-code-font-size: calc(var(--reader-font-size) * 0.82);
     --reader-code-line-height: 1.6;
     --reader-table-font-size: calc(var(--reader-font-size) * 0.86);
@@ -4017,11 +4019,8 @@ blockquote.mktero-note,
 }
 
 .markdown-snapshot-host figcaption {
-    margin: 12px auto 0;
-    color: var(--muted);
+    margin-top: 12px;
     font-family: var(--reader-font);
-    font-size: var(--reader-caption-font-size);
-    line-height: var(--reader-caption-line-height);
 }
 
 .markdown-snapshot-host table {
@@ -5583,14 +5582,23 @@ blockquote.mktero-note,
 
 .mktero-table-preview-content {
     min-width: 0;
+    max-height: calc(100vh - 96px);
     padding: 12px;
+    overflow: auto;
+    scrollbar-width: thin;
+}
+
+.mktero-table-preview-caption,
+.mktero-figure-preview-viewport figcaption {
+    color: var(--reference-preview-muted);
+    font-size: var(--reader-academic-caption-font-size);
+    line-height: var(--reader-academic-caption-line-height);
+    text-align: start;
+    overflow-wrap: anywhere;
 }
 
 .mktero-table-preview-caption {
     padding: 0 1px 9px;
-    color: var(--reference-preview-muted);
-    font-size: var(--reader-caption-font-size);
-    line-height: var(--reader-caption-line-height);
     font-weight: 650;
 }
 
@@ -5754,10 +5762,6 @@ blockquote.mktero-note,
 
 .mktero-figure-preview-viewport figcaption {
     margin: 9px 2px 0;
-    color: var(--reference-preview-muted);
-    font-size: var(--reader-caption-font-size);
-    line-height: var(--reader-caption-line-height);
-    text-align: left;
 }
 
 .mktero-figure-preview-viewport .mktero-figure-label {
@@ -6007,18 +6011,14 @@ blockquote.mktero-note,
 }
 
 .markdown-editor-host > .cm-editor .cm-mktero-image .mktero-figure figcaption {
-    max-width: 100%;
-    margin: 12px auto 0;
+    margin-top: 12px;
     padding: 0 12px;
-    color: var(--muted);
     font-family: inherit;
-    font-size: var(--reader-caption-font-size);
-    line-height: var(--reader-caption-line-height);
     letter-spacing: 0;
-    text-align: center;
     user-select: text;
 }
 
+.markdown-snapshot-host .mktero-figure-label,
 .markdown-editor-host > .cm-editor .mktero-figure-label {
     color: var(--text);
     font-weight: 650;
@@ -6280,21 +6280,66 @@ blockquote.mktero-note,
     line-height: var(--reader-table-line-height);
 }
 
+.markdown-snapshot-host table caption,
 .markdown-editor-host > .cm-editor .cm-mktero-table table caption,
 .markdown-editor-host > .cm-editor .cm-mktero-html-block table caption {
     caption-side: top;
     padding: 10px 12px;
-    color: var(--muted);
     font-family: inherit;
-    font-size: var(--reader-caption-font-size);
-    line-height: var(--reader-caption-line-height);
     letter-spacing: 0;
-    text-align: center;
 }
 
+.markdown-snapshot-host .mktero-table-label,
 .markdown-editor-host > .cm-editor .mktero-table-label {
     color: var(--text);
     font-weight: 650;
+}
+
+/* Center a short caption as a block so wrapped lines share the reader's alignment. */
+.markdown-editor-host > .cm-editor .cm-mktero-image .mktero-figure figcaption,
+.markdown-editor-host > .cm-editor .cm-mktero-table table caption,
+.markdown-editor-host > .cm-editor .cm-mktero-html-block table caption,
+.markdown-editor-host > .cm-editor .cm-line.cm-mktero-caption-line,
+.markdown-editor-host > .cm-editor .cm-line.cm-mktero-table-caption-line,
+.markdown-snapshot-host figcaption,
+.markdown-snapshot-host table caption {
+    box-sizing: border-box;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    margin-inline: auto;
+    font-size: var(--reader-academic-caption-font-size);
+    line-height: var(--reader-academic-caption-line-height);
+    color: color-mix(in srgb, var(--reader-text) 67%, var(--muted));
+    text-align: var(--reader-academic-caption-align, var(--reader-text-align));
+    text-align-last: start;
+    overflow-wrap: anywhere;
+}
+
+.markdown-editor-host > .cm-editor .cm-mktero-caption-pair .mktero-figure {
+    margin-bottom: 0;
+}
+
+.markdown-editor-host > .cm-editor .mktero-table-label .cm-mktero-table-reference,
+.markdown-editor-host > .cm-editor .mktero-figure-label .cm-mktero-figure-reference {
+    color: inherit;
+    font-weight: inherit;
+}
+
+.markdown-editor-host > .cm-editor .cm-line.cm-mktero-table-caption-line {
+    padding-inline: 12px !important;
+}
+
+.markdown-editor-host > .cm-editor .cm-mktero-caption-pair .mktero-figure figcaption,
+.markdown-editor-host > .cm-editor .cm-line.cm-mktero-caption-line {
+    inline-size: auto;
+    padding-inline: 13px 10px !important;
+}
+
+.markdown-editor-host > .cm-editor .cm-line.cm-mktero-caption-gap {
+    height: 7px;
+    min-height: 0;
+    line-height: 0;
+    overflow: hidden;
 }
 
 .markdown-editor-host > .cm-editor .cm-mktero-table th,
@@ -6660,6 +6705,12 @@ blockquote.mktero-note,
     .markdown-snapshot-host {
         width: calc(100% - 32px);
         padding: 32px 0 56px;
+    }
+}
+
+@container markdown-reader (max-width: 720px) {
+    .markdown-paper {
+        --reader-academic-caption-align: start;
     }
 }
 

@@ -90,6 +90,12 @@ Open `Typography` (`Aa`) in the toolbar to choose:
 - Left alignment, the default, or justified body text.
 - `PDF source thumbnail`, on by default.
 
+Single-line figure and table captions are centered. When a caption wraps, it follows the body text alignment, with the last line aligned to the left. In reading areas 720 px wide or narrower, wrapped captions align left. Captions in hover previews always align left.
+
+In `Bilingual`, a paired translation sits just below the original figure caption. The two captions share a starting edge, font size, and line spacing, even when one fits on a single line. A blue line marks the translation.
+
+In bilingual view, one caption may sit inside the table and the other outside it. When Mktero can match both to the same table, they share a font size, line spacing, and color, with both table numbers in bold. Hover over the number outside the table to preview it.
+
 The reader toolbar and both side panels use a slightly darker shade of the page color. Toolbar menus, search, and dialogs opened from the reader follow the reading theme. These include the PDF parsing settings, problem report, citation graph, and print preview. The preview shows white paper to match the printed page. Zotero's native sidebar and note editor follow Zotero's appearance. Figures and PDF crops keep their original colors.
 
 Theme and weight apply immediately across open Markdown tabs and carry over to new ones. They work in the original, translation, bilingual view, and saved snapshots.

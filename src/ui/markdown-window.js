@@ -102,6 +102,7 @@ import {
     reconcileNoteListFilter,
 } from './note-list-filter.js';
 import { createLocalization } from '../i18n/localization.js';
+import { comparisonFigureCaptions } from '../figures/figure-analysis.js';
 import { findGitHubRepositories } from '../markdown/github-repository-links.js';
 import { safeMarkdownLinkURL } from '../markdown/markdown-html.js';
 import {
@@ -1165,12 +1166,7 @@ class MarkdownTabView {
                             )
                             : null,
                     translationRanges: comparisonView
-                        ? (model.comparisonTranslationRanges || []).map(range => ({
-                            ...range,
-                            ...(translationLanguage
-                                ? { language: translationLanguage }
-                                : {}),
-                        }))
+                        ? comparisonReadingRanges(model, translationLanguage)
                         : [],
                     translationPlaceholders: this.followPlaceholders(nextView),
                     translationFailures: createVisibleTranslationFailures(
@@ -10073,6 +10069,13 @@ function sourceOutline(cache, model, chromeRanges) {
     });
 }
 
+function completedTranslationIDs(model) {
+    const completed = new Set((model.translationBlocks || []).map(block => block.id));
+    const missing = missingTranslationIDs(model.translationUntranslatedBlockIDs, model.translationFailedBlocks);
+    for (const id of missing) completed.delete(id);
+    return completed;
+}
+
 function computeReaderSections(cache, model) {
     if (model.status !== 'ready' || model.renderMode === 'html' || !model.cacheKey
         || !model.markdown || typeof model.onTranslateRange !== 'function') return null;
@@ -10089,9 +10092,7 @@ function computeReaderSections(cache, model) {
         model.cacheKey, blocks, headings, model.translationBlocks, model.translationFailedBlocks,
         model.translationUntranslatedBlockIDs, outdated,
     ], () => {
-        const completed = new Set((model.translationBlocks || []).map(block => block.id));
-        const missing = missingTranslationIDs(model.translationUntranslatedBlockIDs, model.translationFailedBlocks);
-        for (const id of missing) completed.delete(id);
+        const completed = completedTranslationIDs(model);
         const sections = outdated ? new Map()
             : indexTranslationSections(headings, source.length, blocks, completed);
         return {
@@ -10217,6 +10218,20 @@ function createVisibleTranslationFailures(
     if (!translatedView && !comparisonView) return [];
     const view = translatedView ? 'translated' : 'compare';
     return translationFailureRangesForView(model, view, translatedView);
+}
+
+function comparisonReadingRanges(model, language) {
+    const captions = comparisonFigureCaptions(model.translationBlockRanges);
+    const completed = completedTranslationIDs(model);
+    return (model.comparisonTranslationRanges || []).map(range => {
+        const block = captions.get(range.from);
+        const result = { ...range };
+        if (language) result.language = language;
+        if (block && completed.has(block.id) && block.comparisonTranslationTo === range.to) {
+            result.captionSourceTo = block.comparisonSourceTo;
+        }
+        return result;
+    });
 }
 
 export function createVisibleTranslationPairs(model, translatedView, comparisonView) {

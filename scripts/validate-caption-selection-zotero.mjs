@@ -8,7 +8,10 @@ import { build } from 'esbuild';
 import { strToU8, zipSync } from 'fflate';
 import { BEFORE_TEXT, AFTER_TEXT, createCaptionFixtures, corpusCaptionFixtures } from './caption-selection-zotero/fixtures.mjs';
 import { runCaptionSelectionSmoke } from './caption-selection-zotero/smoke.mjs';
-import { isolatedEnvironment, launchPhase, sandboxPolicy, verifySandbox } from './research-note-zotero/isolation.mjs';
+import { sendMouseEvent } from './sidebar-zotero/smoke.mjs';
+import {
+    isolatedEnvironment, launchPhase, sandboxPolicy, testGraphicsPrefs, verifySandbox,
+} from './research-note-zotero/isolation.mjs';
 
 const usage = 'Usage: node scripts/validate-caption-selection-zotero.mjs [--fixtures | --preflight] [--corpus corpus.json]';
 const args = process.argv.slice(2);
@@ -93,7 +96,9 @@ try {
                     (async () => {
                         const config = ${JSON.stringify(config)};
                         let result;
-                        try { result = { ok: true, value: await (${runCaptionSelectionSmoke.toString()})(config) }; }
+                        const smoke = ${runCaptionSelectionSmoke.toString()};
+                        const sendMouseEvent = ${sendMouseEvent.toString()};
+                        try { result = { ok: true, value: await smoke(config, sendMouseEvent) }; }
                         catch (error) { result = { ok: false, error: String(error), stack: error.stack }; }
                         result.phase = config.phase;
                         result.stage = await IOUtils.readUTF8(config.stagePath);
@@ -110,11 +115,12 @@ try {
                     manifest_version: 2, name: 'Mktero Isolated Caption Selection Validation', version: '1.0.0',
                     applications: { zotero: { id: 'caption-selection-harness@mktero.local',
                         update_url: 'https://caption-selection.invalid/updates.json',
-                        strict_min_version: '7.0', strict_max_version: '10.0.*' } },
+                        strict_min_version: '7.0', strict_max_version: '11.*' } },
                 })),
                 'bootstrap.js': strToU8(bootstrap),
             }));
             const prefs = {
+                ...testGraphicsPrefs,
                 'extensions.enabledScopes': 1, 'extensions.autoDisableScopes': 0,
                 'extensions.update.enabled': false, 'extensions.getAddons.cache.enabled': false,
                 'extensions.logging.enabled': true, 'browser.dom.window.dump.enabled': true,
