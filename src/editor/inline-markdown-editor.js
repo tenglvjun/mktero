@@ -701,6 +701,7 @@ export function createInlineMarkdownEditor({
         syncNavigationAvailability();
         activateDOMGlobals(ownerWindow);
         view.focus();
+        holdNavigationReveal(view, point.scrollTop);
         view.scrollDOM.scrollTop = point.scrollTop;
         onReadingNavigation?.();
         view.requestMeasure();

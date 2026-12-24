@@ -675,6 +675,66 @@ test('keeps rendered figure spacing inside the CodeMirror block widget', () => {
     assert.match(figure, /margin:\s*16px 0 18px/);
 });
 
+test('scales figure and table captions with reading settings independently of notes', () => {
+    const host = ruleBody(':host');
+    assert.ok(host.includes('--reader-academic-caption-font-size: max(14px, calc(var(--reader-font-size) * 0.9))'));
+    assert.ok(host.includes('--reader-academic-caption-line-height: clamp(1.45, calc(var(--reader-line-height) - 0.18), 1.8)'));
+
+    const caption = ruleBody([
+        '.markdown-editor-host > .cm-editor .cm-mktero-image .mktero-figure figcaption,',
+        '.markdown-editor-host > .cm-editor .cm-mktero-table table caption,',
+        '.markdown-editor-host > .cm-editor .cm-mktero-html-block table caption,',
+        '.markdown-editor-host > .cm-editor .cm-line.cm-mktero-caption-line,',
+        '.markdown-editor-host > .cm-editor .cm-line.cm-mktero-table-caption-line,',
+        '.markdown-snapshot-host figcaption,',
+        '.markdown-snapshot-host table caption',
+    ].join('\n'));
+    assert.match(caption, /font-size:\s*var\(--reader-academic-caption-font-size\)/);
+    assert.match(caption, /line-height:\s*var\(--reader-academic-caption-line-height\)/);
+    assert.match(caption, /color:\s*color-mix\(in srgb, var\(--reader-text\) 67%, var\(--muted\)\)/);
+    assert.match(caption, /inline-size:\s*fit-content/);
+    assert.match(caption, /max-inline-size:\s*100%/);
+    assert.match(caption, /margin-inline:\s*auto/);
+    assert.match(caption, /text-align:\s*var\(--reader-academic-caption-align, var\(--reader-text-align\)\)/);
+    assert.match(caption, /text-align-last:\s*start/);
+    assert.match(caption, /overflow-wrap:\s*anywhere/);
+    assert.doesNotMatch(caption, /background\s*:/);
+    assert.match(
+        MARKDOWN_STYLES,
+        /@container markdown-reader \(max-width: 720px\)\s*\{\s*\.markdown-paper\s*\{[^}]*--reader-academic-caption-align:\s*start/
+    );
+
+    const note = ruleBody('.markdown-editor-host > .cm-editor .cm-line.cm-mktero-note');
+    assert.match(note, /font-size:\s*var\(--reader-caption-font-size\)/);
+    assert.match(note, /line-height:\s*var\(--reader-caption-line-height\)/);
+});
+
+test('aligns bilingual captions on one edge and closes the gap below the source figure', () => {
+    const figure = ruleBody('.markdown-editor-host > .cm-editor .cm-mktero-caption-pair .mktero-figure');
+    assert.match(figure, /margin-bottom:\s*0/);
+    const captions = ruleBody([
+        '.markdown-editor-host > .cm-editor .cm-mktero-caption-pair .mktero-figure figcaption,',
+        '.markdown-editor-host > .cm-editor .cm-line.cm-mktero-caption-line',
+    ].join('\n'));
+    assert.match(captions, /inline-size:\s*auto/);
+    assert.match(captions, /padding-inline:\s*13px 10px !important/);
+    const gap = ruleBody('.markdown-editor-host > .cm-editor .cm-line.cm-mktero-caption-gap');
+    assert.equal(pixelDeclaration(gap, 'height'), 7);
+    assert.match(gap, /min-height:\s*0/);
+    assert.match(gap, /line-height:\s*0/);
+});
+
+test('centers paired table titles and keeps linked caption numbers in the label style', () => {
+    const title = ruleBody('.markdown-editor-host > .cm-editor .cm-line.cm-mktero-table-caption-line');
+    assert.match(title, /padding-inline:\s*12px !important/);
+    const labelLink = ruleBody([
+        '.markdown-editor-host > .cm-editor .mktero-table-label .cm-mktero-table-reference,',
+        '.markdown-editor-host > .cm-editor .mktero-figure-label .cm-mktero-figure-reference',
+    ].join('\n'));
+    assert.match(labelLink, /color:\s*inherit/);
+    assert.match(labelLink, /font-weight:\s*inherit/);
+});
+
 test('styles academic figure captions as distinct labels', () => {
     const caption = ruleBody(
         '.markdown-editor-host > .cm-editor .cm-mktero-image .mktero-figure figcaption'
@@ -684,9 +744,8 @@ test('styles academic figure captions as distinct labels', () => {
     assert.doesNotMatch(caption, /border-radius/);
     assert.doesNotMatch(caption, /background\s*:/);
     assert.match(caption, /font-family:\s*inherit/);
-    assert.match(caption, /font-size:\s*var\(--reader-caption-font-size\)/);
+    assert.match(caption, /user-select:\s*text/);
     assert.match(caption, /letter-spacing:\s*0/);
-    assert.match(caption, /text-align:\s*center/);
 
     const label = ruleBody(
         '.markdown-editor-host > .cm-editor .mktero-figure-label'
@@ -702,10 +761,7 @@ test('styles academic table captions above tables without a background', () => {
     ].join('\n'));
     assert.match(caption, /caption-side:\s*top/);
     assert.match(caption, /padding:\s*10px 12px/);
-    assert.match(caption, /color:\s*var\(--muted\)/);
-    assert.match(caption, /font-size:\s*var\(--reader-caption-font-size\)/);
     assert.match(caption, /letter-spacing:\s*0/);
-    assert.match(caption, /text-align:\s*center/);
     assert.doesNotMatch(caption, /background\s*:/);
 
     const label = ruleBody(
@@ -737,6 +793,8 @@ test('separates panels inside a shared academic figure', () => {
         '.markdown-editor-host > .cm-editor .cm-mktero-image .mktero-figure-panel-label'
     );
     assert.match(panelLabel, /text-align:\s*center/);
+    assert.match(panelLabel, /font-size:\s*var\(--reader-panel-label-font-size\)/);
+    assert.match(panelLabel, /line-height:\s*var\(--reader-caption-line-height\)/);
 
     const leadingPanelLabel = ruleBody(
         '.markdown-editor-host > .cm-editor .cm-mktero-image .mktero-figure-panel-label-before'
@@ -1523,6 +1581,8 @@ test('styles table references, previews, and target highlights', () => {
 
     const content = ruleBody('.mktero-table-preview-content');
     assert.match(content, /padding:\s*12px/);
+    assert.match(content, /max-height:\s*calc\(100vh - 96px\)/);
+    assert.match(content, /overflow:\s*auto/);
 
     const viewport = ruleBody('.mktero-table-preview-viewport');
     assert.match(viewport, /max-height:\s*min\(390px, calc\(100vh - 144px\)\)/);
@@ -1532,6 +1592,18 @@ test('styles table references, previews, and target highlights', () => {
         '.markdown-editor-host > .cm-editor .cm-mktero-table-target-highlight'
     );
     assert.match(highlight, /animation:\s*mktero-table-target-highlight 3s ease-out/);
+});
+
+test('keeps captions in figure and table previews start-aligned at the reading size', () => {
+    const caption = ruleBody([
+        '.mktero-table-preview-caption,',
+        '.mktero-figure-preview-viewport figcaption',
+    ].join('\n'));
+    assert.match(caption, /font-size:\s*var\(--reader-academic-caption-font-size\)/);
+    assert.match(caption, /line-height:\s*var\(--reader-academic-caption-line-height\)/);
+    assert.match(caption, /color:\s*var\(--reference-preview-muted\)/);
+    assert.match(caption, /text-align:\s*start/);
+    assert.match(caption, /overflow-wrap:\s*anywhere/);
 });
 
 test('styles figure references, previews, and target highlights', () => {

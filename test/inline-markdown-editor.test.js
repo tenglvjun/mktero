@@ -27,6 +27,7 @@ import { selectedMarkdownAnnotation, setTranslationSelection } from '../src/edit
 import { createAnnotationPopup } from '../src/editor/annotation-popup.js';
 import { createLocalization } from '../src/i18n/localization.js';
 import { hoverReference } from './helpers/reference-hover.js';
+import { makeRestoredFigureDocument } from './helpers/restored-figure-fixture.js';
 
 function enterTableCellEditing(cell, ownerWindow) {
     cell.dispatchEvent(new ownerWindow.MouseEvent('dblclick', {
@@ -5119,6 +5120,96 @@ test('renders an academic caption above a one-column GFM table', () => {
     dom.window.close();
 });
 
+for (const [format, table, count] of [
+    ['GFM', '| Name | Score |\n| --- | --- |\n| Good | Table 1. Results |', 2],
+    ['HTML', '<table><tr><td>Good</td><td>Table 1. Results</td></tr></table>', 1],
+]) {
+    for (const position of ['before', 'after']) {
+        test(`styles the paired table title ${position} the ${format} table in Bilingual`, t => {
+            const original = 'Table 1. Results';
+            const translated = 'Table 1. 实验结果';
+            const before = position === 'before';
+            const source = [
+                'See Table 1.',
+                ...(before ? [original, table] : [table, original]),
+                'Following text.',
+            ].join('\n\n');
+            const entries = collectMarkdownTranslationBlocks(source)
+                .filter(block => block.translatable)
+                .map(block => block.requestMarkdown.replace('See', '参见')
+                    .replace('Results', '实验结果').replace('Good', '优'));
+            const { document, editor, views, documentOptions } = openTranslationSelectionEditor(
+                t, source, entries, 'compare'
+            );
+            const outside = document.querySelectorAll('.cm-mktero-table-caption-line');
+            assert.equal(outside.length, 1);
+            assert.equal(outside[0].textContent, before ? original : translated);
+            assert.equal(outside[0].classList.contains('cm-mktero-translation-line'), !before);
+            const label = outside[0].querySelector('.mktero-table-label');
+            assert.equal(label?.textContent, 'Table 1.');
+            assert.equal(label.querySelector('[role="link"]')?.dataset.tableTargetId, 'table:1');
+            assert.equal(document.querySelectorAll('.cm-content table').length, count);
+            assert.equal(document.querySelectorAll('table caption').length, 1);
+            assert.equal(document.querySelector('table caption').textContent, before ? translated : original);
+            assert.equal(document.querySelector('td .mktero-table-label'), null);
+            const reference = document.querySelector('.cm-line .cm-mktero-table-reference');
+            assert.equal(reference.closest('.cm-line').textContent, 'See Table 1.');
+            assert.equal(reference.closest('.mktero-table-label'), null);
+            assert.equal(editor.getMarkdown(), views.comparisonMarkdown);
+
+            editor.setDocument(documentOptions('compare', { translationPairs: [] }));
+            assert.equal(document.querySelector('.cm-mktero-table-caption-line'), null);
+            editor.setDocument(documentOptions('translated'));
+            assert.equal(document.querySelector('.cm-mktero-table-caption-line'), null);
+            assert.equal(document.querySelector('table caption').textContent, translated);
+        });
+    }
+}
+
+test('skips paired table titles when two tables have the same number', t => {
+    const table = '<table><tr><td>Value</td></tr></table>';
+    const source = ['Table 1. Results', table, 'More text.', 'Table 1. Scores', table].join('\n\n');
+    const { document } = openTranslationSelectionEditor(
+        t, source, ['Table 1. 结果', '更多内容。', 'Table 1. 得分'], 'compare'
+    );
+    assert.equal(document.querySelectorAll('table caption').length, 2);
+    assert.equal(document.querySelector('.cm-mktero-table-caption-line'), null);
+});
+
+test('matches a paired table title with trailing whitespace and preserves its formula', t => {
+    const source = '<table><tr><td>Value</td></tr></table>\n\nTable 1: Results for $n=10$.  ';
+    const [block] = collectMarkdownTranslationBlocks(source).filter(block => block.translatable);
+    const entries = [block.requestMarkdown.replace('Results for', '实验结果')];
+    const { document, editor, views } = openTranslationSelectionEditor(t, source, entries, 'compare');
+    const outside = document.querySelector('.cm-mktero-table-caption-line');
+    assert.equal(outside?.querySelector('.mktero-table-label')?.textContent, 'Table 1:');
+    assert.ok(outside.querySelector('.math-inline'));
+    assert.ok(document.querySelector('table caption .math-inline'));
+    assert.equal(editor.getMarkdown(), views.comparisonMarkdown);
+});
+
+test('table title pairing requires complete adjacent lines with the same table number', t => {
+    const source = '<table><tr><td>Value</td></tr></table>\n\nTable 1 Results\n\nDetails.';
+    const entries = collectMarkdownTranslationBlocks(source)
+        .filter(block => block.translatable)
+        .map(block => block.requestMarkdown.replace('Results', '结果').replace('Details.', '详情。'));
+    const { document, editor, documentOptions } = openTranslationSelectionEditor(t, source, entries, 'compare');
+    const options = documentOptions('compare');
+    const [title] = options.translationPairs;
+    const selector = '.cm-mktero-table-caption-line';
+    assert.equal(document.querySelector(selector)?.textContent, 'Table 1 结果');
+    for (const overrides of [
+        { sourceViewTo: title.sourceViewTo - 1 },
+        { translatedTo: title.translatedTo - 1 },
+        { translatedTo: options.markdown.length },
+    ]) {
+        editor.setDocument({ ...options, translationPairs: [{ ...title, ...overrides }] });
+        assert.equal(document.querySelector(selector), null);
+    }
+    editor.setDocument({ ...options, markdown: options.markdown.replace('Table 1 结果', 'Table 10结果') });
+    assert.equal(document.querySelector(selector), null);
+});
+
 test('renders LaTeX in a MinerU HTML table caption', () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
@@ -7232,12 +7323,15 @@ test('goes back and forward across a citation jump', () => {
     assert.deepEqual(back, [true]);
     assert.equal(view.scrollDOM.scrollTop, 640);
     assert.equal(editor.goNavigationBack(), true);
+    // The browser delivers the scroll while the previous jump is still settling.
+    view.scrollDOM.dispatchEvent(new dom.window.Event('scroll'));
     assert.equal(view.scrollDOM.scrollTop, 128);
     assert.deepEqual(back, [true, false]);
     assert.deepEqual(forward, [true]);
     assert.equal(editor.goNavigationBack(), false);
 
     assert.equal(editor.goNavigationForward(), true);
+    view.scrollDOM.dispatchEvent(new dom.window.Event('scroll'));
     assert.equal(view.scrollDOM.scrollTop, 640);
     assert.deepEqual(back, [true, false, true]);
     assert.deepEqual(forward, [true, false]);
@@ -7611,6 +7705,85 @@ test('renders EvoBrain model notation inside its figure caption', () => {
     dom.window.close();
 });
 
+test('pairs bilingual captions with their own restored, inline and multi-panel figures', async t => {
+    const restored = await makeRestoredFigureDocument();
+    const markdown = [
+        restored.markdown.trimEnd(),
+        '![Fig. 2. Results](images/a.png)',
+        '![](images/b.png)\n![](images/c.png)',
+        'Figure 3 | Measurements',
+        'The next paragraph.',
+    ].join('\n\n');
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const translations = blocks.filter(block => block.translatable).map(block => ({
+        id: block.id,
+        markdown: block.requestMarkdown
+            .replace('Treatment response in four panels.', '四个面板中的治疗反应。')
+            .replace('Results', '实验结果')
+            .replace('Measurements', '测量值')
+            .replace('The next paragraph.', '下一段正文。'),
+    }));
+    const views = createDocumentTranslationViews(markdown, blocks, translations, {
+        figureMap: restored.figureMap,
+    });
+    const dom = new JSDOM('<!doctype html><div id="editor"></div>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    const editor = createInlineMarkdownEditor({
+        parent: document.querySelector('#editor'),
+        resolveImageURL: () => 'blob:figure',
+    });
+    t.after(() => {
+        editor.destroy();
+        dom.window.close();
+    });
+    const options = {
+        markdown: views.comparisonMarkdown,
+        figureViews: views.comparisonFigureViews,
+        translationView: 'compare',
+        translationRanges: views.comparisonTranslationRanges,
+    };
+    const translationRanges = options.translationRanges.map(range => {
+        const caption = views.blockRanges.find(block => block.figureCaption
+            && block.comparisonTranslationFrom === range.from);
+        return { ...range, language: 'zh-CN', captionSourceTo: caption?.comparisonSourceTo };
+    });
+    assert.ok(options.figureViews[0].translatedCaption);
+    editor.setDocument({ ...options, translationRanges });
+    const lines = [...document.querySelectorAll('.cm-mktero-translation-line.cm-mktero-caption-line')];
+    assert.deepEqual(lines.map(line => line.textContent), [
+        'Figure 1. 四个面板中的治疗反应。', 'Fig. 2. 实验结果', 'Figure 3 | 测量值',
+    ]);
+    assert.deepEqual(lines.map(line => line.querySelector('.mktero-figure-label')?.textContent),
+        ['Figure 1.', 'Fig. 2.', 'Figure 3 |']);
+    for (const line of lines) {
+        assert.equal(line.lang, 'zh-CN');
+        const gap = line.previousElementSibling;
+        assert.ok(gap.classList.contains('cm-mktero-caption-gap'));
+        assert.ok(gap.previousElementSibling.matches('.cm-mktero-image.cm-mktero-caption-pair'));
+    }
+    assert.equal(document.querySelectorAll('.cm-mktero-caption-pair figcaption').length, 3);
+    assert.equal(document.querySelectorAll('.cm-content img').length, 4);
+    assert.equal(document.querySelector('.cm-mktero-translation-line:not(.cm-mktero-caption-line)').textContent,
+        '下一段正文。');
+    assert.equal(editor.getMarkdown(), views.comparisonMarkdown);
+
+    // A stale range can lose its label or end inside the last line.
+    const [first, second, third, body] = translationRanges;
+    editor.setDocument({ ...options, translationRanges: [
+        { ...first, captionSourceTo: second.captionSourceTo },
+        { ...second, to: second.to - 1 },
+        third,
+        body,
+    ] });
+    assert.equal(document.querySelectorAll('.cm-mktero-caption-line').length, 1);
+    assert.equal(document.querySelector('.cm-mktero-caption-line').textContent, 'Figure 3 | 测量值');
+    assert.equal(document.querySelectorAll('.cm-mktero-caption-gap').length, 1);
+
+    // The text can be identical after a refresh that loses the verified association.
+    editor.setDocument(options);
+    assert.equal(document.querySelector('.cm-mktero-caption-line, .cm-mktero-caption-gap, .cm-mktero-caption-pair'), null);
+});
+
 test('renders translated figure caption math identically in both reading modes', t => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
@@ -7652,10 +7825,13 @@ test('renders translated figure caption math identically in both reading modes',
     editor.setDocument({
         markdown: views.comparisonMarkdown,
         figureViews: views.comparisonFigureViews,
-        translationRanges: views.comparisonTranslationRanges,
+        translationRanges: [{
+            ...views.comparisonTranslationRanges[0],
+            captionSourceTo: views.blockRanges[0].comparisonSourceTo,
+        }],
         translationView: 'compare',
     });
-    assert.deepEqual(renderedFormulas('.cm-mktero-translation-line'), formulas);
+    assert.deepEqual(renderedFormulas('.cm-mktero-translation-line.cm-mktero-caption-line'), formulas);
     assert.equal(document.querySelectorAll('.cm-mktero-image img').length, 1);
     const [{ from, to }] = views.comparisonTranslationRanges;
     assert.equal(
@@ -14110,7 +14286,7 @@ for (const view of ['translated', 'compare']) {
         const translated = '研究选择流程图。';
         const source = '![Figure 1. ' + original + ' Participants were screened.](images/figure.png)';
         const created = [];
-        const { dom, document } = openTranslationSelectionEditor(
+        const { dom, document, editor, views, documentOptions } = openTranslationSelectionEditor(
             t,
             source,
             [[translated, '筛查了参与者。']],
@@ -14123,6 +14299,15 @@ for (const view of ['translated', 'compare']) {
                 resolveImageURL: () => 'blob:mktero-translated-caption',
             }
         );
+        if (view === 'compare') {
+            editor.setDocument(documentOptions(view, {
+                translationRanges: [{
+                    ...views.comparisonTranslationRanges[0],
+                    captionSourceTo: views.blockRanges[0].comparisonSourceTo,
+                }],
+            }));
+            assert.ok(document.querySelector('.cm-mktero-caption-line .mktero-figure-label'));
+        }
         assert.equal(document.querySelectorAll('.cm-content img').length, 1);
         selectEditorText(dom, document, '选择');
         await settleFrame(dom.window);

@@ -165,6 +165,32 @@ test('does not reach a bare panel across intervening prose', () => {
     assert.ok(!views[0].source.includes('images/left.png'));
 });
 
+test('a translated caption below one figure cannot become the title of the next image', () => {
+    const markdown = [
+        '![](images/a.png)', 'Figure 1. First result.',
+        '![](images/b.png)', 'Figure 2. Second result.',
+        'Another paragraph.',
+        'Figure 3. Leading caption.', '![](images/c.png)',
+    ].join('\n\n');
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const translations = blocks.filter(block => block.translatable).map(block => ({
+        id: block.id,
+        markdown: block.requestMarkdown
+            .replace('First result.', '第一个结果。')
+            .replace('Second result.', '第二个结果。')
+            .replace('Leading caption.', '图前说明。'),
+    }));
+    const views = createDocumentTranslationViews(markdown, blocks, translations);
+    assert.deepEqual(views.comparisonFigureViews.map(figure => figure.source), [
+        '![](images/a.png)\n\nFigure 1. First result.',
+        '![](images/b.png)\n\nFigure 2. Second result.',
+        'Figure 3. 图前说明。\n\n![](images/c.png)',
+    ]);
+    for (const figure of views.comparisonFigureViews) {
+        assert.equal(views.comparisonMarkdown.slice(figure.from, figure.to), figure.source);
+    }
+});
+
 test('binds translated and comparison captions to actual output ranges with one complete image', async () => {
     const { markdown, figureMap } = await makeRestoredFigureDocument();
     const blocks = collectMarkdownTranslationBlocks(markdown);

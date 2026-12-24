@@ -13492,6 +13492,56 @@ test('projects a partial PDF annotation to its translated sentence and labels it
     finally { view.destroy(); }
 });
 
+test('uses whole caption lines for bilingual layout and the caption text for selection', t => {
+    const markdown = '![Fig. 2. Results](images/a.png)\n\nFull text.';
+    const blocks = collectMarkdownTranslationBlocks(markdown);
+    const translations = blocks.filter(block => block.translatable).map(block => ({
+        id: block.id,
+        markdown: block.requestMarkdown.replace('Results', '实验结果').replace('Full text.', '正文。'),
+    }));
+    const views = createDocumentTranslationViews(markdown, blocks, translations);
+    const model = createModel({
+        status: 'ready', markdown, ...views, translationStatus: 'ready', translationView: 'compare',
+        translationTargetLanguage: 'zh-CN', translationBlocks: translations,
+        translationBlockRanges: views.blockRanges,
+    });
+    let shown;
+    const { view } = createView(model, {}, {
+        editorFactory(options) {
+            const editor = createTestInlineEditor(options);
+            const setDocument = editor.setDocument;
+            editor.setDocument = value => {
+                shown = value;
+                setDocument(value);
+            };
+            return editor;
+        },
+    });
+    t.after(() => view.destroy());
+
+    const [caption, body] = shown.translationRanges;
+    const [block] = views.blockRanges;
+    assert.equal(shown.markdown.slice(caption.from, caption.to), 'Fig. 2. 实验结果');
+    assert.equal(caption.captionSourceTo, block.comparisonSourceTo);
+    assert.equal(caption.language, 'zh-CN');
+    assert.equal(body.captionSourceTo, undefined);
+    const [pair] = shown.translationPairs;
+    assert.equal(shown.markdown.slice(pair.translatedFrom, pair.translatedTo), '实验结果');
+
+    for (const changes of [
+        { translationUntranslatedBlockIDs: [block.id] },
+        { translationFailedBlocks: [{ id: block.id }] },
+        { comparisonTranslationRanges: [{ from: caption.from, to: caption.to - 1 }] },
+    ]) {
+        view.render({ ...model, ...changes });
+        assert.equal(shown.translationRanges[0].captionSourceTo, undefined);
+    }
+    view.render(model);
+    assert.deepEqual(shown.translationRanges, [caption, body]);
+    view.render({ ...model, translationView: 'translated' });
+    assert.deepEqual(shown.translationRanges, []);
+});
+
 test('shows a saved figure caption highlight on the original side in Bilingual', () => {
     const markdown = '![Fig. 1. Flowchart of study selection.](images/flow.png)';
     const [block] = collectMarkdownTranslationBlocks(markdown);

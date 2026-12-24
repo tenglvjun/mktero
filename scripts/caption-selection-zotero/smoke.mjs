@@ -1,6 +1,6 @@
 // Serialized into the temporary driver XPI. All source modules arrive in the
 // unmodified editor bundle; this driver only uses its exported reader APIs.
-export async function runCaptionSelectionSmoke(config) {
+export async function runCaptionSelectionSmoke(config, sendMouseEvent) {
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const stage = value => IOUtils.writeUTF8(config.stagePath, value, {
         tmpPath: config.stagePath + '.tmp',
@@ -228,13 +228,13 @@ export async function runCaptionSelectionSmoke(config) {
 
     async function nativeDrag(from, to) {
         nativeGestures++;
-        win.windowUtils.sendMouseEvent('mousedown', from.x, from.y, 0, 1, 0);
+        sendMouseEvent(win, 'mousedown', from.x, from.y);
         for (let index = 1; index <= 12; index++) {
-            win.windowUtils.sendMouseEvent('mousemove', from.x + (to.x - from.x) * index / 12,
-                from.y + (to.y - from.y) * index / 12, 0, 1, 0);
+            sendMouseEvent(win, 'mousemove', from.x + (to.x - from.x) * index / 12,
+                from.y + (to.y - from.y) * index / 12);
             await sleep(12);
         }
-        win.windowUtils.sendMouseEvent('mouseup', to.x, to.y, 0, 1, 0);
+        sendMouseEvent(win, 'mouseup', to.x, to.y);
     }
 
     function checkCaptionSelection(reader, label) {
@@ -272,8 +272,8 @@ export async function runCaptionSelectionSmoke(config) {
         const y = rect.y + rect.height / 2;
         check(rect.width > 0 && rect.height > 0
             && highlight.contains(reader.root.elementFromPoint(x, y)), `${label}: highlight action is not clickable`);
-        win.windowUtils.sendMouseEvent('mousedown', x, y, 0, 1, 0);
-        win.windowUtils.sendMouseEvent('mouseup', x, y, 0, 1, 0);
+        sendMouseEvent(win, 'mousedown', x, y);
+        sendMouseEvent(win, 'mouseup', x, y);
         await wait(() => reader.created.length > before, `${label} highlight callback`);
         await settle();
         check(reader.created.length === before + 1, `${label}: duplicate highlight creation`);
@@ -321,8 +321,8 @@ export async function runCaptionSelectionSmoke(config) {
         before.parentElement.scrollIntoView({ block: 'center', inline: 'nearest' });
         await settle();
         const reset = point(before, 3);
-        win.windowUtils.sendMouseEvent('mousedown', reset.x, reset.y, 0, 1, 0);
-        win.windowUtils.sendMouseEvent('mouseup', reset.x, reset.y, 0, 1, 0);
+        sendMouseEvent(win, 'mousedown', reset.x, reset.y);
+        sendMouseEvent(win, 'mouseup', reset.x, reset.y);
         await settle();
         await revealCaption(reader);
         await dragAndSave(reader, selectionPlan(reader, 'backward'), `${label}/restart`);

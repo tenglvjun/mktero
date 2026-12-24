@@ -24,7 +24,7 @@ export function analyzeDocumentFigures(markdown, {
         if (!imagesByPath.has(path)) imagesByPath.set(path, []);
         imagesByPath.get(path).push(image);
     }
-    const restored = [];
+    const boundaries = [];
     for (const record of records) {
         const matches = imagesByPath.get(localPath(record.render.assetPath));
         if (matches?.length !== 1 || !matches[0].standalone) continue;
@@ -50,7 +50,7 @@ export function analyzeDocumentFigures(markdown, {
         const from = viewKind === 'original'
             ? precedingPanelStart(source, images, image, caption)
             : image.from;
-        restored.push({
+        const figure = {
             id: `${record.id}:${viewKind}`, sourceId: record.id, viewKind,
             from, to, label: caption.label, caption,
             source: source.slice(from, to),
@@ -60,19 +60,53 @@ export function analyzeDocumentFigures(markdown, {
             images: [{ source: source.slice(image.from, image.to) }],
             panels: record.panels.map(panel => ({ ...panel, bbox: [...panel.bbox] })),
             location: { pageIndex: record.pageIndex, bbox: [...record.visualBBox] },
-        });
+        };
+        boundaries.push({ from, to, figure });
     }
-    restored.sort((left, right) => left.from - right.from);
-    // Each restored image is a boundary, including an image with no caption.
+    if (viewKind === 'comparison') {
+        for (const [from, block] of comparisonFigureCaptions(viewRanges)) {
+            if (!block || block.comparisonTranslationTo > source.length) continue;
+            const sourceTo = block.comparisonSourceTo;
+            if (source.slice(sourceTo, from) !== '\n\n') continue;
+            boundaries.push({ from, to: block.comparisonTranslationTo, sourceTo });
+        }
+    }
+    boundaries.sort((left, right) => left.from - right.from);
     const figures = [];
     let from = 0;
-    for (const figure of restored) {
-        if (figure.from < from) continue;
-        figures.push(...legacyViews(source.slice(from, figure.from), from, viewKind, locate), figure);
-        from = figure.to;
+    for (const boundary of boundaries) {
+        if (boundary.from < from) continue;
+        figures.push(...legacyViews(source.slice(from, boundary.from), from, viewKind, locate));
+        if (boundary.figure) {
+            figures.push(boundary.figure);
+            from = boundary.to;
+        }
+        else {
+            // A translated caption below a figure must not claim the next
+            // image. A genuine leading caption still belongs to the next run.
+            from = figures.at(-1)?.to === boundary.sourceTo ? boundary.to : boundary.from;
+        }
     }
     figures.push(...legacyViews(source.slice(from), from, viewKind, locate));
     return figures;
+}
+
+// A caption's selectable text may start after its protected label. Use the
+// outer block for layout only when it contains that verified text range.
+export function comparisonFigureCaptions(viewRanges) {
+    const captions = new Map();
+    if (!Array.isArray(viewRanges) || viewRanges.length > FIGURE_LIMITS.maxLayoutBlocks) return captions;
+    for (const block of viewRanges) {
+        const caption = block?.figureCaption;
+        if (!caption) continue;
+        const from = block.comparisonTranslationFrom;
+        const to = block.comparisonTranslationTo;
+        const text = { from: caption.comparisonTranslationFrom, to: caption.comparisonTranslationTo };
+        if (!validRange({ from, to }) || !validRange(text) || text.from < from || text.to > to
+            || block.comparisonSourceTo !== from - 2 || block.comparisonSourceTo < 0) continue;
+        captions.set(from, captions.has(from) ? null : block);
+    }
+    return captions;
 }
 
 function precedingPanelStart(source, images, image, caption) {
