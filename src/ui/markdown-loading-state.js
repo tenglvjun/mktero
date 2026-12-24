@@ -44,7 +44,7 @@ export function createLoadingPresentation(model = {}, translate = translateEngli
                     : 'loading.convertingTitle'),
         detail: waiting
             ? queueDetail(queueAhead, translate)
-            : conversionStageDetail(progress, { resumingTask }, translate),
+            : conversionStageDetail(progress, model, translate),
         hint: translate(batchOwned && !preserveContent
             ? 'loading.batchOwnedHint'
             : resumingTask
@@ -59,6 +59,9 @@ export function conversionStageDetail(progress, state = {}, translate = translat
     const normalized = normalizeConversionProgress(progress);
     if (state?.operation === 'import-llm-cache') {
         return localImportDetail(normalized, translate);
+    }
+    if (state?.operation === 'rebuild-cache') {
+        return translate('importLLM.progress.preparingDocument');
     }
     if (state?.resumingTask && normalized < CONVERSION_PROGRESS.DOWNLOADING) {
         return translate('loading.resuming');

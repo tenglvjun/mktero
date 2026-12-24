@@ -35,6 +35,19 @@ test('describes provider-neutral loading stages', () => {
     );
 });
 
+test('a cached result rebuild describes local work in both the tab and background progress', () => {
+    const model = { status: 'loading', progress: 96, operation: 'rebuild-cache' };
+    for (const [locale, expected] of [
+        ['en-US', 'Preparing Markdown and figures from the local result.'],
+        ['zh-CN', '正在从本地结果准备 Markdown 和图表。'],
+    ]) {
+        const translate = key => translateMessage(locale, key);
+        assert.equal(createLoadingPresentation(model, translate).detail, expected);
+        assert.equal(conversionStageDetail(96, model, translate), expected);
+    }
+    assert.equal(conversionStageDetail(96), 'Downloading and preparing the Markdown result.');
+});
+
 test('uses a locked loading presentation while reparsing existing Markdown', () => {
     assert.deepEqual(createLoadingPresentation({
         status: 'loading',

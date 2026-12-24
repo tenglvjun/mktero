@@ -26,6 +26,7 @@ const MAX_PAGES = 10_000;
 const MAX_PAGE_TEXT_LENGTH = 1_000_000;
 const MAX_TOTAL_TEXT_LENGTH = 10_000_000;
 const MAX_TEXT_ITEMS = 250_000;
+const INDEX_TIME_SLICE_MS = 16;
 const MAX_PRINT_OUTLINE_TEXT_LENGTH = 20_000_000;
 const MAX_PRINT_PREVIEW_EDGE = 1400;
 
@@ -42,6 +43,8 @@ export function createPDFJSTextEngine({
     standardFontDataUrl = '',
     wasmUrl = '',
     loadDocument = getDocument,
+    now = Date.now,
+    yieldToUI = null,
 } = {}) {
     if (workerSrc) GlobalWorkerOptions.workerSrc = workerSrc;
     const loadingTasks = new Set();
@@ -227,9 +230,16 @@ export function createPDFJSTextEngine({
                 let totalTextLength = 0;
                 let totalItems = 0;
                 let linkAnnotationsComplete = true;
+                let sliceStart = now();
                 for (let pageIndex = 0;
                     pageIndex < document.numPages;
                     pageIndex++) {
+                    // In-process PDF.js can settle every page in one turn of Zotero's event loop.
+                    if (yieldToUI && pageIndex > 0 && now() - sliceStart >= INDEX_TIME_SLICE_MS) {
+                        await yieldToUI();
+                        if (!active) throw indexUnavailableError();
+                        sliceStart = now();
+                    }
                     throwIfAborted(signal);
                     const page = await document.getPage(pageIndex + 1);
                     const viewport = page.getViewport({ scale: 1 });

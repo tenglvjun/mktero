@@ -1,3 +1,4 @@
+import { CONVERSION_PROGRESS } from '../core/conversion-progress.js';
 import { directMinerUProfile } from '../mineru/direct-profile.js';
 import { prepareMinerUResult } from '../mineru/document/prepare.js';
 import { MINERU_PARSER_PROFILE_ID, MINERU_PREVIOUS_PARSER_PROFILE_IDS } from '../mineru/parser-profile.js';
@@ -69,6 +70,8 @@ export class MinerUDocumentExtractor {
         const { onProgress, onProgressiveFigures = null, signal, forceRefresh = false } = options;
         const selection = options[SELECTION] || this.#captureSelection(options);
         const opened = await this.#openPDF(itemID, signal);
+        onProgress?.(CONVERSION_PROGRESS.PDF_LOADED);
+        throwIfAborted(signal);
         this.#preparePDFIndex(itemID, opened.fileData, signal);
         const prepared = await this.#prepareCachedRead(opened, {
             itemID,

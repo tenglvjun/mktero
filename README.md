@@ -27,7 +27,7 @@ It reflows multi-column papers into a single column and links passages, equation
 1. Download `mktero-<version>.xpi` from the [latest release](https://github.com/tenglvjun/mktero/releases/latest).
 2. In Zotero Desktop 7–11, open `Tools → Plugins`. From the gear menu, choose `Install Plugin From File…` and select the XPI.
 3. In `Settings → Mktero → Conversion`, sign in or register for Mktero's hosted service (no separate OCR key needed). You can also choose MinerU cloud, self-hosted MinerU, or Mistral OCR. [Converter setup](./docs/conversion.md#choose-a-converter)
-4. Right-click a downloaded PDF attachment and choose `Read as Markdown with Mktero`, or click the Mktero icon in the PDF reader toolbar.
+4. Right-click a downloaded PDF attachment and choose `Read as Markdown with Mktero`, or click the Mktero icon in the PDF reader toolbar. When Mktero rebuilds Markdown from a saved MinerU cloud result, the tab shows local preparation and figure restoration progress.
 
 **Offline import.** If llm-for-zotero has already parsed the paper, enable local caching and right-click the PDF to choose `Import parsed result from llm-for-zotero…`. Supported MinerU results need no account, API key, or upload. [Local import guide](./docs/conversion.md#import-a-local-llm-for-zotero-result)
 

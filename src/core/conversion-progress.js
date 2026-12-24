@@ -1,4 +1,5 @@
 export const CONVERSION_PROGRESS = Object.freeze({
+    PDF_LOADED: 1,
     PREPARING: 2,
     UPLOADING: 5,
     PARSING: 10,
@@ -7,6 +8,7 @@ export const CONVERSION_PROGRESS = Object.freeze({
     PARSING_FALLBACK: 20,
     PARSING_MAX: 90,
     DOWNLOADING: 95,
+    PREPARING_DOCUMENT: 96,
     RESTORING_FIGURES: 97,
     COMPLETE: 100,
 });

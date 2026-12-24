@@ -27,7 +27,7 @@ Mktero 是一款开源 Zotero 插件，让你**用 Markdown 阅读 PDF**。
 1. 从 [GitHub Releases](https://github.com/tenglvjun/mktero/releases/latest) 下载最新的 `mktero-<version>.xpi`。
 2. 在 Zotero 桌面版（7 至 11）中打开 `工具 → 插件`，从齿轮菜单选择 `从文件安装插件…`，再选中下载的 XPI 文件。
 3. 打开 `设置 → Mktero → 转换`。登录或注册账号即可使用 Mktero 托管转换，无需单独申请 OCR 密钥。也可以选择 MinerU 云端、自部署 MinerU 或 Mistral OCR。[转换服务设置](./docs/conversion.zh-CN.md#选择转换服务)
-4. 右键单击已下载的 PDF 附件，选择 `使用 Mktero 阅读 Markdown`，或在 PDF 阅读器工具栏点击 Mktero 图标。
+4. 右键单击已下载的 PDF 附件，选择 `使用 Mktero 阅读 Markdown`，或在 PDF 阅读器工具栏点击 Mktero 图标。使用本地保存的 MinerU 云端结果重建 Markdown 时，标签页会显示文档准备和图表恢复进度。
 
 如果你已用 llm-for-zotero 解析过论文，可以**离线导入**受支持的 MinerU 结果。启用本地缓存后，右键单击 PDF，选择 `从 llm-for-zotero 导入解析结果…`，无需账号、API 密钥或再次上传。[导入本地结果](./docs/conversion.zh-CN.md#导入-llm-for-zotero-本地结果)
 

@@ -107,7 +107,6 @@ export class MinerUConversion {
         const emitProgressive = typeof onProgressiveFigures === 'function'
             ? event => onProgressiveFigures({ ...event, cacheKey: key })
             : null;
-        const reportBounded = (progress, state) => onProgress(Math.min(96, progress), state);
         const resultKey = cacheEnabled
             ? await this.#resultKey(fileData, {
                 modelVersion: profile.options.modelVersion,
@@ -125,7 +124,8 @@ export class MinerUConversion {
                     profile,
                     cacheEnabled,
                     signal,
-                    onProgress: reportBounded,
+                    // Cached archives can still need figure restoration before the final cache write.
+                    onProgress: boundedProgress(onProgress, CONVERSION_PROGRESS.COMPLETE - 1),
                     onProgressiveFigures: emitProgressive,
                     warnings,
                     resultKey,
@@ -141,7 +141,7 @@ export class MinerUConversion {
                 fileName,
                 fileData,
                 profile,
-                onProgress: reportBounded,
+                onProgress: boundedProgress(onProgress, CONVERSION_PROGRESS.PREPARING_DOCUMENT),
                 signal,
             });
             return {
@@ -174,7 +174,7 @@ export class MinerUConversion {
             const collected = await this.client.collect({
                 apiKey,
                 task: selected.task,
-                onProgress: progress => reportProgress(Math.min(96, progress)),
+                onProgress: boundedProgress(reportProgress, CONVERSION_PROGRESS.PREPARING_DOCUMENT),
                 ...(resultKey && this.resultStore ? { includeArchive: true } : {}),
                 signal,
             });
@@ -219,6 +219,7 @@ export class MinerUConversion {
         signal,
     }) {
         await this.#assertPageLimit(fileData, signal);
+        const reportClientProgress = boundedProgress(onProgress, CONVERSION_PROGRESS.PREPARING_DOCUMENT);
         const task = await this.client.submit({
             apiKey,
             fileName,
@@ -226,14 +227,14 @@ export class MinerUConversion {
             dataID: this.createDataID(),
             modelVersion: profile.options.modelVersion,
             parseOptions: profile.options,
-            onProgress: progress => onProgress(Math.min(96, progress)),
+            onProgress: reportClientProgress,
             signal,
         });
         throwIfAborted(signal);
         const raw = await this.client.collect({
             apiKey,
             task,
-            onProgress: progress => onProgress(Math.min(96, progress)),
+            onProgress: reportClientProgress,
             signal,
         });
         throwIfAborted(signal);
@@ -325,6 +326,8 @@ export class MinerUConversion {
     // A stored MinerU result is prepared exactly like a downloaded one, so a
     // document-pipeline change is re-derived without contacting MinerU.
     async #prepareStoredResult(raw, { fileData, signal, onProgress, onProgressiveFigures }) {
+        onProgress(CONVERSION_PROGRESS.PREPARING_DOCUMENT, { operation: 'rebuild-cache' });
+        throwIfAborted(signal);
         const prepared = this.progressiveResult
             ? await this.progressiveResult(raw, { fileData, signal, onProgress, onEvent: onProgressiveFigures })
             : await this.prepareResult(raw, { fileData, signal, onProgress });
@@ -708,6 +711,10 @@ export class MinerUConversion {
             // Recovery diagnostics must not make PDF conversion fail.
         }
     }
+}
+
+function boundedProgress(onProgress, maximum) {
+    return (progress, state) => onProgress(Math.min(maximum, progress), state);
 }
 
 export function createTaskDataID(secureRandom = globalThis.crypto) {

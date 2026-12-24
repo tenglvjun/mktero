@@ -84,6 +84,8 @@ Opening a queued PDF joins its existing preparation instead of uploading it agai
 
 For one paper, open its PDF and click the Mktero file icon in Zotero's reader toolbar, or choose `Read as Markdown with Mktero` from the PDF or library item's context menu. The temporary tab shows upload, conversion, and download progress; a valid cache skips remote conversion.
 
+With a direct MinerU cloud connection, the progress bar advances when Mktero finishes reading the PDF. If only the raw result is cached, the tab shows local Markdown preparation followed by figure restoration. You can start reading while the remaining figures load.
+
 - Mktero tabs are session-only and do not return after Zotero restarts. Reopening the same PDF and conversion profile restores the last reading paragraph.
 - Closing a tab during a per-PDF switch cancels the switch before it commits. Ordinary conversions continue in the background preparation window. Shutting down the extension cancels active conversion and translation requests.
 - `Reparse PDF` is in the reader's `⋯` menu. It uses the current converter and may upload the PDF; for a selected imported result, only a successful reparse replaces that attachment's import selection.
