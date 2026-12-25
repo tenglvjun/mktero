@@ -232,7 +232,7 @@ test('ships conversion, AI, cache preferences, and localized Markdown UI assets'
     assert.match(bootstrap, /new MinerUClient/);
     assert.match(
         bootstrap,
-        /locateTextQuote:\s*\(itemID, annotation\)[\s\S]*?pdfAnnotationLocator\.locateTextQuote\([\s\S]*?annotation\.text[\s\S]*?pdfPageIndexHint:\s*annotation\.pageIndex[\s\S]*?sortIndex:\s*annotation\.sortIndex/
+        /locateTextQuote:\s*\(itemID, annotation, candidateQuotes\)[\s\S]*?pdfAnnotationLocator\.locateTextQuote\([\s\S]*?annotation\.text[\s\S]*?pdfPageIndexHint:\s*annotation\.pageIndex[\s\S]*?sortIndex:\s*annotation\.sortIndex,\s*candidateQuotes/
     );
     assert.doesNotMatch(bootstrap, /observeMkteroLanguagePreference/);
     assert.doesNotMatch(bootstrap, /getSemanticScholarAPIKey/);

@@ -2,10 +2,53 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     createMarkdownSourceMap,
+    resolveStitchedSourceRanges,
     resolvePDFPageIndexHint,
     resolveSourceMapRegion,
     resolveSourceMapSelectionLocation,
 } from '../src/core/markdown-source-map.js';
+
+test('clips a stitched paragraph without joining separate regions of one page', () => {
+    const markdown = 'Introduction and results follow.';
+    const locations = [
+        { pageIndex: 3, bbox: [100, 640, 440, 720] },
+        { pageIndex: 3, bbox: [100, 720, 640, 810] },
+        { pageIndex: 4, bbox: [100, 100, 600, 160] },
+    ];
+    const entry = {
+        type: 'text', markdownFrom: 0, markdownTo: markdown.length, locations,
+        locationRanges: [
+            { markdownFrom: 0, markdownTo: 12, location: locations[0] },
+            { markdownFrom: 13, markdownTo: 16, location: locations[1] },
+            { markdownFrom: 17, markdownTo: markdown.length, location: locations[2] },
+        ],
+    };
+    const range = { from: 5, to: 24 };
+    assert.deepEqual(resolveStitchedSourceRanges([entry], range, markdown), [
+        { from: 5, to: 12, ...locations[0] },
+        { from: 13, to: 16, ...locations[1] },
+        { from: 17, to: 24, ...locations[2] },
+    ]);
+    const samePage = { from: 6, to: 14 };
+    assert.deepEqual(resolveStitchedSourceRanges([entry], samePage, markdown), [
+        { from: 6, to: 12, ...locations[0] },
+        { from: 13, to: 14, ...locations[1] },
+    ]);
+    assert.deepEqual(resolveStitchedSourceRanges([entry], { from: 6, to: 12 }, markdown), [
+        { from: 6, to: 12, ...locations[0] },
+    ]);
+    assert.equal(resolveStitchedSourceRanges([entry, entry], range, markdown), null);
+    const [first, middle, last] = entry.locationRanges;
+    const sameBox = { ...entry, locationRanges: [first, { ...middle, location: locations[0] }, last] };
+    assert.equal(resolveStitchedSourceRanges([sameBox], samePage, markdown), null);
+    for (const locationRanges of [
+        undefined, [first, last], [first, middle, { ...last, markdownFrom: 15 }],
+        [last, first, middle], [first, middle, { ...last, markdownTo: 22 }],
+        [first, middle, { ...last, location: { ...locations[2], pageIndex: 7 } }],
+    ]) {
+        assert.equal(resolveStitchedSourceRanges([{ ...entry, locationRanges }], range, markdown), null);
+    }
+});
 
 test('resolves a selection location across mapped blocks', () => {
     const sourceMap = [{

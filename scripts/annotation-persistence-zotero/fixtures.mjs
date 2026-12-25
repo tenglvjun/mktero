@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createMarkdownCacheKey } from '../../src/cache/markdown-cache.js';
+import { createMarkdownSourceMap } from '../../src/core/markdown-source-map.js';
 import { MISTRAL_PARSER_PROFILE_ID } from '../../src/mistral/parser-profile.js';
 
 export const fixturePrefs = {
@@ -63,12 +64,23 @@ export function syntheticPDF(pages, { portrait = false, notice = portrait, illus
 export async function prepareFixtures(run, profile) {
     const fixtures = [];
     for (const [label, noun] of [['retain', 'amber lamp'], ['delete', 'violet dial'], ['retry', 'copper gauge']]) {
-        const pages = [`The ${noun} records a stable signal at the end of the first page`,
-            `and the ${noun} continues its independent measurement on the second page.`];
+        const mapped = label === 'delete';
+        const pages = mapped
+            ? [`The ${noun} projects a total of 3,000/200,000 x 365`, '= 5.45 additional days of operation.']
+            : [`The ${noun} records a stable signal at the end of the first page`,
+                `and the ${noun} continues its independent measurement on the second page.`];
         const text = pages.join(' ');
         const markdown = text;
         const portrait = label === 'retain';
-        const pdf = syntheticPDF(pages, { portrait });
+        // The first page's long footnote interrupts the equation in the PDF
+        // stream. Only the cached paragraph map identifies the two body lines.
+        const pdf = mapped
+            ? syntheticPDF([[pages[0], '41. Laboratory notes.', ...NOTICE_LINES], pages[1]])
+            : syntheticPDF(pages, { portrait });
+        const sourceMap = mapped ? createMarkdownSourceMap(markdown, pages.map((text, pageIndex) => ({
+            type: 'text', text, pageIndex, bbox: [35, 255, 900, 365],
+        })), { includeMatchedTextRanges: true }) : undefined;
+        if (mapped) assert.equal(sourceMap[0].locationRanges.length, 2);
         const pdfPath = path.join(run, `${label}.pdf`);
         const recoveryPath = path.join(run, `${label}-valid.pdf`);
         const initialPDF = label === 'retry' ? Buffer.from('%PDF-1.4\nSynthetic temporarily damaged PDF fixture.\n', 'ascii') : pdf;
@@ -76,7 +88,7 @@ export async function prepareFixtures(run, profile) {
         if (label === 'retry') await writeFile(recoveryPath, pdf);
         const cacheKey = await createMarkdownCacheKey(initialPDF, { parserProfile: MISTRAL_PARSER_PROFILE_ID });
         const recoveryCacheKey = await createMarkdownCacheKey(pdf, { parserProfile: MISTRAL_PARSER_PROFILE_ID });
-        fixtures.push({ label, pages, text, markdown, pdfPath, cacheKey, recoveryCacheKey, recoveryPath,
+        fixtures.push({ label, pages, text, markdown, sourceMap, pdfPath, cacheKey, recoveryCacheKey, recoveryPath,
             annotationType: label === 'retain' ? 'underline' : 'highlight',
             geometry: { width: portrait ? 600 : 900, height: portrait ? 840 : 180, baseline: portrait ? 600 : 120 },
             notice: portrait ? NOTICE_LINES : [],
@@ -128,9 +140,11 @@ export async function prepareFixtures(run, profile) {
             path: asset.path, mimeType: asset.mimeType, data: await readFile(asset.filePath),
         })));
         for (const key of new Set([fixture.cacheKey, fixture.recoveryCacheKey])) {
-            await cache.put(key, { markdown: fixture.markdown, assets, parserProfile: MISTRAL_PARSER_PROFILE_ID });
+            await cache.put(key, { markdown: fixture.markdown, sourceMap: fixture.sourceMap,
+                assets, parserProfile: MISTRAL_PARSER_PROFILE_ID });
             const cached = await cache.get(key);
             assert.equal(cached.markdown, fixture.markdown);
+            assert.deepEqual(cached.sourceMap, fixture.sourceMap);
             assert.equal(cached.assets.length, assets.length);
             for (const [index, asset] of assets.entries()) {
                 assert.deepEqual(Buffer.from(cached.assets[index].data), asset.data);

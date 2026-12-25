@@ -71,6 +71,20 @@ function install(fixture, {
     });
 }
 
+test('removes every listener when a reader closes during initial popup scheduling', () => {
+    const listeners = new Set();
+    const target = name => ({
+        addEventListener(type) { listeners.add(name + type); },
+        removeEventListener(type) { listeners.delete(name + type); },
+    });
+    const document = { ...target('document'), defaultView: target('window'), querySelector() {} };
+    assert.throws(() => installSelectionPopupGuard({
+        document, selectionRects: () => [], scrollTarget: () => target('frame'),
+        schedule() { throw new Error('Reader closed'); },
+    }), /Reader closed/);
+    assert.equal(listeners.size, 0);
+});
+
 test('shifts an overlapping selection popup off the caption and then stays put', () => {
     const fixture = createReader();
     const dispose = install(fixture);
@@ -119,6 +133,33 @@ test('stops following the popup after cleanup', () => {
     fixture.document.body.dispatchEvent(new fixture.dom.window.Event('scroll'));
     assert.equal(fixture.popup.style.transform, 'translate(700px, 524px)');
     assert.notEqual(settled, 'translate(700px, 524px)');
+});
+
+test('closing the reader releases its popup guard even if the inner PDF frame is already dead', () => {
+    const { document, dom, iframeWindow } = createReader();
+    const frame = Proxy.revocable(iframeWindow, {});
+    const scheduled = [];
+    let disposed = 0;
+    let reads = 0;
+    const dispose = installSelectionPopupGuard({
+        document,
+        selectionRects: () => { reads++; return lines; },
+        scrollTarget: () => frame.proxy,
+        schedule: callback => scheduled.push(callback),
+        onDispose: () => disposed++,
+    });
+    dom.window.dispatchEvent(new dom.window.PageTransitionEvent('pagehide', { persisted: true }));
+    assert.equal(disposed, 0);
+    frame.revoke();
+    dom.window.dispatchEvent(new dom.window.PageTransitionEvent('pagehide'));
+    assert.equal(disposed, 1);
+    scheduled.shift()();
+    assert.equal(reads, 0);
+    document.dispatchEvent(new dom.window.Event('scroll'));
+    assert.equal(scheduled.length, 0);
+    dispose();
+    assert.equal(disposed, 1);
+    dom.window.close();
 });
 
 test('opens a reader when the extension sandbox has no queueMicrotask', () => {

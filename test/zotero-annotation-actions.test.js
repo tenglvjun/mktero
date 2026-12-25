@@ -245,7 +245,8 @@ test('splits a cross-page location into one Zotero highlight per page', async ()
     assert.deepEqual(result.annotationIDs, ['PAGE1', 'PAGE2']);
 });
 
-test('reports only newly created page highlights for mixed reuse', async () => {
+test('only a retry of the owning draft can reuse the first page of a multipart highlight', async () => {
+    let updates = 0;
     const firstPosition = {
         pageIndex: 3,
         rects: [[72, 700, 300, 720]],
@@ -262,7 +263,7 @@ test('reports only newly created page highlights for mixed reuse', async () => {
             annotationColor: '#ffd400',
             annotationPosition: JSON.stringify(firstPosition),
             isEditable: () => true,
-            async saveTx() {},
+            async saveTx() { updates++; },
         }],
     };
     const saved = [];
@@ -272,7 +273,7 @@ test('reports only newly created page highlights for mixed reuse', async () => {
             loadDataTypes: async () => {},
         },
         DataObjectUtilities: {
-            generateKey: () => 'NEW02',
+            generateKey: () => 'NEW0' + (saved.length + 1),
         },
         Annotations: {
             async saveFromJSON(_parent, json) {
@@ -311,15 +312,25 @@ test('reports only newly created page highlights for mixed reuse', async () => {
         }),
     });
 
-    const result = await actions.createFromText(42, {
+    const draft = {
         text: 'complete cross-page passage',
         comment: 'Review this',
         color: '#ffd400',
+    };
+    const fresh = await actions.createFromText(42, draft);
+    assert.deepEqual(fresh.createdAnnotationIDs, ['NEW01', 'NEW02']);
+    assert.deepEqual(saved.map(row => row.comment), ['Review this', '']);
+    assert.equal(updates, 0);
+
+    const result = await actions.createFromText(42, {
+        ...draft,
+        ownedAnnotationIDs: ['EXIST01'],
     });
 
-    assert.equal(saved.length, 1);
-    assert.deepEqual(result.annotationIDs, ['EXIST01', 'NEW02']);
-    assert.deepEqual(result.createdAnnotationIDs, ['NEW02']);
+    assert.equal(updates, 1);
+    assert.equal(saved.length, 3);
+    assert.deepEqual(result.annotationIDs, ['EXIST01', 'NEW03']);
+    assert.deepEqual(result.createdAnnotationIDs, ['NEW03']);
     assert.equal(result.reused, false);
 });
 
@@ -1191,6 +1202,14 @@ test('locates Markdown text split by a PDF line-end hyphen', async () => {
     });
 });
 
+test('retries with the original PDF radical glyphs but saves the Chinese Markdown selection', async () => {
+    const text = '参见下一页的图表';
+    const pdf = '参⻅下⼀⻚的图表';
+    const result = await createAnnotationWithNormalizedPDFSearch(text, pdf);
+    assert.deepEqual(result.queries, [text, pdf]);
+    assert.equal(result.savedJSON.text, text);
+});
+
 test('locates a lexical hyphen split across a PDF line', async () => {
     const markdownPassage = 'According to these authors 16, state-space '
         + 'models under a Bayesian approach.';
@@ -1822,6 +1841,40 @@ test('reuses an identical Zotero highlight after a synchronization retry', async
     assert.equal(saveCalls, 0);
 });
 
+test('a single-page highlight skips a matching group member and reuses its own copy', async () => {
+    const part = locatedSelection();
+    const earlier = {
+        key: 'GROUP001', annotationType: 'highlight', annotationText: part.text,
+        annotationColor: '#5fb236', annotationComment: 'Earlier comment',
+        annotationPosition: JSON.stringify(part.position),
+    };
+    const annotations = [earlier];
+    const zotero = createZoteroForAnnotationCreation({
+        view: {},
+        async saveFromJSON(_parent, json) {
+            const annotation = { ...earlier, key: json.key,
+                annotationColor: json.color, annotationComment: json.comment };
+            annotations.push(annotation);
+            return annotation;
+        },
+    });
+    zotero.Items.get(42).getAnnotations = () => annotations;
+    const actions = createZoteroAnnotationActions(zotero, {
+        locateText: async () => part,
+        annotationGroups: { membersOf: async (_itemID, key) => (
+            key === earlier.key ? [key, 'GROUP002'] : [key]
+        ) },
+    });
+    const draft = { text: part.text, color: '#ffd400', comment: 'New comment' };
+    const created = await actions.createFromText(42, draft);
+    const retried = await actions.createFromText(42, draft);
+    assert.equal(annotations.length, 2);
+    assert.notEqual(created.id, earlier.key);
+    assert.equal(retried.id, created.id);
+    assert.equal(earlier.annotationColor, '#5fb236');
+    assert.equal(earlier.annotationComment, 'Earlier comment');
+});
+
 test('creates and then reuses a native underline without changing a highlight at the same position', async () => {
     const position = { pageIndex: 0, rects: [[72, 700, 280, 720]] };
     const highlight = {
@@ -2359,8 +2412,12 @@ test('locates a selection without saving it or requiring a color', async () => {
 });
 
 test('returns one part per page for a multi-page selection', async () => {
+    const pdfPageSelection = { sourceHash: 'a'.repeat(64), parts: [
+        { pageIndex: 3, bbox: [10, 600, 800, 900], text: 'complete cross-page' },
+        { pageIndex: 4, bbox: [10, 100, 800, 300], text: 'passage' },
+    ] };
     const { actions, saved } = createSelectionActions({
-        locateText: async () => ({
+        locateText: async (_id, _text, { pdfPageSelection: selection }) => ({
             text: 'complete cross-page passage',
             pageLabel: '4',
             sortIndex: '00003|000001|00000',
@@ -2370,7 +2427,7 @@ test('returns one part per page for a multi-page selection', async () => {
             },
             segments: [
                 {
-                    text: 'complete cross-page',
+                    text: selection.parts[0].text,
                     pageLabel: '4',
                     sortIndex: '00003|000001|00000',
                     position: {
@@ -2379,7 +2436,7 @@ test('returns one part per page for a multi-page selection', async () => {
                     },
                 },
                 {
-                    text: 'passage',
+                    text: selection.parts[1].text,
                     pageLabel: '5',
                     sortIndex: '00004|000001|00000',
                     position: {
@@ -2393,6 +2450,7 @@ test('returns one part per page for a multi-page selection', async () => {
 
     const result = await actions.locateSelection(42, {
         text: 'complete cross-page passage',
+        pdfPageSelection,
     });
 
     assert.deepEqual(saved, []);

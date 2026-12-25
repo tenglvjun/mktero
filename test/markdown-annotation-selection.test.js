@@ -45,6 +45,8 @@ function selectAndHighlight(document, ownerWindow, target, eventTarget = null) {
 
 function toolEditor(t, options = {}) {
     const dom = new JSDOM('<div id="editor"></div>', { pretendToBeVisual: true });
+    // CodeMirror may measure the line before a delayed save settles.
+    dom.window.Range.prototype.getClientRects = () => [];
     const { document } = dom.window;
     const parent = document.querySelector('#editor');
     const saves = [];

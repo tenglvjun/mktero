@@ -32,6 +32,7 @@ import {
     assertMarkdownAnnotationSegmentLimit,
     createMarkdownAnnotationTextQuote,
     createPDFAnnotationTextParts,
+    mappedPageSelection,
     markdownAnnotationRangeMatchesSource,
     MarkdownLocalAnnotations,
 } from '../core/markdown-local-annotations.js';
@@ -1882,12 +1883,16 @@ class MarkdownTabView {
     async addSelectionToNote(annotation, selectionContext, targetIdentity = undefined) {
         // Read the supplied selection snapshot before mounting an editor can
         // move focus. Bind the destination before starting PDF location too.
+        const model = this.model;
         const draftPromise = this.prepareMarkdownAnnotationDraft(annotation, selectionContext);
         const [panel, draft] = await Promise.all([
             this.requireInsertableNote(targetIdentity),
             draftPromise,
         ]);
-        const annotations = await this.zoteroNotesAdapter.selectionForNote(draft);
+        const pdfPageSelection = mappedPageSelection(model, draft);
+        const annotations = await this.zoteroNotesAdapter.selectionForNote(
+            pdfPageSelection ? { ...draft, pdfPageSelection } : draft
+        );
         // A passage split across pages is placed part by part from the PDF
         // text, which says nothing of where its formulas are.
         const segments = annotations.length === 1

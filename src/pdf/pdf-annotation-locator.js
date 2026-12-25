@@ -7,6 +7,7 @@ import {
     normalizePdfAnnotationText,
 } from '../markdown/pdf-annotation-text.js';
 import { createPDFCaptionExclusions } from './pdf-caption-evidence.js';
+import { textItemSpacingMetrics } from './pdf-text-geometry.js';
 import { createNormalizedTextIndex, findTextOccurrences } from '../markdown/text-normalization.js';
 import {
     createPDFPageBodyViews,
@@ -26,9 +27,11 @@ import {
 import { isValidNormalizedSourceBBox } from '../core/markdown-source-map.js';
 import { sha256Hex } from '../core/sha256.js';
 import {
+    foldPDFRadicals,
     leadingCodePoints,
     MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_CODE_POINTS,
     normalizePDFAnnotationTextQuote,
+    normalizePDFSearchText,
     trailingCodePoints,
 } from '../core/pdf-annotation.js';
 
@@ -61,6 +64,10 @@ const MISENCODED_MAPSTO = /\s*7\s*→/gu;
 const MAPSTO_TEXT = /↦/u;
 const HAN_PAIR = /\p{Script=Han} ?\p{Script=Han}/u;
 const HAN_SPACING = /(?<=\p{Script=Han}) (?=\p{Script=Han})/gu;
+const RELATION_AT_EDGE = /^[=<>≤≥≠]|[=<>≤≥≠]$/u;
+const RELATION_SPACING = /(?<=[=<>≤≥≠]) | (?=[=<>≤≥≠])/gu;
+const SMALL_CAPS_WORD = /\b(?=[A-Za-z]{5,}\b)[A-Za-z]*[A-Z]{2}/u;
+const NONSPACE_CONTROL = /[\x00-\x08\x0e-\x1f]/u;
 
 export class PDFAnnotationLocator {
     constructor({
@@ -174,6 +181,16 @@ export class PDFAnnotationLocator {
                 offlineError = normalizeOfflineIndexError(error);
             }
         }
+        // The Reader can only search one page for a whole query. A failed
+        // mapped selection must not resolve to a different copy elsewhere.
+        if (options.pdfPageSelection) {
+            throwIfAborted(options.signal);
+            if (offlineError) throw offlineError;
+            if (!entry?.index) return null;
+            const { sourceHash, parts } = options.pdfPageSelection;
+            if (sourceHash && sourceHash !== entry.sourceHash) throw notFoundError();
+            return locateMappedSelection(entry.index, text, parts, options.textQuote, this.measureText);
+        }
         if (entry?.index) {
             throwIfAborted(options.signal);
             try {
@@ -234,6 +251,7 @@ export class PDFAnnotationLocator {
         return locateTextQuoteInIndex(entry.index, text, {
             pdfPageIndexHint: options.pdfPageIndexHint,
             sourceOffset,
+            candidateQuotes: options.candidateQuotes,
         });
     }
 
@@ -364,7 +382,7 @@ function locateInIndex(index, text, {
     measureText,
 }) {
     const selectedText = String(text || '');
-    const target = normalizePdfAnnotationText(selectedText);
+    const target = normalizePDFSearchText(selectedText);
     if (!target) throw notFoundError();
     if (pdfPageIndexHint !== undefined
         && (!Number.isSafeInteger(pdfPageIndexHint)
@@ -375,6 +393,7 @@ function locateInIndex(index, text, {
         ? index.pages
         : index.pages.filter(page => page.pageIndex === pdfPageIndexHint);
     const quote = normalizePDFAnnotationTextQuote(textQuote);
+    const formula = hasFormulaMarkup(selectedText);
     // A paragraph can span pages, so the hint may name its first page while
     // the selected text sits on a later one. Retry without the hint when the
     // hinted page yields nothing.
@@ -383,8 +402,13 @@ function locateInIndex(index, text, {
         : [{ pages, hint: pdfPageIndexHint }, { pages: index.pages, hint: undefined }];
     let located = null;
     for (const attempt of attempts) {
+        // Verify the complete formula on the source page before an edit can
+        // drop its leading script or a later page can supply a tighter spelling.
         located = findHanSpacingMatch(attempt.pages, target, quote)
-            || findMatchWithTextStrategies(attempt.pages, target, quote);
+            || findSmallCapsMatch(attempt.pages, target, quote)
+            || findCompleteTextMatch(attempt.pages, target, quote)
+            || (formula && findVerifiedMathMatch(attempt.pages, selectedText, quote))
+            || findApproximateTextMatch(attempt.pages, target, quote);
         if (!located) {
             located = findCrossPageMatch(
                 index.pages,
@@ -470,12 +494,8 @@ function locateInIndex(index, text, {
         // searches the whole document instead of the hinted page.
         located = findPageBreakMatch(index.pages, target, value => value);
     }
-    if (!located && hasMathMarkup(selectedText)) {
-        located = findMathCompactMatch(pages, selectedText, quote)
-            || (pages === index.pages
-                ? null
-                : findMathCompactMatch(index.pages, selectedText, quote))
-            || findMathCompactCrossPageMatch(index.pages, selectedText);
+    if (!located && formula) {
+        located = findMathCompactCrossPageMatch(index.pages, selectedText);
     }
     if (!located) {
         located = findReadingOrderMatch(index.pages, target, quote);
@@ -495,21 +515,12 @@ function locateInIndex(index, text, {
         }
         if (!located) throw notFoundError();
     }
-    if (located.segments) {
-        const segments = locateCrossPageSegments(
-            located.segments,
-            measureText
-        );
-        if (!segments || segments.length < 2) throw notFoundError();
-        return {
-            text: selectedText,
-            pageLabel: segments[0].pageLabel,
-            sortIndex: segments[0].sortIndex,
-            position: segments[0].position,
-            segments,
-        };
-    }
+    if (located.segments) return crossPageLocation(selectedText, located.segments, measureText);
     const { match, sourceRange } = located;
+    if (located.approximate
+        && !formulaValuesAgree(selectedText, match.page.rawText.slice(sourceRange.from, sourceRange.to))) {
+        throw notFoundError();
+    }
     const rects = locateSourceRange(
         match.page,
         sourceRange,
@@ -531,13 +542,303 @@ function locateInIndex(index, text, {
     };
 }
 
-function foldHanSpacing(text) {
-    return text.replace(HAN_SPACING, '');
+function crossPageLocation(text, matches, measureText) {
+    const segments = locateCrossPageSegments(matches, measureText);
+    if (!segments || segments.length < 2) throw notFoundError();
+    const candidate = segments.map(part => part.text).join(' ');
+    if (!formulaValuesAgree(text, candidate) || numericQuantities(text) !== numericQuantities(candidate)) {
+        throw notFoundError();
+    }
+    if (segments.some(segment => /[\u2E80-\u2FDF]/u.test(segment.text))) {
+        restoreSelectedText(text, segments);
+    }
+    return { ...segments[0], text, segments };
 }
 
-function createHanSpacingSourceIndex(rawText) {
+// Old caches have no per-page Markdown offsets. Project PDF breaks back
+// onto the selection only when the complete quotes align, including Han
+// characters encoded as radicals and spaces introduced at line breaks.
+function restoreSelectedText(text, segments) {
+    const compact = character => /\s/u.test(character) ? '' : foldPDFRadicals(character.normalize('NFKC'));
+    const selected = createNormalizedTextIndex(text, undefined, compact);
+    const keys = segments.map(segment => createNormalizedTextIndex(segment.text, undefined, compact).text);
+    if (keys.join('') !== selected.text || keys.some(key => !key)) return;
+    let offset = 0;
+    for (const [index, segment] of segments.entries()) {
+        const length = keys[index].length;
+        const range = selected.sourceRange(offset, length);
+        segment.text = text.slice(range.from, range.to);
+        offset += length;
+    }
+}
+
+function locateMappedSelection(index, text, parts, textQuote, measureText) {
+    const quote = normalizePDFAnnotationTextQuote(textQuote);
+    const segments = [];
+    let pageRanges = [];
+    for (const [ordinal, part] of parts.entries()) {
+        const page = index.pages[part.pageIndex];
+        if (!page || page.pageIndex !== part.pageIndex) throw notFoundError();
+        const box = normalizedBBoxToPageRect(page, part.bbox);
+        if (!box) throw notFoundError();
+        const region = mappedTextWindow(page, box, measureText);
+        const target = normalizePDFSearchText(part.text);
+        if (!region || !target) throw notFoundError();
+        // Only the outer context belongs to this page. At the break the
+        // next character in the PDF stream can belong to a footnote or chart.
+        const context = quote && {
+            prefix: ordinal === 0 ? quote.prefix : '',
+            suffix: ordinal === parts.length - 1 ? quote.suffix : '',
+        };
+        // A relation split at a page edge lacks one operand during normalization.
+        // Count both '= 5' and '=5' before deciding whether the hit is unique.
+        const found = (RELATION_AT_EDGE.test(target)
+            && findSpaceFoldedMatch([region], target, context, RELATION_SPACING))
+            || findHanSpacingMatch([region], target, context)
+            || findSmallCapsMatch([region], target, context)
+            || findCompleteTextMatch([region], target, context)
+            || (hasFormulaMarkup(part.text) && findVerifiedMathMatch([region], part.text, context));
+        if (!found?.sourceRange) throw notFoundError();
+        // A page break cannot be the user's choice to start midway through
+        // a number. An exact substring may still have dropped its sign.
+        if (ordinal > 0 && /^\d/u.test(target)
+            && /(?:[+−±-]\s*|\d[.,]?)$/u.test(region.rawText.slice(0, found.sourceRange.from))) {
+            throw notFoundError();
+        }
+        const range = {
+            from: region.offset + found.sourceRange.from,
+            to: region.offset + found.sourceRange.to,
+        };
+        const rects = locateSourceRanges(page, [range], measureText, box);
+        if (!rects.length) throw notFoundError();
+        const previous = segments.at(-1);
+        if (previous?.position.pageIndex === page.pageIndex) {
+            if (pageRanges.some(other => other.from < range.to && range.from < other.to)) {
+                throw ambiguousError();
+            }
+            previous.position.rects.push(...rects);
+            previous.text += part.text;
+        }
+        else {
+            pageRanges = [];
+            segments.push({
+                text: part.text,
+                pageLabel: page.pageLabel,
+                sortIndex: createSortIndex(page, range.from, rects[0]),
+                position: { pageIndex: page.pageIndex, rects },
+            });
+        }
+        pageRanges.push(range);
+    }
+    if (!segments.length) throw notFoundError();
+    for (const segment of segments) segment.text = segment.text.trim();
+    if (segments.length === 1) return segments[0];
+    return { ...segments[0], text, segments };
+}
+
+// The compact formula key discards punctuation, including decimal points,
+// division slashes and minus signs. It can propose a location but cannot
+// establish agreement on a measured value.
+function findVerifiedMathMatch(pages, text, context) {
+    const match = findMathCompactMatch(pages, text, context);
+    if (!match) return findScriptMathMatch(pages, text, context);
+    const { from, to } = match.sourceRange;
+    const candidate = match.match.page.rawText.slice(from, to);
+    return mathTokens(text) === mathTokens(candidate) ? match : null;
+}
+
+function hasFormulaMarkup(text) {
+    return hasMathMarkup(text) || /[_^][ \t]+\{/u.test(text);
+}
+
+// The compact index omits punctuation. Include the selected edges when the
+// same characters touch the matched glyphs, before checking signs and values.
+function mathSourceRange(index, offset, length, text, rawText) {
+    const range = index.sourceRange(offset, length);
+    if (!range) return null;
+    const first = /^[\[(“‘"'−-]{1,8}/u.exec(text)?.[0];
+    const last = /[)\]”’"'.,;:!?。，；：！？]{1,8}$/u.exec(text)?.[0];
+    if (first && rawText.endsWith(first, range.from)) range.from -= first.length;
+    if (last && rawText.startsWith(last, range.to)) range.to += last.length;
+    return range;
+}
+
+// A prose edit can silently turn 10^6 into 10^8 or √s into s.
+function formulaValuesAgree(text, candidate) {
+    const needsCheck = /\d\s*\^\s*\{?\s*[+−-]?\d|\\sqrt(?![A-Za-z])|√/u.test(text)
+        || candidate.includes('√');
+    return !needsCheck || mathTokens(text) === mathTokens(candidate);
+}
+
+// Some subset fonts expose small raised/lowered glyphs as ASCII punctuation.
+// Only a separate, tightly attached text item can stand in for an explicit
+// TeX script. Keep one symbol per glyph so source offsets and rectangles stay
+// those of the original PDF, including an otherwise invisible final script.
+function pdfScriptView(page) {
+    const { items = [], rawText, offset = 0 } = page;
+    const scripts = new Map();
+    const chunks = [];
+    let cursor = 0;
+    let hasUnreadable = false;
+    for (let i = 1; i < items.length; i++) {
+        const item = items[i];
+        const from = item.sourceFrom - offset;
+        const to = item.sourceTo - offset;
+        if (from <= 0 || to > rawText.length || !item.width || item.direction !== 'ltr') continue;
+        // A lone sign, decimal point or slash is never a missing digit.
+        const readable = /^(?:[a-zA-Z0-9]{1,12}|[+−.,/-])$/u.test(item.text);
+        if (!readable && !/^[!"#$%&'()*+]{1,12}$/u.test(item.text)) continue;
+        const base = items[i - 1];
+        if (base.direction !== 'ltr' || base.sourceTo !== item.sourceFrom) continue;
+        // Gecko can miss an astral math letter (𝑅) at the end of a run.
+        // Fold only the base glyph for classification, never the PDF offsets.
+        const glyph = codePointBefore(base.text, base.text.length).normalize('NFKC');
+        if (!/[\p{L}\p{N}\p{M}]$/u.test(glyph)) continue;
+        const metrics = textItemSpacingMetrics(base, item);
+        if (!metrics || metrics.currentFontHeight > metrics.previousFontHeight * 0.85
+            || Math.abs(metrics.gap) > metrics.previousFontHeight * 0.25
+            || Math.abs(metrics.rise) < metrics.currentFontHeight * 0.2
+            || Math.abs(metrics.rise) > metrics.previousFontHeight) continue;
+        const marker = metrics.rise > 0 ? '↑' : '↓';
+        chunks.push(rawText.slice(cursor, from), marker.repeat(item.text.length));
+        scripts.set(from, { text: item.text, font: item.fontName, readable });
+        if (!readable) hasUnreadable = true;
+        cursor = to;
+    }
+    if (!hasUnreadable) return null;
+    chunks.push(rawText.slice(cursor));
+    const masked = chunks.join('');
+    return { masked, scripts, index: createMathCompactTextIndex(masked, { pdfTextLayer: true }) };
+}
+
+function maskMathScripts(text, scripts) {
+    return text.replaceAll('～', '∼')
+        // Older OCR can split digits within a power's base (1 0 ^ { 3 }).
+        .replace(/(?<=\d)[ \t]+(?=\d[ \t]*\^)/gu, '')
+        .replace(/([_^])[ \t]*(?:\{[ \t]*([a-zA-Z0-9]{1,12})[ \t]*\}|([a-zA-Z0-9]))/gu,
+            (_match, kind, group, single) => {
+                const value = group || single;
+                scripts?.push(value);
+                return (kind === '^' ? '↑' : '↓').repeat(value.length);
+            });
+}
+
+function scriptsAgree(view, range, candidate, scripts) {
+    const codes = new Map();
+    let count = 0;
+    for (const run of candidate.matchAll(/↑+|↓+/gu)) {
+        const item = view.scripts.get(range.from + run.index);
+        const value = scripts[count++];
+        if (!item || !value || item.text.length !== value.length || run[0].length !== value.length) {
+            return false;
+        }
+        if (item.readable) {
+            if (item.text !== value) return false;
+            continue;
+        }
+        // A glyph in the same font cannot represent two different digits.
+        for (let i = 0; i < value.length; i++) {
+            const code = item.font + ':' + item.text[i];
+            if (codes.has(code) && codes.get(code) !== value[i]) return false;
+            codes.set(code, value[i]);
+        }
+    }
+    return count === scripts.length && codes.size > 0;
+}
+
+function findScriptMathMatch(pages, text, context) {
+    const scripts = [];
+    const masked = maskMathScripts(text, scripts);
+    if (!scripts.length) return null;
+    const key = mathCompactText(masked);
+    const quote = mapTextQuote(context, value => mathCompactText(maskMathScripts(value)));
+    // An isolated formula often repeats. Require surrounding prose when the
+    // selection alone supplies too little legible text, then trim it back off.
+    const short = key.replace(/[^\p{L}]/gu, '').length < MIN_PROSE_FRAGMENT_LENGTH;
+    const prefix = short ? (quote?.prefix || '').slice(-MIN_PROSE_FRAGMENT_LENGTH) : '';
+    const suffix = short ? (quote?.suffix || '').slice(0, MIN_PROSE_FRAGMENT_LENGTH) : '';
+    const target = prefix + key + suffix;
+    if (target.replace(/[^\p{L}]/gu, '').length < MIN_PROSE_FRAGMENT_LENGTH) return null;
+    const tokens = mathTokens(masked);
+    const matches = [];
+    for (const page of pages) {
+        const view = pdfScriptView(page);
+        if (!view) continue;
+        const offsets = findMathCompactOccurrences(view.index, target);
+        if (!offsets) return null;
+        for (const offset of offsets) {
+            const normalizedFrom = offset + prefix.length;
+            const sourceRange = mathSourceRange(view.index, normalizedFrom, key.length, text, page.rawText);
+            if (!sourceRange) continue;
+            const candidate = view.masked.slice(sourceRange.from, sourceRange.to);
+            if (mathTokens(candidate) !== tokens) continue;
+            // Resolve repeated passages before validating the chosen glyphs.
+            // A readable conflict here cannot select a garbled copy elsewhere.
+            matches.push({
+                page, normalizedFrom, normalizedText: view.index.text, sourceRange,
+                verified: scriptsAgree(view, sourceRange, candidate, scripts),
+            });
+            if (matches.length > MAX_MATCHES) throw ambiguousError();
+        }
+    }
+    const match = selectUniqueIndexMatch(matches, key.length, quote);
+    return match?.verified ? { match, sourceRange: match.sourceRange } : null;
+}
+
+function normalizeMathText(value) {
+    // Keep a sentence's superscript footnote separate from its last number.
+    const separated = value.replace(/(?<=[.!?])\s*\$\^\{(\d{1,4})\}\$/gu, ' $1');
+    return normalizePDFSearchText(separated);
+}
+
+function mathTokens(value) {
+    return normalizeMathText(value)
+        .replace(/\\sqrt(?![A-Za-z])/gu, '√')
+        // TeX normalization closes the spaces in η - φ. Keep this minus
+        // when removing hyphens between the letters of a wrapped word.
+        .replace(/(?<=\p{Script=Greek})-(?=\s*\p{Script=Greek})/gu, ' -')
+        .replace(/(?<=\p{L})-\s*(?=\p{L})/gu, '')
+        .match(/\p{N}+(?:[.,]\p{N}+)*|[+\-±×÷/=<>≤≥≠%√]/gu)?.join(' ');
+}
+
+// An older cache may only have the approximate prose matcher to bridge a
+// page break. Its edit allowance must not change a signed or decimal value.
+function numericQuantities(value) {
+    const numbers = normalizeMathText(value).match(/[+\-]?\d+(?:[.,/]\d+)*/gu) || [];
+    return numbers.filter(number => /\D/u.test(number)).join(' ');
+}
+
+// Retain the full span between the first and last intersecting items so a
+// box cannot turn two unrelated pieces of PDF text into a continuous hit.
+function mappedTextWindow(page, box, measureText) {
+    let offset = page.rawText.length;
+    let end = 0;
+    for (const [itemIndex, item] of page.items.entries()) {
+        if (!item.text.trim()) continue;
+        const rect = textItemRangeToPDFRect(page, itemIndex, { from: 0, to: item.text.length }, measureText);
+        if (!rect || !intersectsBox(rect, box)) continue;
+        offset = Math.min(offset, item.sourceFrom);
+        end = Math.max(end, item.sourceTo);
+    }
+    if (end <= offset) return null;
+    const rawText = page.rawText.slice(offset, end);
+    return {
+        offset, rawText, items: page.items,
+        normalizedText: createDehyphenatedPdfAnnotationTextIndex(rawText).text,
+    };
+}
+
+function intersectsBox(rect, box) {
+    return rect[0] < box[2] && rect[2] > box[0] && rect[1] < box[3] && rect[3] > box[1];
+}
+
+function foldHanSpacing(text) {
+    return foldPDFRadicals(text).replace(HAN_SPACING, '');
+}
+
+function createSpaceFoldedSourceIndex(rawText, spacing) {
     const normalized = createDehyphenatedPdfAnnotationTextIndex(rawText);
-    const omitted = new Set(Array.from(normalized.text.matchAll(HAN_SPACING), match => match.index));
+    const omitted = new Set(Array.from(normalized.text.matchAll(spacing), match => match.index));
     if (!omitted.size) return normalized;
     const folded = createNormalizedTextIndex(
         normalized.text,
@@ -555,19 +856,23 @@ function createHanSpacingSourceIndex(rawText) {
 
 function findHanSpacingMatch(pages, target, textQuote) {
     if (!HAN_PAIR.test(target)) return null;
-    const foldedTarget = foldHanSpacing(target);
+    return findSpaceFoldedMatch(pages, target, textQuote, HAN_SPACING);
+}
+
+function findSpaceFoldedMatch(pages, target, textQuote, spacing) {
+    const foldedTarget = target.replace(spacing, '');
     // Search literal and wrapped occurrences together so an unwrapped copy
     // cannot hide a second match on the same page.
     const match = findUniqueIndexMatch(
         pages,
         foldedTarget,
-        page => foldHanSpacing(page.normalizedText),
+        page => foldPDFRadicals(page.normalizedText).replace(spacing, ''),
         mapTextQuote(textQuote, value => (
-            foldHanSpacing(createDehyphenatedPdfAnnotationTextIndex(value).text.trim())
+            createDehyphenatedPdfAnnotationTextIndex(value).text.trim().replace(spacing, '')
         ))
     );
     if (!match) return null;
-    const sourceIndex = createHanSpacingSourceIndex(match.page.rawText);
+    const sourceIndex = createSpaceFoldedSourceIndex(match.page.rawText, spacing);
     return {
         match,
         sourceRange: sourceIndex.sourceRange(match.normalizedFrom, foldedTarget.length),
@@ -579,50 +884,91 @@ function findHanSpacingMatch(pages, target, textQuote) {
 // same math-compact key, which only has to identify one passage.
 const mathCompactPageIndexes = new WeakMap();
 
+function pageMathIndex(page) {
+    let index = mathCompactPageIndexes.get(page);
+    if (!index) {
+        index = createMathCompactTextIndex(page.rawText, { pdfTextLayer: true });
+        mathCompactPageIndexes.set(page, index);
+    }
+    return index;
+}
+
 function findMathCompactMatch(pages, selectedText, textQuote) {
     const key = mathCompactText(selectedText);
+    if (!key) return null;
+    const match = searchMathPages(pages, selectedText, key, { textQuote });
+    if (match || key.length >= MIN_PROSE_FRAGMENT_LENGTH || !selectedText.includes('(')) return match;
+    // A footnote can be separated from both neighbors in the PDF. Count
+    // the parentheses only if the PDF prints them in exactly the same places.
+    const grouped = createMathCompactTextIndex(selectedText, { keepParentheses: true }).text;
+    if (grouped.length < MIN_PROSE_FRAGMENT_LENGTH) return null;
+    return searchMathPages(pages, selectedText, grouped, { keepParentheses: true });
+}
+
+function searchMathPages(pages, selectedText, key, { textQuote, keepParentheses = false }) {
+    const quote = mapTextQuote(textQuote, mathCompactText);
+    const short = key.length < MIN_PROSE_FRAGMENT_LENGTH;
+    const leading = short && quote ? quote.prefix.slice(-MIN_PROSE_FRAGMENT_LENGTH) : '';
+    const trailing = short && quote ? quote.suffix.slice(0, MIN_PROSE_FRAGMENT_LENGTH) : '';
+    const target = leading + key + trailing;
     const matches = [];
     for (const page of pages) {
-        let compact = mathCompactPageIndexes.get(page);
-        if (!compact) {
-            compact = createMathCompactTextIndex(page.rawText, {
-                pdfTextLayer: true,
-            });
-            mathCompactPageIndexes.set(page, compact);
-        }
-        const offsets = findMathCompactOccurrences(compact, key);
+        const compact = keepParentheses
+            ? createMathCompactTextIndex(page.rawText, { pdfTextLayer: true, keepParentheses })
+            : pageMathIndex(page);
+        const offsets = findMathCompactOccurrences(compact, target);
         if (!offsets) return null;
         for (const offset of offsets) {
-            const sourceRange = compact.sourceRange(offset, key.length);
-            if (sourceRange) matches.push({ page, sourceRange });
+            const from = offset + leading.length;
+            const sourceRange = mathSourceRange(compact, from, key.length, selectedText, page.rawText);
+            if (sourceRange) matches.push({ page, sourceRange, from });
             if (matches.length > MAX_MATCHES) throw ambiguousError();
         }
     }
     if (matches.length === 1) {
         return { match: { page: matches[0].page }, sourceRange: matches[0].sourceRange };
     }
-    if (matches.length > 1 && textQuote) {
-        const prefix = mathCompactText(textQuote.prefix || '');
-        const suffix = mathCompactText(textQuote.suffix || '');
-        const scored = matches.filter(candidate => {
-            const compact = mathCompactPageIndexes.get(candidate.page);
-            const before = createMathCompactTextIndex(
-                candidate.page.rawText.slice(0, candidate.sourceRange.from),
-                { pdfTextLayer: true }
-            ).text;
-            const after = createMathCompactTextIndex(
-                candidate.page.rawText.slice(candidate.sourceRange.to),
-                { pdfTextLayer: true }
-            ).text;
-            return Boolean(compact)
-                && (!prefix || before.endsWith(prefix.slice(-24)))
-                && (!suffix || after.startsWith(suffix.slice(0, 24)));
-        });
+    if (matches.length > 1 && quote) {
+        const scored = matches.filter(({ page, from }) => (
+            mathContextMatches(pageMathIndex(page).text, from, key.length, quote)
+        ));
         if (scored.length === 1) {
             return { match: { page: scored[0].page }, sourceRange: scored[0].sourceRange };
         }
     }
     if (matches.length > 1) throw ambiguousError();
+    return null;
+}
+
+function mathContextMatches(text, from, length, quote) {
+    return quote && text.endsWith(quote.prefix.slice(-24), from)
+        && text.startsWith(quote.suffix.slice(0, 24), from + length);
+}
+
+// A saved formula or small caps name may repeat on one page. Require the
+// original PDF offset and a single matching Markdown context.
+function savedCompactQuote(page, text, sourceOffset, candidateQuotes) {
+    const key = mathCompactText(text);
+    if (!key) return null;
+    const index = pageMathIndex(page);
+    const occurrences = findTextOccurrences(index.text, key, MAX_MATCHES);
+    if (occurrences.truncated) return null;
+    for (const from of occurrences.offsets) {
+        const range = mathSourceRange(index, from, key.length, text, page.rawText);
+        if (range?.from !== sourceOffset) continue;
+        const candidateText = page.rawText.slice(range.from, range.to);
+        if (mathTokens(text) !== mathTokens(candidateText)) return null;
+        if (!hasFormulaMarkup(text)
+            && foldCapitalization(normalizePDFSearchText(text)) !== foldCapitalization(normalizePDFSearchText(candidateText))) {
+            return null;
+        }
+        const matches = candidateQuotes().filter(candidate => {
+            const quote = mapTextQuote(candidate, mathCompactText);
+            return mathContextMatches(index.text, from, key.length, quote)
+                && Math.max(quote.prefix.length, quote.suffix.length) >= MIN_TEXT_QUOTE_CONTEXT_MATCH_LENGTH;
+        });
+        return matches.length === 1 ? matches[0] : null;
+    }
     return null;
 }
 
@@ -747,6 +1093,23 @@ function normalizedBBoxToPageRect(page, bbox) {
     return rect[2] > rect[0] && rect[3] > rect[1] ? rect : null;
 }
 
+function foldCapitalization(value) {
+    return value.replace(/\b[A-Za-z]{5,}\b/gu, word => word.toLowerCase());
+}
+
+// OCR reads small caps as SHERPA or GoSAM where the PDF stores Sherpa
+// or GoSam. Use the rest of a word at a drag edge only to recognize it.
+// No characters outside the selection enter the returned PDF range.
+function findSmallCapsMatch(pages, target, textQuote) {
+    if (target.length < 5 || !/[A-Z]/u.test(target)) return null;
+    const prefix = /[A-Za-z]+$/u.exec(textQuote?.prefix || '')?.[0] || '';
+    const suffix = /^[A-Za-z]+/u.exec(textQuote?.suffix || '')?.[0] || '';
+    const words = prefix + target + suffix;
+    if (!SMALL_CAPS_WORD.test(words)) return null;
+    const folded = foldCapitalization(words).slice(prefix.length, prefix.length + target.length);
+    return findCompleteTextMatch(pages, folded, textQuote, foldCapitalization);
+}
+
 // Retry the same bounded text strategies against a geometric reading view.
 // The source mapping keeps columns and float exclusions out of persisted data.
 function findReadingOrderMatch(pages, target, textQuote, viewOptions) {
@@ -767,7 +1130,6 @@ function findReadingOrderMatch(pages, target, textQuote, viewOptions) {
     }
     const rawText = output.join('');
     const virtual = { rawText, normalizedText: createDehyphenatedPdfAnnotationTextIndex(rawText).text };
-    const foldCapitalization = value => value.replace(/\b[A-Za-z]{5,}\b/gu, word => word.toLowerCase());
     const found = findMatchWithTextStrategies([virtual], target, textQuote)
         || (/\b[A-Za-z]*[A-Z]{5,}[A-Za-z]*\b/u.test(target)
             ? findMatchWithTextStrategies([virtual], foldCapitalization(target), textQuote, foldCapitalization)
@@ -804,6 +1166,112 @@ function findMatchWithTextStrategies(
     textQuote,
     transformText = value => value
 ) {
+    return findCompleteTextMatch(pages, target, textQuote, transformText)
+        || findApproximateTextMatch(pages, target, textQuote, transformText);
+}
+
+function findApproximateTextMatch(pages, target, textQuote, transformText = value => value) {
+    const result = findMisencodedCitationMatch(pages, target, textQuote, transformText)
+        || findBoundedDiffMatch(pages, target, textQuote, transformText);
+    return result && { ...result, approximate: true };
+}
+
+// Some panel fonts extract spaces, commas and periods as control codes. A
+// shared search key proposes offsets only. Require the same code at multiple
+// word breaks and a consistent meaning for every code in the selected span.
+function encodedSeparatorsAgree(candidate, target) {
+    if (!/^\p{L}+(?:[.,]? \p{L}+){2,}[.,]?$/u.test(target)
+        || target.replace(/[., ]/gu, '').length < MIN_PROSE_FRAGMENT_LENGTH) return false;
+    const decoded = new Map();
+    let spaceCode = null;
+    let spaces = 0;
+    for (let i = 0; i < target.length; i++) {
+        const glyph = candidate[i];
+        if (glyph === target[i]) continue;
+        if (!NONSPACE_CONTROL.test(glyph) || !/[., ]/u.test(target[i])) return false;
+        if (decoded.has(glyph) && decoded.get(glyph) !== target[i]) return false;
+        decoded.set(glyph, target[i]);
+        if (target[i] === ' ') {
+            if (spaceCode && spaceCode !== glyph) return false;
+            spaceCode = glyph;
+            spaces++;
+        }
+    }
+    return spaces >= 2;
+}
+
+function encodedSeparatorIndex(rawText) {
+    // PDF.js appends a newline even when the line ends in an encoded space.
+    // Keep the glyph itself so a selection can end at a comma.
+    const index = createNormalizedTextIndex(rawText, undefined, (character, offset, source) => (
+        character === '\n' && NONSPACE_CONTROL.test(source[offset - 1]) ? '' : character.normalize('NFKC')
+    ));
+    return { ...index, search: index.text.replace(/[.,\x00-\x08\x0e-\x1f]/gu, ' ') };
+}
+
+// A drag may stop after just the panel label. Use adjacent matching words
+// as evidence for the encoding, but return only the selected offsets.
+function encodedSeparatorContext(index, from, target, quote) {
+    const { search, text } = index;
+    const to = from + target.length;
+    if (!quote || search.slice(from, to) !== target.replace(/[.,]/gu, ' ')) return null;
+    const left = commonSuffixLength(search.slice(0, from), quote.prefix.replace(/[.,]/gu, ' '));
+    const right = commonPrefixLength(search.slice(to), quote.suffix.replace(/[.,]/gu, ' '));
+    const prefix = quote.prefix.slice(quote.prefix.length - left).trimStart();
+    const suffix = quote.suffix.slice(0, right).trimEnd();
+    const candidate = text.slice(from - prefix.length, to + suffix.length);
+    return encodedSeparatorsAgree(candidate, prefix + target + suffix) ? { prefix, suffix } : null;
+}
+
+function uniqueEncodedContext(matches) {
+    const verified = matches.filter(({ context }) => context
+        && Math.max(context.prefix.length, context.suffix.length) >= MIN_TEXT_QUOTE_CONTEXT_MATCH_LENGTH);
+    if (verified.length === 1) return verified[0];
+    const both = verified.filter(({ context }) => (
+        Math.min(context.prefix.length, context.suffix.length) >= MIN_TEXT_QUOTE_CONTEXT_MATCH_LENGTH
+    ));
+    return both.length === 1 ? both[0] : null;
+}
+
+function collectEncodedSeparatorMatches(pages, target, textQuote) {
+    if (/[^\p{L}., ]/u.test(target) || (!/[., ]/u.test(target) && !textQuote)) return [];
+    const key = target.replace(/[.,]/gu, ' ');
+    const matches = [];
+    for (const page of pages) {
+        if (!NONSPACE_CONTROL.test(page.rawText)) continue;
+        const index = encodedSeparatorIndex(page.rawText);
+        const occurrences = findTextOccurrences(index.search, key, MAX_MATCHES);
+        if (occurrences.truncated) throw ambiguousError();
+        for (const normalizedFrom of occurrences.offsets) {
+            const candidate = index.text.slice(normalizedFrom, normalizedFrom + key.length);
+            const context = encodedSeparatorContext(index, normalizedFrom, target, textQuote);
+            if (!context && !encodedSeparatorsAgree(candidate, target)) continue;
+            matches.push({
+                page, normalizedFrom, normalizedText: index.text,
+                literal: candidate === target, context,
+                sourceRange: index.sourceRange(normalizedFrom, key.length),
+            });
+            if (matches.length > MAX_MATCHES) throw ambiguousError();
+        }
+    }
+    return matches;
+}
+
+// An edit at a fragment boundary can silently lose the first symbol on the
+// next page, so mapped fragments use only the complete matching strategies.
+function findCompleteTextMatch(
+    pages,
+    target,
+    textQuote,
+    transformText = value => value
+) {
+    // A literal compound and the same compound wrapped at its hyphen are
+    // competing hits. Resolve their original spans in one candidate set.
+    if (/\p{L}-\p{L}/u.test(target)) {
+        const match = findLineEndHyphenVariantMatch(pages, target, textQuote, transformText);
+        if (match) return match;
+    }
+    const encodedMatches = collectEncodedSeparatorMatches(pages, target, textQuote);
     for (const strategy of basicTextMatchStrategies()) {
         const normalizedTextQuote = mapTextQuote(textQuote, value => (
             transformText(strategy.createSourceIndex(value).text.trim())
@@ -812,8 +1280,10 @@ function findMatchWithTextStrategies(
             pages,
             target,
             page => transformText(strategy.normalizedTextForPage(page)),
-            normalizedTextQuote
+            normalizedTextQuote,
+            encodedMatches
         );
+        if (match?.sourceRange) return { match, sourceRange: match.sourceRange };
         if (match) {
             const sourceIndex = strategy.createSourceIndex(match.page.rawText);
             return {
@@ -825,22 +1295,7 @@ function findMatchWithTextStrategies(
             };
         }
     }
-    return findLineEndHyphenVariantMatch(
-        pages,
-        target,
-        textQuote,
-        transformText
-    ) || findAbbreviationSpacingMatch(
-        pages,
-        target,
-        textQuote,
-        transformText
-    ) || findMisencodedCitationMatch(
-        pages,
-        target,
-        textQuote,
-        transformText
-    ) || findBoundedDiffMatch(
+    return findAbbreviationSpacingMatch(
         pages,
         target,
         textQuote,
@@ -1019,6 +1474,10 @@ function findBoundedDiffMatch(pages, target, textQuote, transformText) {
             );
         if (!match) continue;
         const sourceIndex = strategy.createSourceIndex(match.page.rawText);
+        const candidate = match.normalizedText.slice(
+            match.normalizedFrom, match.normalizedFrom + match.normalizedLength
+        );
+        if (numericQuantities(target) !== numericQuantities(candidate)) continue;
         return {
             match,
             sourceRange: sourceIndex.sourceRange(
@@ -1600,18 +2059,32 @@ function locateCrossPageSegments(segments, measureText) {
 function locateTextQuoteInIndex(index, text, {
     pdfPageIndexHint,
     sourceOffset,
+    candidateQuotes,
 }) {
-    const target = normalizePdfAnnotationText(String(text || ''));
+    const target = normalizePDFSearchText(String(text || ''));
     if (!target) return null;
     const page = index.pages.find(candidate => (
         candidate.pageIndex === pdfPageIndexHint
     ));
     if (!page) return null;
+    // A saved sort index pins the first PDF glyph. Recover only the context
+    // that also agrees with the Markdown at that exact position.
+    if (candidateQuotes && NONSPACE_CONTROL.test(page.rawText) && sourceOffset < page.rawText.length) {
+        const encoded = encodedSeparatorIndex(page.rawText);
+        const { from } = encoded.normalizedRangeForSourceRange(sourceOffset, sourceOffset + 1);
+        if (encoded.sourceRange(from, 1).from === sourceOffset) {
+            const contexts = candidateQuotes().map(quote => ({
+                context: encodedSeparatorContext(encoded, from, target, quote),
+            }));
+            const match = uniqueEncodedContext(contexts);
+            if (match) return match.context;
+        }
+    }
     const strategies = basicTextMatchStrategies();
     if (HAN_PAIR.test(target)) {
         strategies.push({
             target: foldHanSpacing(target),
-            createSourceIndex: createHanSpacingSourceIndex,
+            createSourceIndex: text => createSpaceFoldedSourceIndex(text, HAN_SPACING),
             normalizedTextForPage: page => foldHanSpacing(page.normalizedText),
         });
     }
@@ -1643,6 +2116,10 @@ function locateTextQuoteInIndex(index, text, {
                 normalizedFrom + matchTarget.length
             ),
         });
+    }
+    if (candidateQuotes && (hasFormulaMarkup(text) || SMALL_CAPS_WORD.test(text))) {
+        const quote = savedCompactQuote(page, text, sourceOffset, candidateQuotes);
+        if (quote) return quote;
     }
     let variants;
     try {
@@ -1679,11 +2156,11 @@ function basicTextMatchStrategies() {
     return [
         {
             createSourceIndex: createDehyphenatedPdfAnnotationTextIndex,
-            normalizedTextForPage: page => page.normalizedText,
+            normalizedTextForPage: page => foldPDFRadicals(page.normalizedText),
         },
         {
             createSourceIndex: createHyphenPreservingPdfAnnotationTextIndex,
-            normalizedTextForPage: page => (
+            normalizedTextForPage: page => foldPDFRadicals(
                 createHyphenPreservingPdfAnnotationTextIndex(
                     page.rawText
                 ).text
@@ -1728,12 +2205,9 @@ function collectLineEndHyphenVariantMatches(
     if (!foldedTarget) return { matches: [], targetLength: 0 };
     const matches = [];
     for (const page of pages) {
-        const sourceIndex = createHyphenFoldedPdfAnnotationTextIndex(
-            page.rawText
-        );
-        const normalizedSourceIndex = createPdfAnnotationTextIndex(
-            page.rawText
-        );
+        const rawText = foldPDFRadicals(page.rawText);
+        const sourceIndex = createHyphenFoldedPdfAnnotationTextIndex(rawText);
+        const normalizedSourceIndex = createPdfAnnotationTextIndex(rawText);
         const normalizedText = transformText(sourceIndex.text);
         const occurrences = findTextOccurrences(
             normalizedText,
@@ -1827,9 +2301,10 @@ function findUniqueIndexMatch(
     pages,
     target,
     normalizedTextForPage,
-    textQuote
+    textQuote,
+    additionalMatches = []
 ) {
-    const matches = [];
+    const matches = additionalMatches.filter(match => !match.literal);
     for (const page of pages) {
         const normalizedText = normalizedTextForPage(page);
         const occurrences = findTextOccurrences(
@@ -1847,16 +2322,18 @@ function findUniqueIndexMatch(
             if (matches.length > MAX_MATCHES) throw ambiguousError();
         }
     }
-    return selectUniqueIndexMatch(matches, target.length, textQuote);
+    // A literal word can occur both alone and inside a longer word in
+    // the same box. Its encoded neighbors can still identify the selection.
+    return selectUniqueIndexMatch(matches, target.length, textQuote, additionalMatches);
 }
 
-function selectUniqueIndexMatch(matches, targetLength, textQuote) {
+function selectUniqueIndexMatch(matches, targetLength, textQuote, encodedMatches = []) {
     if (matches.length <= 1) return matches[0] || null;
     const contextualMatch = findUniqueContextualMatch(
         matches,
         targetLength,
         textQuote
-    );
+    ) || uniqueEncodedContext(encodedMatches);
     if (!contextualMatch) throw ambiguousError();
     return contextualMatch;
 }
@@ -1915,8 +2392,8 @@ function commonSuffixLength(left, right) {
 
 function mapTextQuote(textQuote, transformText) {
     if (!textQuote) return null;
-    const prefix = transformText(textQuote.prefix);
-    const suffix = transformText(textQuote.suffix);
+    const prefix = transformText(foldPDFRadicals(textQuote.prefix));
+    const suffix = transformText(foldPDFRadicals(textQuote.suffix));
     return prefix || suffix ? { prefix, suffix } : null;
 }
 
@@ -1931,10 +2408,10 @@ function locateSourceRange(page, sourceRange, measureText) {
     return locateSourceRanges(page, [sourceRange], measureText);
 }
 
-function locateSourceRanges(page, sourceRanges, measureText) {
+function locateSourceRanges(page, sourceRanges, measureText, box = null) {
     const rects = [];
     let firstRange = 0;
-    for (const item of page.items) {
+    for (const [itemIndex, item] of page.items.entries()) {
         while (firstRange < sourceRanges.length
             && sourceRanges[firstRange].to <= item.sourceFrom) {
             firstRange++;
@@ -1945,17 +2422,40 @@ function locateSourceRanges(page, sourceRanges, measureText) {
             const from = Math.max(range.from, item.sourceFrom);
             const to = Math.min(range.to, item.sourceTo);
             if (to <= from || !item.text) continue;
-            const rect = textItemRangeToPDFRect(page, item, {
+            const rect = textItemRangeToPDFRect(page, itemIndex, {
                 from: from - item.sourceFrom,
                 to: to - item.sourceFrom,
             }, measureText);
-            if (rect) rects.push(rect);
+            if (!rect || (box && !intersectsBox(rect, box))) {
+                const missing = item.text.slice(from - item.sourceFrom, to - item.sourceFrom);
+                if (/[^\s\p{M}\p{Cf}]/u.test(missing)) return [];
+                continue;
+            }
+            rects.push(rect);
         }
     }
     return mergeLineRects(rects);
 }
 
-function textItemRangeToPDFRect(page, item, range, measureText) {
+// Some math fonts position a separate radical at its top bar. Applying
+// normal font ascent there highlights the previous line. The attached
+// argument's baseline tells us how far the radical extends downwards.
+function raisedRadicalHeightInEm(items, index) {
+    const root = items[index];
+    if (!/^√[\uFE00-\uFE0F]?$/u.test(root.text) || root.direction !== 'ltr') return null;
+    let next = index + 1;
+    while (next < items.length && !items[next].text) next++;
+    const argument = items[next];
+    if (!argument?.text.trim() || argument.direction !== 'ltr') return null;
+    const metrics = textItemSpacingMetrics(root, argument);
+    if (!metrics || Math.abs(metrics.gap) > metrics.previousFontHeight * 0.25) return null;
+    const drop = -metrics.rise / metrics.previousFontHeight;
+    if (drop < 0.5 || drop > 1.5) return null;
+    return Math.max(1, drop + 0.2);
+}
+
+function textItemRangeToPDFRect(page, itemIndex, range, measureText) {
+    const item = page.items[itemIndex];
     const style = page.styles[item.fontName] || {};
     const tx = transform(page.viewport.transform, item.transform);
     let angle = Math.atan2(tx[1], tx[0]);
@@ -1967,7 +2467,9 @@ function textItemRangeToPDFRect(page, item, range, measureText) {
         : Number.isFinite(style.descent)
             ? 1 + style.descent
             : 0.8;
-    const fontAscent = fontHeight * ascent;
+    const radicalHeight = !style.vertical && raisedRadicalHeightInEm(page.items, itemIndex);
+    const fontAscent = radicalHeight ? 0 : fontHeight * ascent;
+    const boxHeight = fontHeight * (radicalHeight || 1);
     const left = angle === 0
         ? tx[4]
         : tx[4] + fontAscent * Math.sin(angle);
@@ -1992,7 +2494,7 @@ function textItemRangeToPDFRect(page, item, range, measureText) {
             horizontal,
             vertical,
             advance * toRatio,
-            fontHeight
+            boxHeight
         ),
         viewportPoint(
             left,
@@ -2000,7 +2502,7 @@ function textItemRangeToPDFRect(page, item, range, measureText) {
             horizontal,
             vertical,
             advance * fromRatio,
-            fontHeight
+            boxHeight
         ),
     ].map(point => inverseTransformPoint(
         page.viewport.transform,

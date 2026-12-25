@@ -459,6 +459,59 @@ test('replaces a stale toolbar action during a hot plugin update', () => {
     dispose();
 });
 
+test('reopening a PDF after Gecko revokes its old document keeps other reader windows usable', async () => {
+    const listeners = new Map();
+    const opened = [];
+    const available = [];
+    let verify;
+    const dispose = registerReaderToolbar({
+        zotero: { Reader: {
+            registerEventListener(type, handler) { listeners.set(type, handler); },
+            unregisterEventListener(type) { listeners.delete(type); },
+        } },
+        pluginID: 'mktero@example.com',
+        onOpen: reader => opened.push(reader.itemID),
+        onPDFReaderAvailable: reader => available.push(reader.itemID),
+        onOpenSelection: assert.fail,
+        isMarkdownReady(_reader, { onVerified }) {
+            verify = onVerified;
+            return false;
+        },
+    });
+    function open(itemID) {
+        const wrapped = Proxy.revocable({
+            ...createDocument(),
+            defaultView: { closed: false },
+            querySelector: () => null,
+            addEventListener() {},
+            removeEventListener() {},
+        }, {});
+        const reader = { type: 'pdf', itemID };
+        const buttons = [];
+        listeners.get('renderToolbar')({
+            reader, doc: wrapped.proxy, append: button => buttons.push(button),
+        });
+        assert.equal(buttons.length, 1);
+        return { ...wrapped, reader, button: buttons[0] };
+    }
+    const first = open(42);
+    const other = open(43);
+    listeners.get('renderTextSelectionPopup')({
+        reader: first.reader, doc: first.proxy, params: { annotation: selectionAnnotation() }, append: assert.fail,
+    });
+    first.revoke();
+    const reopened = open(42);
+    assert.doesNotThrow(() => verify());
+    other.button.click();
+    reopened.button.click();
+    await Promise.resolve();
+    assert.deepEqual(opened, [43, 42]);
+    assert.deepEqual(available, [42, 43, 42]);
+    reopened.revoke();
+    dispose();
+    assert.equal(listeners.size, 0);
+});
+
 test('offers a PDF selection jump only when Markdown is already readable', async () => {
     const listeners = new Map();
     const zotero = {

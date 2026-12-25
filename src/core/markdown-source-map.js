@@ -386,6 +386,35 @@ export function resolvePDFPageIndexHint(
     return nearestPages.length === 1 ? nearestPages[0] : null;
 }
 
+// A stitched paragraph can have several fragments on one page. Only the
+// whitespace inserted between fragments may be absent from the source map.
+export function resolveStitchedSourceRanges(sourceMap, range, markdown) {
+    const entries = overlappingSourceMapEntries(sourceMap, range, markdown.length);
+    const [entry] = entries;
+    if (entries.length !== 1 || entry.type !== 'text' || entry.corrected
+        || !entry.locationRanges || entry.markdownFrom > range.from
+        || entry.markdownTo < range.to) return null;
+
+    const fragments = [];
+    let cursor = range.from;
+    for (const fragment of entry.locationRanges) {
+        const from = Math.max(range.from, fragment.markdownFrom);
+        const to = Math.min(range.to, fragment.markdownTo);
+        if (from >= to) continue;
+        if (from < cursor || markdown.slice(cursor, from).trim()) return null;
+        const { pageIndex, bbox } = fragment.location;
+        if (!entry.locations.some(location => sameLocation(location, fragment.location))) return null;
+        if (fragments.length && pageIndex < fragments.at(-1).pageIndex) return null;
+        // A figure or another column can sit between two fragments on one page.
+        fragments.push({ from, to, pageIndex, bbox: [...bbox] });
+        cursor = to;
+    }
+    if (!fragments.length || markdown.slice(cursor, range.to).trim()) return null;
+    // A single word may also occur in another panel on the same page.
+    const locations = fragments.length === 1 ? entry.locations : fragments;
+    return locations.some(part => !sameLocation(part, fragments[0])) ? fragments : null;
+}
+
 // A selection that fully contains exactly one mapped block identifies that
 // block's OCR region. The PDF text layer often mangles display equations, so
 // this region is the only reliable anchor for them.
@@ -617,15 +646,17 @@ export function isValidNormalizedSourceBBox(value) {
         && value[1] < value[3];
 }
 
+function sameLocation(left, right) {
+    return left.pageIndex === right.pageIndex
+        && left.bbox.every((value, index) => value === right.bbox[index]);
+}
+
 function appendUniqueLocation(locations, contentBlock) {
     const location = {
         pageIndex: contentBlock.pageIndex,
         bbox: [...contentBlock.bbox],
     };
-    const existing = locations.find(existing => (
-        existing.pageIndex === location.pageIndex
-        && existing.bbox.every((value, index) => value === location.bbox[index])
-    ));
+    const existing = locations.find(existing => sameLocation(existing, location));
     if (existing) return existing;
     locations.push(location);
     return location;
@@ -636,10 +667,7 @@ function appendMatchedTextRange(entry, matchedRange, location) {
     if (entry.locationRanges.some(existing => (
         existing.markdownFrom === matchedRange.from
         && existing.markdownTo === matchedRange.to
-        && existing.location.pageIndex === location.pageIndex
-        && existing.location.bbox.every((value, index) => (
-            value === location.bbox[index]
-        ))
+        && sameLocation(existing.location, location)
     ))) return;
     entry.locationRanges.push({
         markdownFrom: matchedRange.from,

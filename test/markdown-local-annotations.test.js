@@ -174,7 +174,7 @@ test('isolates caption evidence by item and clears it on disposal', async () => 
     assert.equal(calls.find(call => call.itemID === 43).context?.pdfCaptionEvidence?.sourceHash, 'b'.repeat(64));
     assert.equal(calls.find(call => call.itemID === 44).context?.pdfCaptionEvidence, undefined);
     annotations.dispose();
-    assert.equal(annotations.captionEvidenceContexts.size, 0);
+    assert.equal(annotations.annotationDocuments.size, 0);
 });
 
 test('does not restore evidence from an older pending resolve or after disposal', async () => {
@@ -211,10 +211,10 @@ test('does not restore evidence from an older pending resolve or after disposal'
             annotations.dispose();
             releaseRead();
             await old;
-            assert.equal(annotations.captionEvidenceContexts.size, 0);
+            assert.equal(annotations.annotationDocuments.size, 0);
         }
         else {
-            assert.equal(annotations.captionEvidenceContexts.get(42).evidence, null);
+            assert.equal(annotations.annotationDocuments.get(42).evidence, null);
             releaseRead();
             await Promise.all([old, current]);
             await annotations.create(42, captionEvidenceDraft);
@@ -2017,6 +2017,38 @@ test('reports the page parts of a synchronized cross-page highlight', async () =
     await createSynchronizedHighlight(annotations, store);
 
     assert.deepEqual(groups, [{ itemID: 42, annotationIDs: ['PAGE0001', 'PAGE0002'] }]);
+});
+
+test('rolls back both page writes and keeps the local draft if grouping or draft removal fails', async () => {
+    for (const failure of ['group', 'throw', 'store']) {
+        const store = createMemoryStore();
+        const ids = ['PAGE0001', 'PAGE0002'];
+        const deleted = [];
+        const annotations = new MarkdownLocalAnnotations({
+            store: {
+                get: store.get,
+                async put(itemID, rows) {
+                    if (failure === 'store' && !rows.length) throw new Error('Write failed');
+                    await store.put(itemID, rows);
+                },
+            },
+            createID: () => 'local-1',
+            createPDFAnnotation: async () => ({ id: ids[0], annotationIDs: ids, createdAnnotationIDs: ids }),
+            deletePDFAnnotation: async (_itemID, id) => deleted.push(id),
+            onPDFAnnotationGroup: async () => {
+                if (failure === 'throw') throw new Error('Group unavailable');
+                return failure !== 'group';
+            },
+        });
+        const draft = await annotations.create(42, {
+            text: 'Selected text', comment: 'Preserve this', ranges: [{ from: 0, to: 13 }],
+        });
+        await annotations.synchronizationTasks.get(42);
+        assert.deepEqual(deleted, ids);
+        assert.equal((await store.get(42))[0].comment, 'Preserve this');
+        assert.equal(annotations.synchronizedAnnotationIDs(42, draft.id), null);
+        annotations.dispose();
+    }
 });
 
 test('does not report a group for a single-page highlight', async () => {

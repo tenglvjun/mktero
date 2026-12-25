@@ -25,6 +25,15 @@ export function readerPointerSelectionExtension() {
     return EditorView.mouseSelectionStyle.of(readerPointerSelectionStyle);
 }
 
+// A Zotero banner can shift the reader while the pointer is down. Scrolling
+// the text inside the reader keeps this viewport in place and is intentional.
+export function selectionViewportMoved(view, start) {
+    const current = view.scrollDOM.getBoundingClientRect();
+    return Math.abs(current.top - start.top) > 1
+        || Math.abs(current.left - start.left) > 1
+        || Math.abs(current.width - start.width) > 1;
+}
+
 // Double- and triple-click start from the same DOM-resolved press and select
 // a word or a whole line, extending by that unit while dragging, as
 // CodeMirror's default style does with its height-map position.

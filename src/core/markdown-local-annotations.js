@@ -1,13 +1,11 @@
 import {
+    createTextQuoteFromVisibleIndex,
     isPDFAnnotationUnavailableError,
     isPDFTextAnnotationType,
     isZoteroAnnotationColor,
-    leadingCodePoints,
     MAX_PDF_ANNOTATION_TEXT_LENGTH,
-    MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_CODE_POINTS,
     MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_LENGTH,
     normalizePDFAnnotationTextQuote,
-    trailingCodePoints,
 } from './pdf-annotation.js';
 import {
     createVisibleMarkdownTextIndex,
@@ -16,7 +14,9 @@ import {
     legacyVisibleMarkdownTextForRanges,
     unescapeImageMathText,
     visibleMarkdownTextForRanges,
+    visibleMarkdownTextPartsForRanges,
 } from '../markdown/markdown-visible-text.js';
+import { MAX_PDF_ANNOTATION_GROUP_MEMBERS } from './pdf-annotation-groups.js';
 import { createPDFCaptionEvidence } from './pdf-caption-evidence.js';
 import { findTextOccurrences } from '../markdown/text-normalization.js';
 import {
@@ -24,13 +24,14 @@ import {
     normalizePdfAnnotationText,
 } from '../markdown/pdf-annotation-text.js';
 import {
+    findUniqueContainingSourceMapEntry,
     resolvePDFPageIndexHint,
+    resolveSourceMapLocation,
     resolveSourceMapRegion,
+    resolveStitchedSourceRanges,
 } from './markdown-source-map.js';
 
 const DEFAULT_ANNOTATION_COLOR = '#ffd400';
-const MARKDOWN_ANNOTATION_CONTEXT_CODE_POINTS
-    = MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_CODE_POINTS;
 const MAX_LOCAL_ANNOTATIONS = 5_000;
 const MAX_TOTAL_ANNOTATION_TEXT_LENGTH = 2_000_000;
 const MAX_TOTAL_ANNOTATION_CONTEXT_LENGTH = MAX_LOCAL_ANNOTATIONS
@@ -97,6 +98,7 @@ export class MarkdownLocalAnnotations {
     constructor({
         store,
         createID = createAnnotationID,
+        readCachedDocument = null,
         createPDFAnnotation = null,
         deletePDFAnnotation = null,
         updatePDFAnnotationComment = null,
@@ -114,6 +116,7 @@ export class MarkdownLocalAnnotations {
         }
         this.store = store;
         this.createID = createID;
+        this.readCachedDocument = readCachedDocument;
         this.createPDFAnnotation = createPDFAnnotation;
         this.deletePDFAnnotation = deletePDFAnnotation;
         this.updatePDFAnnotationComment = updatePDFAnnotationComment;
@@ -130,7 +133,7 @@ export class MarkdownLocalAnnotations {
         this.synchronizationRequests = new Map();
         this.synchronizationContexts = new Map();
         // Document evidence survives consumption of one reader/retry context.
-        this.captionEvidenceContexts = new Map();
+        this.annotationDocuments = new Map();
         this.synchronizationTasks = new Map();
         this.synchronizationFailures = new Map();
         this.blockedSynchronizations = new Map();
@@ -144,14 +147,14 @@ export class MarkdownLocalAnnotations {
         figureMap = null,
         sourceHash = null,
     } = {}) {
-        const documentContext = { evidence: null, markdown };
-        if (this.active) this.captionEvidenceContexts.set(itemID, documentContext);
         if (typeof markdown !== 'string') {
             throw new TypeError('Markdown must be a string');
         }
+        const documentContext = { evidence: null, markdown, sourceMap, sourceHash };
+        if (this.active) this.annotationDocuments.set(itemID, documentContext);
         const resolution = await this.#withOperation(itemID, async () => {
             const evidence = await createPDFCaptionEvidence({ markdown, sourceHash, figureMap });
-            if (this.active && this.captionEvidenceContexts.get(itemID) === documentContext) {
+            if (this.active && this.annotationDocuments.get(itemID) === documentContext) {
                 documentContext.evidence = evidence;
             }
             return this.#resolve(itemID, markdown, sourceMap);
@@ -434,6 +437,25 @@ export class MarkdownLocalAnnotations {
             (await this.#readCollection(itemID))
                 .map(annotation => annotation.id)
         ));
+        if (!annotationIDs.length || !this.active) return;
+        // A native PDF tab can open before any Markdown tab after a restart.
+        // Keep the offline copy scoped to this retry. A Markdown tab opening
+        // concurrently owns the current document and refreshes its anchors.
+        if (this.readCachedDocument && !this.annotationDocuments.has(itemID)) {
+            let cached;
+            try {
+                cached = await this.readCachedDocument(itemID);
+            }
+            catch (error) {
+                this.#reportError(error);
+                return;
+            }
+            if (!this.active || this.annotationDocuments.has(itemID)
+                || !cached?.markdown || !cached.sourceMap?.length
+                || !/^[0-9a-f]{64}$/.test(cached.sourceHash)) return;
+            const { markdown, sourceMap, sourceHash } = cached;
+            context = { ...context, cachedDocument: { markdown, sourceMap, sourceHash } };
+        }
         this.#requestSynchronization(itemID, annotationIDs, context);
     }
 
@@ -457,7 +479,7 @@ export class MarkdownLocalAnnotations {
         this.active = false;
         this.synchronizationRequests.clear();
         this.synchronizationContexts.clear();
-        this.captionEvidenceContexts.clear();
+        this.annotationDocuments.clear();
         this.blockedSynchronizations.clear();
         this.setAsideItems.clear();
         this.ownedPDFAnnotations.clear();
@@ -583,21 +605,26 @@ export class MarkdownLocalAnnotations {
     }
 
     async #synchronizeAnnotation(itemID, annotation, context) {
+        let saved;
         try {
             const owned = this.ownedPDFAnnotations
                 .get(itemID)
                 ?.get(annotation.id);
-            const document = this.captionEvidenceContexts.get(itemID);
-            if (annotation.pdfTextParts && document
+            const document = this.annotationDocuments.get(itemID) || context?.cachedDocument;
+            const cachedOnly = Boolean(context?.cachedDocument);
+            if ((annotation.pdfTextParts || context?.reader || cachedOnly) && document
                 && !markdownAnnotationRangeMatchesSource(document.markdown, annotation.ranges, annotation.text)) {
                 return;
             }
-            const saved = await this.createPDFAnnotation(itemID, {
+            const pdfPageSelection = mappedPageSelection(document, annotation, { includeSinglePage: cachedOnly });
+            if (cachedOnly && !pdfPageSelection) return;
+            saved = await this.createPDFAnnotation(itemID, {
                 type: annotation.type,
                 text: annotation.text,
                 comment: annotation.comment,
                 color: annotation.color,
                 ranges: annotation.ranges,
+                ...(pdfPageSelection ? { pdfPageSelection } : {}),
                 ...(annotation.pdfTextParts ? { pdfTextParts: annotation.pdfTextParts } : {}),
                 ...(owned?.size
                     ? { ownedAnnotationIDs: [...owned] }
@@ -625,17 +652,11 @@ export class MarkdownLocalAnnotations {
                 if (!sameAnnotation(target, annotation)) return 'changed';
                 const owned = this.#ownedIDs(itemID, annotation.id);
                 const parts = synchronizedPDFAnnotationIDs(saved).filter(id => owned.includes(id));
-                if (annotation.pdfTextParts && parts.length > 1) {
-                    const recorded = await this.onPDFAnnotationGroup(itemID, parts, { selection: true });
+                if (parts.length > 1) {
+                    const recorded = await this.onPDFAnnotationGroup(itemID, parts, {
+                        selection: Boolean(annotation.pdfTextParts),
+                    });
                     if (recorded === false) {
-                        if (this.deletePDFAnnotation) {
-                            const deleted = await Promise.allSettled(parts.map(id => (
-                                this.deletePDFAnnotation(itemID, id)
-                            )));
-                            for (const result of deleted) {
-                                if (result.status === 'rejected') this.#reportError(result.reason);
-                            }
-                        }
                         throw new Error('Could not store the PDF annotation group');
                     }
                 }
@@ -655,16 +676,7 @@ export class MarkdownLocalAnnotations {
             });
             this.#clearSynchronizationFailure(itemID, annotation.id);
             if (status === 'removed') {
-                // Only the parts this extension created form the group, so a
-                // grouped delete can never reach a highlight the user made.
-                const owned = new Set(
-                    this.#forgetOwnedAnnotations(itemID, annotation.id)
-                );
-                const parts = synchronizedPDFAnnotationIDs(saved)
-                    .filter(id => owned.has(id));
-                if (!annotation.pdfTextParts && parts.length > 1) {
-                    this.#notifyHook(this.onPDFAnnotationGroup, itemID, parts);
-                }
+                this.#forgetOwnedAnnotations(itemID, annotation.id);
                 this.#clearSynchronizationBlocks(itemID, [annotation.id]);
                 this.#notifySynchronizationChange(itemID);
             }
@@ -679,32 +691,15 @@ export class MarkdownLocalAnnotations {
                 // The local draft was deleted while it synchronized. Remove
                 // every PDF annotation this extension created for it, including
                 // ones an earlier pass created and this pass only reused.
-                const ownedIDs = this.#forgetOwnedAnnotations(
-                    itemID,
-                    annotation.id
-                );
-                if (typeof this.deletePDFAnnotation === 'function') {
-                    const deleted = [];
-                    for (const annotationID of ownedIDs) {
-                        try {
-                            await this.deletePDFAnnotation(itemID, annotationID);
-                            deleted.push(annotationID);
-                        }
-                        catch (error) {
-                            this.#reportError(error);
-                        }
-                    }
-                    if (deleted.length) {
-                        this.#notifyHook(
-                            this.onPDFAnnotationsDeleted,
-                            itemID,
-                            deleted
-                        );
-                    }
-                }
+                await this.#removeOwnedAnnotations(itemID, annotation.id);
             }
         }
         catch (error) {
+            // The group and the removal of the local draft must both stick.
+            // Otherwise a restart could add a second copy of every page.
+            if (saved?.annotationIDs?.length > 1) {
+                await this.#removeOwnedAnnotations(itemID, annotation.id);
+            }
             let failures = this.synchronizationFailures.get(itemID);
             if (!failures) {
                 failures = new Map();
@@ -718,12 +713,28 @@ export class MarkdownLocalAnnotations {
         }
     }
 
+    async #removeOwnedAnnotations(itemID, localID) {
+        if (!this.deletePDFAnnotation) return;
+        const deleted = [];
+        for (const id of this.#forgetOwnedAnnotations(itemID, localID)) {
+            try {
+                await this.deletePDFAnnotation(itemID, id);
+                deleted.push(id);
+            }
+            catch (error) {
+                this.#rememberOwnedAnnotations(itemID, localID, [id]);
+                this.#reportError(error);
+            }
+        }
+        if (deleted.length) this.#notifyHook(this.onPDFAnnotationsDeleted, itemID, deleted);
+    }
+
     #synchronizationContext(itemID, context) {
-        const evidence = this.captionEvidenceContexts.get(itemID)?.evidence;
-        if (!evidence && !context?.pdfCaptionEvidence) return context;
+        const evidence = this.annotationDocuments.get(itemID)?.evidence;
+        if (!evidence && !context?.pdfCaptionEvidence && !context?.cachedDocument) return context;
         // Only the current resolved document supplies evidence; a queued retry
         // must never reintroduce stale evidence from its earlier context.
-        const { pdfCaptionEvidence: ignored, ...readerContext } = context || {};
+        const { pdfCaptionEvidence, cachedDocument, ...readerContext } = context || {};
         return evidence ? { ...readerContext, pdfCaptionEvidence: evidence } : readerContext;
     }
 
@@ -1124,6 +1135,38 @@ function repairedAnnotationText(markdown, ranges, text) {
     return current;
 }
 
+// Use the current document on every attempt, including retries of old drafts.
+// Page boundaries are independent of disjoint selections and stay out of storage.
+export function mappedPageSelection(document, annotation, { includeSinglePage = false } = {}) {
+    if (!document?.sourceMap?.length || document.sourceMap.length > MAX_SOURCE_MAP_PAGE_HINT_WORK
+        || typeof document.markdown !== 'string' || !annotation?.ranges?.length
+        || annotation.pdfTextParts?.length > 1) return null;
+    const { markdown, sourceMap, sourceHash } = document;
+    const { ranges, text } = annotation;
+    const range = { from: ranges[0].from, to: ranges.at(-1).to };
+    const fragments = resolveStitchedSourceRanges(sourceMap, range, markdown);
+    if (!fragments && includeSinglePage) {
+        const entry = findUniqueContainingSourceMapEntry(sourceMap, range, markdown.length);
+        if (!entry || entry.corrected) return null;
+        const location = entry.locations.length === 1
+            ? entry.locations[0]
+            : resolveSourceMapLocation(entry, range, markdown.length);
+        return location ? { sourceHash, parts: [{ ...location, text }] } : null;
+    }
+    if (!fragments) return null;
+    if (fragments.length > MAX_MARKDOWN_ANNOTATION_SEGMENTS
+        || new Set(fragments.map(part => part.pageIndex)).size > MAX_PDF_ANNOTATION_GROUP_MEMBERS) {
+        throw new Error('Too many PDF annotation fragments');
+    }
+    const parts = visibleMarkdownTextPartsForRanges(markdown, fragments);
+    if (parts.length !== fragments.length || parts.some(part => !part.trim())
+        || normalizeVisibleText(parts.join('')) !== normalizeVisibleText(text)) return null;
+    return {
+        sourceHash,
+        parts: fragments.map(({ pageIndex, bbox }, index) => ({ pageIndex, bbox, text: parts[index] })),
+    };
+}
+
 export function createPDFAnnotationTextParts(markdown, ranges, sourceMap, chromeRanges = []) {
     const visible = createVisibleMarkdownTextIndex(markdown, chromeRanges, { imageMath: true });
     return pdfAnnotationTextParts(markdown, ranges, sourceMap, visible);
@@ -1176,24 +1219,6 @@ export function createMarkdownAnnotationTextQuote(
         from: ranges[0].from,
         to: ranges.at(-1).to,
     }, visible);
-}
-
-function createTextQuoteFromVisibleIndex(range, visible) {
-    const visibleFrom = visible.visibleOffsetAt(range.from);
-    const visibleTo = visible.visibleOffsetAt(range.to);
-    const textQuote = normalizePDFAnnotationTextQuote({
-        prefix: trailingCodePoints(
-            visible.text,
-            MARKDOWN_ANNOTATION_CONTEXT_CODE_POINTS,
-            visibleFrom
-        ),
-        suffix: leadingCodePoints(
-            visible.text,
-            MARKDOWN_ANNOTATION_CONTEXT_CODE_POINTS,
-            visibleTo
-        ),
-    });
-    return textQuote;
 }
 
 function resolvedAnnotation(annotation, rangeOrRanges) {

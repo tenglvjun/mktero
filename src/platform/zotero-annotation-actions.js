@@ -1,15 +1,16 @@
 import { MAX_PDF_ANNOTATION_GROUP_MEMBERS } from '../core/pdf-annotation-groups.js';
 import {
+    foldPDFRadicals,
     isPDFTextAnnotationType,
     isZoteroAnnotationColor,
     MAX_PDF_ANNOTATION_TEXT_LENGTH,
     normalizePDFAnnotationTextQuote,
+    normalizePDFSearchText,
     PDF_ANNOTATION_UNAVAILABLE,
 } from '../core/pdf-annotation.js';
 import {
     createDehyphenatedPdfAnnotationTextIndex,
     createHyphenPreservingPdfAnnotationTextIndex,
-    normalizePdfAnnotationText,
 } from '../markdown/pdf-annotation-text.js';
 import { findTextOccurrences } from '../markdown/text-normalization.js';
 
@@ -25,6 +26,7 @@ const MAX_LOCATED_SEGMENTS = 10_000;
 
 export function createZoteroAnnotationActions(zotero, {
     locateText = null,
+    annotationGroups = null,
     cloneIntoReader = defaultCloneIntoReader,
     delay = defaultDelay,
     now = () => Date.now(),
@@ -37,6 +39,44 @@ export function createZoteroAnnotationActions(zotero, {
         now,
         searchTimeout,
     });
+
+    // Saving and quoting a selection must resolve exactly the same PDF positions.
+    async function locateDraft(itemID, draft, context, requireColor) {
+        const signal = context?.signal;
+        throwIfAborted(signal);
+        const normalized = normalizeTextDraft(draft, { requireColor });
+        const attachment = zotero.Items.get(itemID);
+        if (!attachment?.isPDFAttachment?.()) {
+            throw new Error('PDF attachment is unavailable');
+        }
+        const parts = [];
+        for (const query of draft.pdfTextParts || [normalized]) {
+            const result = await textLocator(itemID, query.text, {
+                reader: context?.reader || null,
+                pdfPageIndexHint: query.pdfPageIndexHint,
+                ...(query.pdfRegion ? { pdfRegion: query.pdfRegion } : {}),
+                textQuote: query.textQuote,
+                ...(draft.pdfPageSelection ? { pdfPageSelection: draft.pdfPageSelection } : {}),
+                ...(context?.pdfCaptionEvidence ? { pdfCaptionEvidence: context.pdfCaptionEvidence } : {}),
+                signal,
+            });
+            throwIfAborted(signal);
+            if (!result) return null;
+            const located = validateLocatedText(result);
+            const segments = located.segments || [located];
+            if (parts.length + segments.length > MAX_PDF_ANNOTATION_GROUP_MEMBERS) {
+                throw new Error('Too many PDF annotation fragments');
+            }
+            for (const segment of segments) {
+                if (parts.some(part => sameAnnotationPosition(part.position, segment.position))) {
+                    throw new Error('PDF annotation fragments resolve to the same position');
+                }
+                parts.push(segment);
+            }
+        }
+        return { attachment, parts, color: normalized.color, comment: normalized.comment };
+    }
+
     return {
         async openInPDF(itemID, annotationID) {
             const attachment = zotero.Items.get(itemID);
@@ -83,57 +123,20 @@ export function createZoteroAnnotationActions(zotero, {
             return zotero.Reader.open(itemID, { annotationID: key });
         },
         async createFromText(itemID, draft, context = null) {
-            const reader = context?.reader || null;
             const signal = context?.signal;
             throwIfAborted(signal);
             const { type = 'highlight' } = draft || {};
             if (!isPDFTextAnnotationType(type)) {
                 throw new Error('Unsupported PDF text annotation type');
             }
-            const {
-                text,
-                comment,
-                color,
-                pdfPageIndexHint,
-                pdfRegion,
-                textQuote,
-            } = normalizeTextDraft(draft, { requireColor: true });
+            const located = await locateDraft(itemID, draft, context, true);
+            if (!located) return { deferred: true };
+            const { attachment, parts, color, comment } = located;
             const ownedAnnotationIDs = new Set(
                 Array.isArray(draft?.ownedAnnotationIDs)
                     ? draft.ownedAnnotationIDs.map(String).filter(Boolean)
                     : []
             );
-            const attachment = zotero.Items.get(itemID);
-            if (!attachment?.isPDFAttachment?.()) {
-                throw new Error('PDF attachment is unavailable');
-            }
-            const queries = draft.pdfTextParts || [{ text, pdfPageIndexHint, pdfRegion, textQuote }];
-            const parts = [];
-            for (const query of queries) {
-                const locatedText = await textLocator(itemID, query.text, {
-                    reader,
-                    pdfPageIndexHint: query.pdfPageIndexHint,
-                    ...(query.pdfRegion ? { pdfRegion: query.pdfRegion } : {}),
-                    textQuote: query.textQuote,
-                    ...(context?.pdfCaptionEvidence
-                        ? { pdfCaptionEvidence: context.pdfCaptionEvidence }
-                        : {}),
-                    signal,
-                });
-                throwIfAborted(signal);
-                if (!locatedText) return { deferred: true };
-                const located = validateLocatedText(locatedText);
-                const segments = located.segments || [located];
-                if (draft.pdfTextParts && segments.some(segment => parts.some(previous => (
-                    sameAnnotationPosition(previous.position, segment.position)
-                )))) {
-                    throw new Error('PDF annotation fragments resolve to the same position');
-                }
-                parts.push(...segments);
-                if (draft.pdfTextParts && parts.length > MAX_PDF_ANNOTATION_GROUP_MEMBERS) {
-                    throw new Error('Too many PDF annotation fragments');
-                }
-            }
             const savedParts = [];
             const createdIDs = [];
             try {
@@ -153,7 +156,8 @@ export function createZoteroAnnotationActions(zotero, {
                         zotero,
                         attachment,
                         json,
-                        draft.pdfTextParts && parts.length > 1 ? ownedAnnotationIDs : null
+                        parts.length > 1 || ownedAnnotationIDs.size ? ownedAnnotationIDs : null,
+                        annotationGroups
                     );
                     throwIfAborted(signal);
                     if (existing) {
@@ -213,32 +217,8 @@ export function createZoteroAnnotationActions(zotero, {
         // { parts } with one entry per PDF page, or { deferred: true } when
         // the local PDF index cannot place it yet.
         async locateSelection(itemID, draft, context = null) {
-            const signal = context?.signal;
-            throwIfAborted(signal);
-            const {
-                text,
-                pdfPageIndexHint,
-                pdfRegion,
-                textQuote,
-            } = normalizeTextDraft(draft, { requireColor: false });
-            const attachment = zotero.Items.get(itemID);
-            if (!attachment?.isPDFAttachment?.()) {
-                throw new Error('PDF attachment is unavailable');
-            }
-            const locatedText = await textLocator(itemID, text, {
-                reader: context?.reader || null,
-                pdfPageIndexHint,
-                ...(pdfRegion ? { pdfRegion } : {}),
-                textQuote,
-                ...(context?.pdfCaptionEvidence
-                    ? { pdfCaptionEvidence: context.pdfCaptionEvidence }
-                    : {}),
-                signal,
-            });
-            throwIfAborted(signal);
-            if (!locatedText) return { deferred: true };
-            const located = validateLocatedText(locatedText);
-            return { parts: located.segments || [located] };
+            const located = await locateDraft(itemID, draft, context, false);
+            return located ? { parts: located.parts } : { deferred: true };
         },
         async changeColor(itemID, annotationID, color) {
             const normalizedColor = String(color || '').toLowerCase();
@@ -324,7 +304,8 @@ function normalizeTextDraft(draft, { requireColor }) {
     };
 }
 
-async function findMatchingAnnotation(zotero, attachment, draft, ownedIDs = null) {
+async function findMatchingAnnotation(zotero, attachment, draft, ownedIDs, annotationGroups) {
+    if (ownedIDs?.size === 0) return null;
     if (typeof attachment.getAnnotations !== 'function') return null;
     await zotero.Items.loadDataTypes?.([attachment], ['childItems']);
     const annotations = attachment.getAnnotations(false);
@@ -333,16 +314,19 @@ async function findMatchingAnnotation(zotero, attachment, draft, ownedIDs = null
         annotations,
         ['annotation', 'annotationDeferred']
     );
-    return annotations.find(annotation => (
-        annotation?.annotationType === draft.type
-        && (!ownedIDs || ownedIDs.has(String(annotation.key || '')))
-        && annotation.annotationText === draft.text
-        && annotation.isEditable?.() !== false
-        && sameAnnotationPosition(
-            annotation.annotationPosition,
-            draft.position
-        )
-    )) || null;
+    for (const annotation of annotations) {
+        if (annotation?.annotationType !== draft.type
+            || (ownedIDs && !ownedIDs.has(String(annotation.key || '')))
+            || annotation.annotationText !== draft.text
+            || annotation.isEditable?.() === false
+            || !sameAnnotationPosition(annotation.annotationPosition, draft.position)) continue;
+        // Skip earlier cross-page groups even if their first page is an
+        // exact match for a new, independent single-page highlight.
+        if (!ownedIDs && annotationGroups
+            && (await annotationGroups.membersOf(attachment.id, annotation.key)).length > 1) continue;
+        return annotation;
+    }
+    return null;
 }
 
 // A reused annotation the user made in Zotero keeps its note when the draft
@@ -748,7 +732,7 @@ function findNormalizedPDFSearchQuery(view, text, tracker = null) {
         if (tracker) tracker.status = 'unavailable';
         return { query: null, ambiguous: false, unavailable: true };
     }
-    const target = tracker?.target ?? normalizePdfAnnotationText(text);
+    const target = tracker?.target ?? normalizePDFSearchText(text);
     if (!target) {
         return { query: null, ambiguous: false, unavailable: false };
     }
@@ -824,7 +808,7 @@ function findNormalizedTextOnPDFPage(page, text, target) {
 }
 
 function findNormalizedTextInPDFPageIndex(page, text, target, index) {
-    const occurrences = findTextOccurrences(index.text, target, 2);
+    const occurrences = findTextOccurrences(foldPDFRadicals(index.text), target, 2);
     if (occurrences.truncated || occurrences.offsets.length > 1) {
         return { matched: false, query: null, ambiguous: true };
     }
@@ -844,7 +828,7 @@ function createNormalizedPDFSearchTracker(text) {
     // Zotero fills _pageContents sequentially. Preserve progress so polling a
     // slow or oversized document does not normalize earlier pages repeatedly.
     return {
-        target: normalizePdfAnnotationText(text),
+        target: normalizePDFSearchText(text),
         nextPageIndex: 0,
         totalTextLength: 0,
         query: null,

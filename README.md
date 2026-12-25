@@ -35,7 +35,7 @@ It reflows multi-column papers into a single column and links passages, equation
 
 - **Check a quote** by selecting it and choosing `View in PDF`. If the paper has cached Markdown, select text in the PDF and choose `Open in Markdown` to jump back.
 - **Preview figures, tables, and citations** by hovering over their references. Figure and table captions follow your reading settings. Mktero can rebuild figures from the local PDF as you read.
-- **Highlight, underline, and comment** in Markdown. When Mktero can locate the passage, it saves the mark as a Zotero PDF annotation. Unmatched marks stay local.
+- **Highlight, underline, and comment** in Markdown, including passages with inline formulas such as square roots and stacked subscripts and superscripts. When a chart interrupts a paragraph, Mktero can locate each mapped region separately. It saves a cross-page selection as one Zotero PDF annotation per page, grouped independently of earlier marks. You can also add the selection directly to a note with a source link for each page. If Mktero cannot locate the entire selection, the mark stays local for a retry.
 - **Collect excerpts from several papers** in one pinned Zotero research note. Each excerpt includes a citation and a link to its page.
 - **Read in two languages.** Translate a selection, a section, or the entire paper. You can also enable `Translate as I read`. Bilingual view aligns both captions under each figure and matches the font size and line spacing of paired table captions. Select translated text to see the original passage.
 - **Export corrected Markdown** with figures, save a Zotero snapshot, or export to EPUB, PDF with bookmarks, or Obsidian.

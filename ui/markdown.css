@@ -4632,6 +4632,14 @@ blockquote.mktero-note,
     text-underline-offset: 3px;
 }
 
+/* Gecko does not paint the surrounding text decoration through MathML. */
+.markdown-editor-host > .cm-editor .cm-mktero-math .cm-mktero-pdf-annotation--underline {
+    display: inline-block;
+    border-radius: 0;
+    text-decoration-line: none;
+    box-shadow: 0 2px 0 var(--mktero-annotation-color);
+}
+
 .markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation:focus-visible {
     outline: 2px solid color-mix(
         in srgb,

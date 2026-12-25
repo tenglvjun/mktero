@@ -13,6 +13,8 @@ const MIN_MATH_COMPACT_MATCH_LENGTH = 12;
 const MAX_MATH_COMPACT_CANDIDATES = 10_000;
 
 const EXTRA_COMMAND_SYMBOLS = new Map([
+    // KaTeX builds the radical as a layout element, outside its glyph table.
+    ['sqrt', '√'],
     ['mid', '|'],
     ['vert', '|'],
     ['lvert', '|'],
@@ -50,6 +52,7 @@ const COMMAND_SYMBOLS = new Map([
     ...EXTRA_COMMAND_SYMBOLS,
     ...OPERATOR_NAMES.map(name => [name, name]),
 ]);
+const SCRIPT_FONT_COMMAND = /^\\(?:mathcal|mathbb|mathbf|mathit|mathsf|mathtt|mathrm|text|textnormal)$/u;
 
 // Glyphs that print the same symbol under different code points.
 const CANONICAL_SYMBOLS = new Map([
@@ -119,12 +122,12 @@ const PDF_MATH_GLYPHS = /[\p{Script=Greek}\u{1D400}-\u{1D7FF}\u210E\u210F\u2113\
  * Index `text` as its math-compact key. `sourceRange(from, length)` maps a
  * range of the key back to the offsets of `text` it came from.
  */
-export function createMathCompactTextIndex(text, { pdfTextLayer = false } = {}) {
+export function createMathCompactTextIndex(text, { pdfTextLayer = false, keepParentheses = false } = {}) {
     const source = String(text ?? '');
     const characters = [];
     const offsets = [];
     const push = (value, from, to) => {
-        for (const character of compactCharacters(value)) {
+        for (const character of compactCharacters(value, keepParentheses)) {
             characters.push(character);
             offsets.push({ from, to });
         }
@@ -132,6 +135,12 @@ export function createMathCompactTextIndex(text, { pdfTextLayer = false } = {}) 
     const walk = (start, end) => {
         for (let index = start; index < end;) {
             const character = source[index];
+            // TeX uses a nonbreaking space between a value and its unit (20.3~fb).
+            if (character === '~' && !pdfTextLayer && /\d/u.test(source[index - 1])
+                && /[a-zA-Z]/u.test(source[index + 1] || '')) {
+                index++;
+                continue;
+            }
             // A base carrying both scripts prints its superscript first in the
             // PDF text layer ("T 𝑘\n𝑡" for T_{t}^{k}): TeX stacks the
             // superscript above the subscript. Read `_{t}^{k}` as `^{k}_{t}`.
@@ -237,6 +246,16 @@ function scriptArgumentEnd(source, index, end) {
     let start = index + 1;
     while (start < end && source[start] === ' ') start++;
     if (start >= end) return index + 1;
+    if (source[start] === '\\') {
+        const command = /^\\(?:[A-Za-z]+|.)/u.exec(source.slice(start, Math.min(end, start + 64)));
+        if (!command) return index + 1;
+        const commandEnd = start + command[0].length;
+        if (!SCRIPT_FONT_COMMAND.test(command[0])) return commandEnd;
+        // In p_\mathrm{T}^2 the entire font argument belongs to the subscript.
+        start = commandEnd;
+        while (start < end && source[start] === ' ') start++;
+        if (start >= end || source[start] !== '{') return commandEnd;
+    }
     if (source[start] === '{') {
         let depth = 0;
         for (let cursor = start; cursor < end; cursor++) {
@@ -249,22 +268,20 @@ function scriptArgumentEnd(source, index, end) {
         }
         return index + 1;
     }
-    if (source[start] === '\\') {
-        const command = /^\\(?:[A-Za-z]+|.)/u.exec(source.slice(start, Math.min(end, start + 64)));
-        return command ? start + command[0].length : index + 1;
-    }
     if (/[\s}]/u.test(source[start])) return index + 1;
     const codePoint = source.codePointAt(start);
     return start + (codePoint > 0xFFFF ? 2 : 1);
 }
 
-function compactCharacters(value) {
+function compactCharacters(value, keepParentheses) {
     const output = [];
     for (const raw of value.normalize('NFKC')) {
         if (DROPPED_GLYPHS.has(raw)) continue;
         const canonical = CANONICAL_SYMBOLS.get(raw) || raw;
         for (const character of canonical.toLowerCase()) {
-            if (KEPT_CHARACTER.test(character)) output.push(character);
+            if (KEPT_CHARACTER.test(character) || (keepParentheses && /[()]/u.test(character))) {
+                output.push(character);
+            }
         }
     }
     return output;

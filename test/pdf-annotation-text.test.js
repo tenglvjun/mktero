@@ -311,6 +311,16 @@ test('leaves escaped, malformed, and oversized LaTeX-like input unchanged', () =
     assert.equal(normalizePdfAnnotationText(source), source);
 });
 
+test('distinguishes powers from numeric affiliation marks throughout a long author list', () => {
+    const authors = 'Smith$^{1}$, Lin$^{2}$, ';
+    const powers = 'x$^{2}$, 10 $^{2}$, α $^{2}$, Ab$^{2}$, Ab $^{2}$';
+    const source = authors.repeat(512) + powers;
+    const index = createPdfAnnotationTextIndex(source);
+    assert.equal(index.text, 'Smith1, Lin2, '.repeat(512) + 'x$^{2}$, 10 $^{2}$, α $^{2}$, Ab$^{2}$, Ab 2');
+    const range = index.sourceRange(index.text.lastIndexOf('Lin2') + 3, 1);
+    assert.equal(source.slice(range.from, range.to), '$^{2}$');
+});
+
 test('normalizes bracketed MinerU superscript citations to PDF citation text', () => {
     const markdown = 'Sudden cardiac death $^{[1-4]}$ . Experimental evidence.';
     const pdf = 'Sudden cardiac death 1-4. Experimental evidence.';

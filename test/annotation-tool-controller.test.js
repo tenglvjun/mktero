@@ -79,6 +79,20 @@ for (const end of ['pointercancel', 'lostpointercapture', 'second-contact', 'blu
     });
 }
 
+test('cancels a continuous annotation if Zotero moves the reader during a drag', t => {
+    const { view, send, controller, commits } = setup(t);
+    send('pointerdown', 10);
+    send('pointermove', 70);
+    const previous = view.scrollDOM.getBoundingClientRect();
+    view.scrollDOM.getBoundingClientRect = () => ({ ...previous, top: 34 });
+    send('pointerup', 90);
+    assert.equal(controller.isActive(), false);
+    assert.deepEqual(commits, []);
+    send('pointerdown', 10);
+    send('pointerup', 90);
+    assert.equal(commits.length, 1);
+});
+
 test('coalesces previews and clears only the cancelled reader selection', t => {
     const { view, send, commits } = setup(t);
     const other = setup(t);

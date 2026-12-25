@@ -1980,6 +1980,40 @@ function waitForAnnotationPopupToClose(dom, document) {
     });
 }
 
+test('dismisses an ordinary drag if a banner moves the reader and accepts the next drag', () => {
+    const dom = new JSDOM('<!doctype html><div id="editor"></div>', { pretendToBeVisual: true });
+    const { document, PointerEvent, MouseEvent } = dom.window;
+    const editor = createInlineMarkdownEditor({
+        document, parent: document.querySelector('#editor'), initialMarkdown: 'The original passage.',
+    });
+    try {
+        const scroller = document.querySelector('.cm-scroller');
+        const line = document.querySelector('.cm-line');
+        let top = 0;
+        scroller.getBoundingClientRect = () => new dom.window.DOMRect(0, top, 600, 400);
+        const drag = () => {
+            const pointer = { bubbles: true, button: 0, isPrimary: true, pointerType: 'mouse' };
+            line.dispatchEvent(new PointerEvent('pointerdown', pointer));
+            const range = document.createRange();
+            range.selectNodeContents(line);
+            document.getSelection().removeAllRanges();
+            document.getSelection().addRange(range);
+            top = 34;
+            line.dispatchEvent(new PointerEvent('pointerup', pointer));
+            line.dispatchEvent(new MouseEvent('mouseup', pointer));
+        };
+        drag();
+        assert.equal(document.getSelection().isCollapsed, true);
+        assert.equal(document.querySelector('.mktero-markdown-selection-actions'), null);
+        drag();
+        assert.ok(document.querySelector('.mktero-markdown-selection-actions'));
+    }
+    finally {
+        editor.destroy();
+        dom.window.close();
+    }
+});
+
 test('forwards the popup destination through source-selection preparation', async () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', { pretendToBeVisual: true });
     const { document } = dom.window;

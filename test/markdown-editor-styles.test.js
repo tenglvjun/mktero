@@ -1348,6 +1348,11 @@ test('styles Zotero-colored PDF annotations and their action popup', () => {
         /text-decoration-color:\s*var\(--mktero-annotation-color\)/
     );
 
+    const formulaUnderline = ruleBody(
+        '.markdown-editor-host > .cm-editor .cm-mktero-math .cm-mktero-pdf-annotation--underline'
+    );
+    assert.match(formulaUnderline, /box-shadow:\s*0 2px 0 var\(--mktero-annotation-color\)/);
+
     const noteMarker = ruleBody(
         '.markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation-note'
     );
