@@ -9,6 +9,7 @@ import {
 import { createPDFCaptionExclusions } from './pdf-caption-evidence.js';
 import { textItemSpacingMetrics } from './pdf-text-geometry.js';
 import { createNormalizedTextIndex, findTextOccurrences } from '../markdown/text-normalization.js';
+import { equationTags } from '../markdown/math-source.js';
 import {
     createPDFPageBodyViews,
     createPDFPageReadingViews,
@@ -501,7 +502,7 @@ function locateInIndex(index, text, {
         located = findReadingOrderMatch(index.pages, target, quote);
     }
     if (!located) {
-        const regionLocated = locatePDFRegion(index, pdfRegion, selectedText);
+        const regionLocated = locatePDFRegion(index, pdfRegion, selectedText, measureText);
         if (regionLocated) return regionLocated;
         const excludedItems = pdfCaptionEvidence && target.length >= MIN_PAGE_BREAK_MATCH_LENGTH && target.length <= MAX_DIFF_MATCH_LENGTH
             ? createPDFCaptionExclusions(index.pages, selectedText, pdfCaptionEvidence, sourceHash) : null;
@@ -574,66 +575,205 @@ function restoreSelectedText(text, segments) {
 
 function locateMappedSelection(index, text, parts, textQuote, measureText) {
     const quote = normalizePDFAnnotationTextQuote(textQuote);
+    const hasDisplay = parts.some(part => part.displayMath);
     const segments = [];
-    let pageRanges = [];
+    let pageParts = [];
     for (const [ordinal, part] of parts.entries()) {
         const page = index.pages[part.pageIndex];
         if (!page || page.pageIndex !== part.pageIndex) throw notFoundError();
         const box = normalizedBBoxToPageRect(page, part.bbox);
         if (!box) throw notFoundError();
-        const region = mappedTextWindow(page, box, measureText);
-        const target = normalizePDFSearchText(part.text);
-        if (!region || !target) throw notFoundError();
         // Only the outer context belongs to this page. At the break the
         // next character in the PDF stream can belong to a footnote or chart.
         const context = quote && {
             prefix: ordinal === 0 ? quote.prefix : '',
             suffix: ordinal === parts.length - 1 ? quote.suffix : '',
         };
-        // A relation split at a page edge lacks one operand during normalization.
-        // Count both '= 5' and '=5' before deciding whether the hit is unique.
-        const found = (RELATION_AT_EDGE.test(target)
-            && findSpaceFoldedMatch([region], target, context, RELATION_SPACING))
-            || findHanSpacingMatch([region], target, context)
-            || findSmallCapsMatch([region], target, context)
-            || findCompleteTextMatch([region], target, context)
-            || (hasFormulaMarkup(part.text) && findVerifiedMathMatch([region], part.text, context));
-        if (!found?.sourceRange) throw notFoundError();
-        // A page break cannot be the user's choice to start midway through
-        // a number. An exact substring may still have dropped its sign.
-        if (ordinal > 0 && /^\d/u.test(target)
-            && /(?:[+−±-]\s*|\d[.,]?)$/u.test(region.rawText.slice(0, found.sourceRange.from))) {
-            throw notFoundError();
-        }
-        const range = {
-            from: region.offset + found.sourceRange.from,
-            to: region.offset + found.sourceRange.to,
-        };
-        const rects = locateSourceRanges(page, [range], measureText, box);
-        if (!rects.length) throw notFoundError();
+        const located = part.displayMath
+            ? { rects: mappedRegionRects(page, box, part.text, measureText) }
+            : locateMappedText(page, box, part.text, context, measureText, { ordinal, hasDisplay });
         const previous = segments.at(-1);
         if (previous?.position.pageIndex === page.pageIndex) {
-            if (pageRanges.some(other => other.from < range.to && range.from < other.to)) {
-                throw ambiguousError();
-            }
-            previous.position.rects.push(...rects);
+            if (pageParts.some(other => overlappingParts(other, located))) throw ambiguousError();
+            previous.position.rects.push(...located.rects);
             previous.text += part.text;
         }
         else {
-            pageRanges = [];
+            pageParts = [];
             segments.push({
                 text: part.text,
                 pageLabel: page.pageLabel,
-                sortIndex: createSortIndex(page, range.from, rects[0]),
-                position: { pageIndex: page.pageIndex, rects },
+                sortIndex: createSortIndex(page, located.range?.from ?? 0, located.rects[0]),
+                position: { pageIndex: page.pageIndex, rects: [...located.rects] },
             });
         }
-        pageRanges.push(range);
+        pageParts.push(located);
     }
     if (!segments.length) throw notFoundError();
     for (const segment of segments) segment.text = segment.text.trim();
-    if (segments.length === 1) return segments[0];
+    if (segments.length === 1) return { ...segments[0], text };
     return { ...segments[0], text, segments };
+}
+
+// A PDF stream can put a subscript after the next equation. Only prose
+// has a contiguous text range. For a display, compare the actual boxes
+// and allow adjacent rows to touch along their edges.
+function overlappingParts(first, second) {
+    if (first.range && second.range) {
+        return first.range.from < second.range.to && second.range.from < first.range.to;
+    }
+    return first.rects.some(left => second.rects.some(right => {
+        const width = Math.min(left[2], right[2]) - Math.max(left[0], right[0]);
+        const height = Math.min(left[3], right[3]) - Math.max(left[1], right[1]);
+        return width > Math.min(left[2] - left[0], right[2] - right[0]) / 2
+            && height > Math.min(left[3] - left[1], right[3] - right[1]) / 2;
+    }));
+}
+
+// The printed number may be at the opposite margin, outside the OCR box.
+function mappedRegionRects(page, box, text, measureText) {
+    const rects = [box];
+    if (!text.includes('\\tag')) return rects;
+    const tags = equationTags(text);
+    if (tags?.length !== 1 || !tags[0].closed || tags[0].starred) return rects;
+    const label = '(' + tags[0].inner.trim() + ')';
+    const labels = [];
+    for (const [index, item] of page.items.entries()) {
+        if (item.text.trim() !== label) continue;
+        const rect = textItemRangeToPDFRect(page, index, { from: 0, to: item.text.length }, measureText);
+        if (!rect) continue;
+        const center = (rect[1] + rect[3]) / 2;
+        if (center >= box[1] && center <= box[3]) labels.push(rect);
+    }
+    if (labels.length === 1 && !intersectsBox(labels[0], box)) rects.push(labels[0]);
+    return rects;
+}
+
+function locateMappedText(page, box, text, context, measureText, { ordinal, hasDisplay }) {
+    const region = mappedTextWindow(page, box, measureText);
+    const target = normalizePDFSearchText(text);
+    if (!region || !target) throw notFoundError();
+    // Count both '= 5' and '=5' when a page edge separates the operands.
+    const found = (RELATION_AT_EDGE.test(target)
+        && findSpaceFoldedMatch([region], target, context, RELATION_SPACING))
+        || findHanSpacingMatch([region], target, context)
+        || findSmallCapsMatch([region], target, context)
+        || findCompleteTextMatch([region], target, context)
+        || (hasFormulaMarkup(text) && findVerifiedMathMatch([region], text, context))
+        || (hasDisplay && findMappedMathProse(region, text, target, context));
+    if (!found?.sourceRange) throw notFoundError();
+    // A page break cannot be the user's choice to start midway through
+    // a number. An exact substring may still have dropped its sign.
+    if (ordinal > 0 && /^\d/u.test(target)
+        && /(?:[+−±-]\s*|\d[.,]?)$/u.test(region.rawText.slice(0, found.sourceRange.from))) {
+        throw notFoundError();
+    }
+    const range = {
+        from: region.offset + found.sourceRange.from,
+        to: region.offset + found.sourceRange.to,
+    };
+    const gaps = found.missingAfter && missingVariableRects(page, box, found.missingAfter, measureText);
+    const rects = locateSourceRanges(page, [range], measureText, box, gaps);
+    if (!rects.length) throw notFoundError();
+    return { range, rects };
+}
+
+// A subset font can expose a variable as a control code. Only substitute
+// an isolated glyph when there is a single possible symbol and encoding.
+function encodedVariable(region, target) {
+    if (!NONSPACE_CONTROL.test(region.rawText)) return null;
+    const symbols = new Set(target.match(/\p{Script=Greek}/gu));
+    if (symbols.size !== 1) return null;
+    const codes = new Set();
+    for (const item of region.items) {
+        if (item.sourceFrom < region.offset || item.sourceTo > region.offset + region.rawText.length) continue;
+        if (!NONSPACE_CONTROL.test(item.text)) continue;
+        if (item.text.length !== 1 || !item.width) return null;
+        codes.add(item.text);
+    }
+    return codes.size === 1 ? { code: [...codes][0], symbol: [...symbols][0] } : null;
+}
+
+// Require every surrounding word and value, even when the PDF splits a
+// ligature or omits a standalone variable between two text runs.
+function findMappedMathProse(region, text, target, context) {
+    if (target.length < MIN_PROSE_FRAGMENT_LENGTH) return null;
+    const variable = encodedVariable(region, target);
+    const splitLigature = /(?<=[\uFB00-\uFB06]) (?=\p{L})/gu;
+    const spaces = new Set(Array.from(region.rawText.matchAll(splitLigature), match => match.index));
+    if (!spaces.size && !variable && !/\p{Script=Greek}/u.test(target)) return null;
+    const joined = createNormalizedTextIndex(region.rawText, undefined, (character, index) => {
+        if (spaces.has(index)) return '';
+        return character === variable?.code ? variable.symbol : character;
+    });
+    if (spaces.size || variable) {
+        const page = {
+            rawText: joined.text,
+            normalizedText: createDehyphenatedPdfAnnotationTextIndex(joined.text).text,
+        };
+        const hit = findCompleteTextMatch([page], target, context)
+            || (variable && findVerifiedMathMatch([page], text.trim(), context));
+        if (hit) {
+            const { from, to } = hit.sourceRange;
+            return { sourceRange: joined.sourceRange(from, to - from) };
+        }
+    }
+    return findMissingVariableMatch(region, joined, target, context);
+}
+
+function findMissingVariableMatch(region, joined, target, context) {
+    const missing = /(?<=\p{L}) \p{Script=Greek}(?= \p{L}|$)/gu;
+    const prose = target.replace(missing, '');
+    if (prose === target || prose.length < MIN_PROSE_FRAGMENT_LENGTH) return null;
+    // When the drag ends on the missing glyph, verify the next word but
+    // leave it outside the range that Zotero will mark.
+    const endsOnSymbol = / \p{Script=Greek}$/u.test(target);
+    const nextWord = endsOnSymbol && normalizePDFSearchText(context?.suffix).match(/^\p{L}+/u)?.[0];
+    if (endsOnSymbol && !nextWord) return null;
+    const key = nextWord ? prose + ' ' + nextWord : prose;
+    for (const strategy of basicTextMatchStrategies()) {
+        const normalized = strategy.createSourceIndex(joined.text);
+        const match = findUniqueIndexMatch([region], key, () => normalized.text, context);
+        if (!match) continue;
+        const rawRange = (start, length) => {
+            const { from, to } = normalized.sourceRange(match.normalizedFrom + start, length);
+            return joined.sourceRange(from, to - from);
+        };
+        const missingAfter = new Set();
+        let removed = 0;
+        for (const symbol of target.matchAll(missing)) {
+            const preceding = symbol.index - removed - 1;
+            missingAfter.add(region.offset + rawRange(preceding, 1).to);
+            removed += symbol[0].length;
+        }
+        return { sourceRange: rawRange(0, prose.length), missingAfter };
+    }
+    return null;
+}
+
+// A missing variable must occupy a real gap between PDF runs, either on
+// the same baseline or just inside the left edge of the following line.
+function missingVariableRects(page, box, missingAfter, measureText) {
+    const gaps = new Map();
+    let previous;
+    for (const [index, item] of page.items.entries()) {
+        if (!item.text.trim()) continue;
+        if (previous && missingAfter.has(previous.sourceTo)) {
+            const metrics = textItemSpacingMetrics(previous, item);
+            const next = textItemRangeToPDFRect(page, index, { from: 0, to: item.text.length }, measureText);
+            if (!metrics || item.direction !== 'ltr' || !next || !intersectsBox(next, box)) throw notFoundError();
+            const height = metrics.fontHeight;
+            const lineBreak = metrics.rise < -0.7 * height && metrics.rise > -2 * height;
+            if (!lineBreak && metrics.across > 0.15 * height) throw notFoundError();
+            const width = lineBreak ? next[0] - box[0] : metrics.gap;
+            if (width < 0.55 * height || width > 1.8 * height) throw notFoundError();
+            const left = next[0] - Math.min(width, 0.85 * height);
+            gaps.set(index, [left, next[1], next[0] - 0.15 * height, next[3]]);
+        }
+        previous = item;
+    }
+    if (gaps.size !== missingAfter.size) throw notFoundError();
+    return gaps;
 }
 
 // The compact formula key discards punctuation, including decimal points,
@@ -1037,7 +1177,7 @@ function findMathCompactCrossPageMatch(pages, selectedText) {
 // Display equations rarely survive the PDF text layer intact, so when every
 // text strategy fails, fall back to the OCR region recorded for the block the
 // selection covers.
-function locatePDFRegion(index, region, text) {
+function locatePDFRegion(index, region, text, measureText) {
     if (!region
         || !Number.isSafeInteger(region.pageIndex)
         || region.pageIndex < 0
@@ -1056,7 +1196,7 @@ function locatePDFRegion(index, region, text) {
         sortIndex: createSortIndex(page, 0, rect),
         position: {
             pageIndex: page.pageIndex,
-            rects: [rect],
+            rects: mappedRegionRects(page, rect, text, measureText),
         },
     };
 }
@@ -2408,10 +2548,12 @@ function locateSourceRange(page, sourceRange, measureText) {
     return locateSourceRanges(page, [sourceRange], measureText);
 }
 
-function locateSourceRanges(page, sourceRanges, measureText, box = null) {
+function locateSourceRanges(page, sourceRanges, measureText, box = null, gaps = null) {
     const rects = [];
     let firstRange = 0;
     for (const [itemIndex, item] of page.items.entries()) {
+        const gap = gaps?.get(itemIndex);
+        if (gap) rects.push(gap);
         while (firstRange < sourceRanges.length
             && sourceRanges[firstRange].to <= item.sourceFrom) {
             firstRange++;

@@ -1,4 +1,4 @@
-import { createVisibleMarkdownTextIndex } from '../markdown/markdown-visible-text.js';
+import { createVisibleMarkdownTextIndex, typesetFormulasInRange } from '../markdown/markdown-visible-text.js';
 import { DISPLAY_MATH_BLOCK, markdownWithDisplayMath } from '../markdown/markdown-math-blocks.js';
 import {
     createNormalizedTextIndex,
@@ -386,33 +386,57 @@ export function resolvePDFPageIndexHint(
     return nearestPages.length === 1 ? nearestPages[0] : null;
 }
 
-// A stitched paragraph can have several fragments on one page. Only the
-// whitespace inserted between fragments may be absent from the source map.
+// A joined paragraph and a passage crossing a display equation both need
+// separate PDF regions. Only whitespace may be missing between fragments.
 export function resolveStitchedSourceRanges(sourceMap, range, markdown) {
     const entries = overlappingSourceMapEntries(sourceMap, range, markdown.length);
     const [entry] = entries;
-    if (entries.length !== 1 || entry.type !== 'text' || entry.corrected
-        || !entry.locationRanges || entry.markdownFrom > range.from
-        || entry.markdownTo < range.to) return null;
+    if (!entry) return null;
+    const single = entries.length === 1;
+    if (single) {
+        if (entry.type !== 'text' || !entry.locationRanges
+            || entry.markdownFrom > range.from || entry.markdownTo < range.to) return null;
+    }
+    else if (!entries.some(isEquationEntry)) return null;
 
+    const displays = single ? null : new Map(typesetFormulasInRange(markdown, range)
+        .filter(formula => formula.display)
+        .map(formula => [formula.from, formula.to]));
     const fragments = [];
     let cursor = range.from;
-    for (const fragment of entry.locationRanges) {
-        const from = Math.max(range.from, fragment.markdownFrom);
-        const to = Math.min(range.to, fragment.markdownTo);
-        if (from >= to) continue;
-        if (from < cursor || markdown.slice(cursor, from).trim()) return null;
-        const { pageIndex, bbox } = fragment.location;
-        if (!entry.locations.some(location => sameLocation(location, fragment.location))) return null;
-        if (fragments.length && pageIndex < fragments.at(-1).pageIndex) return null;
-        // A figure or another column can sit between two fragments on one page.
-        fragments.push({ from, to, pageIndex, bbox: [...bbox] });
-        cursor = to;
+    for (const block of entries) {
+        const displayMath = isEquationEntry(block);
+        if (block.corrected || (block.type !== 'text' && !displayMath)) return null;
+        // An OCR box can only stand for a whole typeset display, never a
+        // partial formula, an image description or an edited expression.
+        if (displayMath && (displays.get(block.markdownFrom) !== block.markdownTo || block.locationRanges)) {
+            return null;
+        }
+        if (!block.locationRanges && block.locations.length !== 1) return null;
+        const pieces = block.locationRanges ?? [{ ...block, location: block.locations[0] }];
+        for (const piece of pieces) {
+            const from = Math.max(range.from, piece.markdownFrom);
+            const to = Math.min(range.to, piece.markdownTo);
+            if (from >= to) continue;
+            if (from < cursor || markdown.slice(cursor, from).trim()) return null;
+            const { pageIndex, bbox } = piece.location;
+            if (!block.locations.some(location => sameLocation(location, piece.location))) return null;
+            if (fragments.length && pageIndex < fragments.at(-1).pageIndex) return null;
+            const fragment = { from, to, pageIndex, bbox: [...bbox] };
+            if (displayMath) fragment.displayMath = true;
+            fragments.push(fragment);
+            cursor = to;
+        }
     }
     if (!fragments.length || markdown.slice(cursor, range.to).trim()) return null;
+    if (!single) return fragments;
     // A single word may also occur in another panel on the same page.
     const locations = fragments.length === 1 ? entry.locations : fragments;
     return locations.some(part => !sameLocation(part, fragments[0])) ? fragments : null;
+}
+
+function isEquationEntry(entry) {
+    return entry.type === 'equation' || entry.type === 'interline_equation';
 }
 
 // A selection that fully contains exactly one mapped block identifies that

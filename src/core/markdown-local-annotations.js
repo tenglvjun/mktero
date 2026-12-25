@@ -1159,11 +1159,19 @@ export function mappedPageSelection(document, annotation, { includeSinglePage = 
         throw new Error('Too many PDF annotation fragments');
     }
     const parts = visibleMarkdownTextPartsForRanges(markdown, fragments);
-    if (parts.length !== fragments.length || parts.some(part => !part.trim())
-        || normalizeVisibleText(parts.join('')) !== normalizeVisibleText(text)) return null;
+    if (parts.length !== fragments.length || parts.some(part => !part.trim())) return null;
+    // A display selected with prose keeps its delimiters. Reading each
+    // fragment alone strips them, which would change this selection on retry.
+    for (const [index, fragment] of fragments.entries()) {
+        if (fragment.displayMath) {
+            const start = fragments[index - 1]?.to ?? fragment.from;
+            parts[index] = markdown.slice(start, fragment.to);
+        }
+    }
+    if (normalizeVisibleText(parts.join('')) !== normalizeVisibleText(text)) return null;
     return {
         sourceHash,
-        parts: fragments.map(({ pageIndex, bbox }, index) => ({ pageIndex, bbox, text: parts[index] })),
+        parts: fragments.map(({ from, to, ...location }, index) => ({ ...location, text: parts[index] })),
     };
 }
 

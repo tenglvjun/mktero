@@ -29,6 +29,7 @@ import {
     mappedPageSelection,
 } from '../src/core/markdown-local-annotations.js';
 import { MarkdownAnnotationOverlay } from '../src/core/markdown-annotation-overlay.js';
+import { visibleMarkdownTextForRanges } from '../src/markdown/markdown-visible-text.js';
 import {
     PDFTextIndexCache,
 } from '../src/cache/pdf-text-index-cache.js';
@@ -3383,6 +3384,167 @@ test('does not split-match halves that appear on the same page', async () => {
     assert.equal(located.segments, undefined);
     assert.equal(located.position.pageIndex, 0);
     locator.dispose();
+});
+
+test('locates a partial paragraph, a numbered display and prose with missing inline glyphs as one mark', async t => {
+    const before = 'The second factor enters the following model';
+    const display = '$$\nQ_t = R_t^{1 - \\beta},\\tag{7}\n$$';
+    const after = 'where the parameter $\\beta$ reflects the long-run share. We treat $\\beta$ as a constant.';
+    const markdown = [before, display, after].join('\n\n');
+    const equationFrom = markdown.indexOf('$$');
+    const equationTo = equationFrom + display.length;
+    const sourceMap = [
+        { type: 'text', markdownFrom: 0, markdownTo: before.length,
+            locations: [{ pageIndex: 0, bbox: [100, 94, 920, 134] }] },
+        { type: 'equation', markdownFrom: equationFrom, markdownTo: equationTo,
+            locations: [{ pageIndex: 0, bbox: [400, 166, 600, 200] }] },
+        { type: 'text', markdownFrom: equationTo + 2, markdownTo: markdown.length,
+            locations: [{ pageIndex: 0, bbox: [100, 231, 920, 315] }] },
+    ];
+    const document = { markdown, sourceMap, sourceHash: 'b'.repeat(64) };
+    const locator = await createSyntheticLocator([[
+        createTextItem(before, { y: 700, hasEOL: true }),
+        createTextItem('(7)', { y: 646 }),
+        createTextItem('Qt = Rt', { x: 250, y: 646, hasEOL: true }),
+        createTextItem('1 ,', { x: 325, y: 652, hasEOL: true }),
+        createTextItem('where the parameter', { y: 600, width: 115 }),
+        createTextItem('reﬂ ects the long- run share. We treat', { x: 199, y: 600, width: 230, hasEOL: true }),
+        createTextItem('as a constant.', { x: 82, y: 580 }),
+    ]]);
+    t.after(() => locator.dispose());
+    const actions = createZoteroAnnotationActions({
+        Items: { get: () => ({ isPDFAttachment: () => true }) },
+    }, { locateText: (...args) => locator.locate(...args) });
+    const from = before.indexOf('ond');
+    const firstSymbolEnd = markdown.indexOf('$ reflects') + 1;
+    const secondSymbolEnd = markdown.indexOf('$ as a') + 1;
+    for (const range of [
+        { from, to: markdown.length }, { from, to: equationTo },
+        { from: equationFrom, to: markdown.length }, { from, to: markdown.indexOf('parameter') + 4 },
+        { from, to: firstSymbolEnd }, { from, to: secondSymbolEnd },
+    ]) {
+        const text = visibleMarkdownTextForRanges(markdown, [range]);
+        const draft = { type: 'underline', text, ranges: [range],
+            textQuote: createMarkdownAnnotationTextQuote(markdown, range) };
+        const pdfPageSelection = mappedPageSelection(document, draft);
+        const { parts } = await actions.locateSelection(42, { ...draft, pdfPageSelection });
+        assert.equal(parts.length, 1);
+        assert.equal(parts[0].text, text);
+        const { pageIndex, rects } = parts[0].position;
+        assert.equal(pageIndex, 0);
+        const first = range.from < equationFrom ? 1 : 0;
+        if (first) assertRectCloseTo(rects[0], [72 + from * 10, 697.6, 72 + before.length * 10, 709.6]);
+        assertRectCloseTo(rects[first], [244.8, 633.6, 367.2, 660.528]);
+        assertRectCloseTo(rects[first + 1], [72, 643.6, 102, 655.6]);
+        if (range.to === equationTo) assert.equal(rects.length, first + 2);
+        else assert.ok(rects.at(-1)[3] < 611);
+        if (range.to === firstSymbolEnd) {
+            assert.ok(rects.at(-1)[2] > 193 && rects.at(-1)[2] <= 199);
+        }
+        if (range.to === secondSymbolEnd) {
+            assert.ok(rects.at(-1)[0] <= 73 && rects.at(-1)[2] <= 82);
+            assert.ok(rects.at(-1)[1] < 580);
+        }
+        if (range.to === markdown.length) {
+            assert.equal(rects.length, first + 4);
+            assert.ok(rects.at(-1)[0] <= 73);
+            assert.equal(rects.at(-1)[2], 222);
+        }
+        const overlay = new MarkdownAnnotationOverlay({ extractor: {
+            extract: async () => [{ id: 'PAPER', pageIndex, type: 'underline', text: parts[0].text }],
+        } });
+        const result = await overlay.resolve(42, markdown, document);
+        assert.equal(result.matched.length, 1);
+        const expectedTo = range.to === equationTo ? equationTo + 1 : range.to;
+        assert.deepEqual(result.matched[0].ranges[0], { from: range.from, to: expectedTo });
+    }
+    const standalone = await locator.locate(42, display.slice(3, -3), { pdfRegion: sourceMap[1].locations[0] });
+    assert.equal(standalone.position.rects.length, 2);
+    assertRectCloseTo(standalone.position.rects[1], [72, 643.6, 102, 655.6]);
+});
+
+test('keeps adjacent displays separate across PDF stream reordering and a page break', async t => {
+    const first = '$$\na_t = b_t\n$$';
+    const second = '$$\nb_t = c_t\n$$';
+    const prose = 'The fixed value of $\\gamma$ is unchanged.';
+    const markdown = [first, second, prose].join('\n\n');
+    const sourceMap = [first, second, prose].map((block, index) => ({
+        type: index === 2 ? 'text' : 'equation',
+        markdownFrom: markdown.indexOf(block),
+        markdownTo: markdown.indexOf(block) + block.length,
+        locations: [{ pageIndex: index === 2 ? 1 : 0, bbox: [100, 90 + index * 30, 800, 119 + index * 30] }],
+    }));
+    const ranges = [{ from: 0, to: markdown.length }];
+    const text = visibleMarkdownTextForRanges(markdown, ranges);
+    const locator = await createSyntheticLocator([[
+        createTextItem('a = b', { y: 707, hasEOL: true }),
+        createTextItem('b = c', { y: 685, hasEOL: true }),
+        createTextItem('t', { x: 120, y: 700 }),
+    ], [
+        createTextItem('The ﬁ xed value of', { y: 663, width: 120 }),
+        createTextItem('\x04', { x: 195, y: 663, width: 6 }),
+        createTextItem('is unchanged.', { x: 205, y: 663 }),
+    ]]);
+    t.after(() => locator.dispose());
+    const locate = () => locator.locate(42, text, {
+        pdfPageSelection: mappedPageSelection({ markdown, sourceMap }, { text, ranges }),
+    });
+    const { segments } = await locate();
+    assert.deepEqual(segments.map(part => part.text), [first + '\n\n' + second, prose.replaceAll('$', '')]);
+    assert.deepEqual(segments.map(part => part.position.rects.length), [2, 3]);
+    assertRectCloseTo(segments[1].position.rects[1], [195, 660.6, 201, 672.6]);
+    sourceMap[1].locations = sourceMap[0].locations;
+    await assert.rejects(locate(), { code: 'MKTERO_PDF_TEXT_AMBIGUOUS' });
+});
+
+test('only a fully mapped display can stand in for its glyphs, and every adjacent word must match', async t => {
+    const display = '$$\nQ_t = R_t^{1 - \\beta}\n$$';
+    const after = 'This value of $\\beta$ reflects the entire difference between 3.5 and 5.';
+    const markdown = display + '\n\n' + after;
+    const equation = { type: 'equation', markdownFrom: 0, markdownTo: display.length,
+        locations: [{ pageIndex: 0, bbox: [240, 70, 600, 140] }] };
+    const paragraph = { type: 'text', markdownFrom: display.length + 2, markdownTo: markdown.length,
+        locations: [{ pageIndex: 0, bbox: [80, 210, 950, 315] }] };
+    const ranges = [{ from: 0, to: markdown.length }];
+    const text = visibleMarkdownTextForRanges(markdown, ranges);
+    const mapped = (sourceMap, selected = { text, ranges }) => mappedPageSelection({
+        markdown, sourceMap, sourceHash: 'b'.repeat(64),
+    }, selected);
+    const pdfPageSelection = mapped([equation, paragraph]);
+    assert.ok(pdfPageSelection);
+    assert.equal(mapped([{ ...equation, corrected: true }, paragraph]), null);
+    assert.equal(mapped([{ ...equation, locations: [...equation.locations, ...paragraph.locations] }, paragraph]), null);
+    assert.equal(mapped([equation, { ...paragraph, markdownFrom: paragraph.markdownFrom + 2 }]), null);
+    assert.equal(mapped([equation, paragraph], { text: text.replace('3.5', '35'), ranges }), null);
+    const partial = [{ from: 3, to: markdown.length }];
+    assert.equal(mapped([equation, paragraph], {
+        text: visibleMarkdownTextForRanges(markdown, partial), ranges: partial,
+    }), null);
+    const actual = 'This value of reflects the entire difference between 3.5 and 5.';
+    for (const tail of [actual, actual.replace('3.5', '35'), actual.replace('entire', 'other'),
+        actual.replace('of reflects', 'of α reflects'), actual.slice(0, -5), '']) {
+        const locator = await createSyntheticLocator([[
+            createTextItem('Qt = Rt', { x: 180, y: 700, hasEOL: true }),
+            createTextItem(tail, { width: 405, y: 580 }),
+        ]]);
+        t.after(() => locator.dispose());
+        await assert.rejects(locator.locate(42, text, { pdfPageSelection }), { code: 'MKTERO_PDF_TEXT_NOT_FOUND' });
+    }
+});
+
+test('only adds a separate equation number if it uniquely identifies the same row', async t => {
+    const locator = await createSyntheticLocator([[
+        createTextItem('(8)', { y: 705 }),
+        createTextItem('(8)', { x: 520, y: 705 }),
+        createTextItem('(9)', { y: 652 }),
+    ]]);
+    t.after(() => locator.dispose());
+    const pdfRegion = { pageIndex: 0, bbox: [250, 85, 750, 130] };
+    for (const tag of ['\\tag{8}', '\\tag{9}', '\\tag*{8}']) {
+        const { position } = await locator.locate(42, 'Q_t = R_t^{1 - \\beta}' + tag, { pdfRegion });
+        assert.equal(position.rects.length, 1);
+        assertRectCloseTo(position.rects[0], [153, 689.04, 459, 724.68]);
+    }
 });
 
 test('uses the mapped OCR region when a display formula is missing', async () => {
