@@ -1,7 +1,9 @@
 import {
+    createAlignmentPlan,
     PROTECTED_PLACEHOLDER_PATTERN,
     protectedContentChangedError,
 } from '../markdown/translation-alignment.js';
+import { createMarkdownTranslationBatches } from '../markdown/markdown-translation-blocks.js';
 
 function selectMarkerPrefix(source) {
     const reserved = new Set();
@@ -45,4 +47,47 @@ export function createMarkerCodec(source) {
             return restored;
         },
     };
+}
+
+function blockRows(block, plan, codec, id, continuesFrom) {
+    if (plan) {
+        return plan.units.map((unit, index) => ({
+            id: `${id}.s${index + 1}`,
+            text: codec.encode(unit.sourceMarkdown),
+        }));
+    }
+    const row = { id, text: codec.encode(block.requestMarkdown) };
+    if (continuesFrom) row.continuesFrom = continuesFrom;
+    return [row];
+}
+
+export function buildTranslationBatch(translatableBlocks, plans, codec) {
+    const ids = new Map(translatableBlocks.map((block, index) => [block.id, `b${index + 1}`]));
+    const rows = translatableBlocks.map((block, index) => blockRows(
+        block, plans[index], codec, ids.get(block.id), ids.get(block.continuesFrom)
+    ));
+    return {
+        translatableBlocks,
+        plans,
+        rows,
+        codec,
+        requestPayload: JSON.stringify(rows.flat()),
+    };
+}
+
+export function createUnitTranslationBatches(section, codec) {
+    // Size the encoded rows with a two-digit ID before the batch boundaries are known.
+    const weighted = section.blocks.map(block => {
+        if (!block.translatable) return { ...block, requestMarkdown: '' };
+        const plan = createAlignmentPlan(block);
+        const rows = blockRows(block, plan, codec, 'b99', block.continuesFrom && 'b99');
+        return { ...block, block, plan, requestMarkdown: JSON.stringify(rows) };
+    });
+    return createMarkdownTranslationBatches({ blocks: weighted }).map(({ translatableBlocks }) => (
+        buildTranslationBatch(
+            translatableBlocks.map(item => item.block),
+            translatableBlocks.map(item => item.plan),
+            codec
+        )
+    ));
 }
