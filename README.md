@@ -43,7 +43,7 @@ It reflows multi-column papers into a single column and links passages, equation
 ## Privacy
 
 - **Hosted cache checks** use only the PDF's SHA-256, byte size, and content type. The check costs no conversion quota. Mktero stores the PDF identifier and parser choice with your account. Hosted result ZIPs expire after 14 idle days by default.
-- **AI translation** sends selected text or protected Markdown with sentence IDs to your provider. `Translate as I read` is off by default in each tab. Enabling it can send visible and nearby passages. Your provider may charge for requests.
+- **AI translation** sends selected text or protected Markdown with block and sentence IDs to your provider. `Translate as I read` is off by default in each tab. Enabling it can send visible and nearby passages. After a rule update, you must request a new full-document translation to replace an outdated result. Your provider may charge for these requests.
 - Mktero stores credentials, raw MinerU results, cached Markdown and figures, corrections, translations, reading positions, and pending annotations **unencrypted in your Zotero profile**. Zotero handles sync for notes, PDF annotations, and optional full-document translation attachments.
 - Mktero reports the **extension version** at sign-in, token refresh, and during background heartbeats. It sends daily reading totals only while the hosted converter is selected. These counts exclude paper identifiers and content.
 

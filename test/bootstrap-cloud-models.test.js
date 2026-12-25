@@ -822,9 +822,8 @@ test('a failed switch to a corrected candidate restores the translated view and 
         getSettings: () => getAISettings(globalThis.Zotero),
         aiGateway: {
             generateText: async ({ messages }) => ({
-                text: JSON.stringify(JSON.parse(messages.at(-1).content).map(({ id, units }) => ({
-                    id,
-                    units: units.map(unit => ({ id: unit.id, translatedMarkdown: 'Translation A' })),
+                text: JSON.stringify(JSON.parse(messages.at(-1).content).map(({ id }) => ({
+                    id, text: 'Translation A',
                 }))),
             }),
         },
