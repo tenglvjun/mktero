@@ -1,5 +1,5 @@
 // Serialized into the driver XPI. It uses Zotero and DOM APIs, not Mktero source modules.
-export async function runSmoke(config) {
+export async function runSmoke(config, sendMouseEvent) {
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const stage = value => IOUtils.writeUTF8(config.stagePath, value, { tmpPath: config.stagePath + '.tmp' });
     Services.io.offline = true;
@@ -136,18 +136,18 @@ export async function runSmoke(config) {
             };
             const start = point(0, false);
             const end = point(text.length - 1, true);
-            win.windowUtils.sendMouseEvent('mousedown', start.x, start.y, 0, 1, 0);
+            sendMouseEvent(win, 'mousedown', start.x, start.y);
             try {
                 for (const length of [Math.ceil(text.length / 2), text.length]) {
                     const next = point(length - 1, true);
-                    win.windowUtils.sendMouseEvent('mousemove', next.x, next.y, 0, 0, 0);
+                    sendMouseEvent(win, 'mousemove', next.x, next.y);
                     await wait(() => selection().toString() === text.slice(0, length), 'native drag to select translated text');
                     await new Promise(resolve => win.setTimeout(resolve, 250));
                     check(!root.querySelector('.mktero-annotation-popup'), 'Selection popup opened before releasing the mouse');
                 }
             }
             finally {
-                win.windowUtils.sendMouseEvent('mouseup', end.x, end.y, 0, 1, 0);
+                sendMouseEvent(win, 'mouseup', end.x, end.y);
             }
             check(selection().toString() === text, 'Final selection differs from the dragged excerpt');
         }
@@ -159,8 +159,8 @@ export async function runSmoke(config) {
             check(!button.disabled && button.contains(root.elementFromPoint(x, y)), 'Button is obscured or disabled');
             let clicks = 0;
             button.addEventListener('click', () => clicks++, { once: true });
-            win.windowUtils.sendMouseEvent('mousedown', x, y, 0, 1, 0);
-            win.windowUtils.sendMouseEvent('mouseup', x, y, 0, 1, 0);
+            sendMouseEvent(win, 'mousedown', x, y);
+            sendMouseEvent(win, 'mouseup', x, y);
             check(clicks === 1, 'The Gecko mouse gesture missed the button');
         }
 

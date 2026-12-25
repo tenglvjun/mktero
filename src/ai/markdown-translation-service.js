@@ -901,6 +901,10 @@ function translationMessages(batch, targetLanguage, retry = false) {
         `Copy each ${batch.codec.prefix}<digits>Z marker exactly once, in order, in the same text.`,
         'Preserve Markdown structure, links, LaTeX, citations, personal names, numbers, units, URLs, email and identifiers.',
     ];
+    if (batch.rows.length === 1 && batch.rows[0].length === 1) {
+        const example = JSON.stringify([{ id: batch.rows[0][0].id, text: '...' }]);
+        rules.push(`Return an array even for one item. Start with [{ and end with }]. Example: ${example}.`);
+    }
     if (retry) rules.push('Check ids, nonempty text, structure and markers before returning.');
     return [{ role: 'system', content: rules.join('\n') }, { role: 'user', content: batch.requestPayload }];
 }

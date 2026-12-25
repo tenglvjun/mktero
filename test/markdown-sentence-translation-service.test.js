@@ -330,6 +330,21 @@ test('v9 sends title case and keeps a caption label in its sentence', async () =
     assert.ok(result.translatedMarkdown.includes('Fig. 1. ' + target));
 });
 
+test('v9 requires an array of id and text objects even for one title', async () => {
+    const title = 'Relative Growth in Expenditures and Math Scores, United States, 1978–2015';
+    const target = '1978–2015 年美国教育支出与数学成绩的相对增长';
+    const { service, calls, prompts } = fixture({ generate([{ id }], attempt) {
+        if (attempt === 1) return [id, target];
+        if (attempt === 2) return { id, text: target };
+        return [{ id, text: target }];
+    } });
+    const result = await service.translateDocument({ markdown: '## ' + title, documentKey });
+    assert.equal(calls.length, 3);
+    for (const prompt of prompts) assert.ok(prompt.includes('[{"id":"b1.s1","text":"..."}]'));
+    assert.equal(result.completedBlocks, 1);
+    assert.equal(result.translatedMarkdown, '## ' + target);
+});
+
 test('v9 repairs a misplaced marker within the affected block', async () => {
     const markdown = 'Compare $x$. Measure latency.\n\nKeep the control.';
     const { service, calls } = fixture({ generate: rows => rows.map(({ id, text }) => {
@@ -414,6 +429,7 @@ test('v9 keeps a document-wide marker prefix across batches, retries and plain f
     assert.equal(result.partial, false);
     assert.equal(calls.length, 5);
     assert.ok(prompts.slice(0, 4).every(prompt => prompt.includes('MKX1X<digits>Z')));
+    assert.ok(prompts[2].includes('[{"id":"b1","text":"..."}]'));
     assert.deepEqual(calls[2], [{ id: 'b1', text: '> Compare MKX1X0Z and MK0Z.' }]);
     assert.deepEqual(calls[3], calls[2]);
     assert.deepEqual(calls[4], [
@@ -437,7 +453,7 @@ test('revision retains alignment only on a uniquely relocatable, unchanged block
 });
 
 test('continued equation paragraphs share wire context but do not claim sentence alignment', async () => {
-    const { service, calls } = fixture();
+    const { service, calls, prompts } = fixture();
     const source = 'The response is given by\n\n$$x$$\n\nwhere latency matters.';
     const result = await service.translateDocument({ documentKey, markdown: source });
     assert.equal(calls.length, 1);
@@ -445,6 +461,7 @@ test('continued equation paragraphs share wire context but do not claim sentence
         { id: 'b1', text: 'The response is given by' },
         { id: 'b2', text: 'where latency matters.', continuesFrom: 'b1' },
     ]);
+    assert.doesNotMatch(prompts[0], /\[\{"id":/u);
     assert.ok(result.blocks.every(block => !block.alignment));
 });
 

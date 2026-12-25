@@ -6,7 +6,9 @@ import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { strToU8, strFromU8, unzipSync, zipSync } from 'fflate';
+import { testGraphicsPrefs } from './research-note-zotero/isolation.mjs';
 import { runSmoke } from './sentence-reading-zotero/smoke.mjs';
+import { sendMouseEvent } from './sidebar-zotero/smoke.mjs';
 
 const app = '/Applications/Zotero.app';
 const sandbox = '/usr/bin/sandbox-exec';
@@ -76,7 +78,7 @@ try {
             function shutdown() {}
             function startup() {
                 const config = ${JSON.stringify(config)};
-                (${runSmoke.toString()})(config).then(
+                (${runSmoke.toString()})(config, ${sendMouseEvent.toString()}).then(
                     value => ({ ok: true, value }),
                     error => ({ ok: false, error: String(error), stack: error.stack })
                 ).then(result => IOUtils.writeUTF8(config.resultPath, JSON.stringify(result), {
@@ -88,11 +90,12 @@ try {
             'manifest.json': strToU8(JSON.stringify({
                 manifest_version: 2, name: 'Mktero Sentence Reading Smoke Driver', version: '1.0.0',
                 applications: { zotero: { id: helperID, update_url: 'https://sentence-reading.invalid/updates.json',
-                    strict_min_version: '10.0', strict_max_version: '10.0.*' } },
+                    strict_min_version: '10.0', strict_max_version: '11.*' } },
             })),
             'bootstrap.js': strToU8(bootstrap),
         }));
         const prefs = {
+            ...testGraphicsPrefs,
             'extensions.enabledScopes': 1, 'extensions.autoDisableScopes': 0,
             'extensions.update.enabled': false, 'extensions.getAddons.cache.enabled': false,
             'extensions.logging.enabled': true, 'browser.dom.window.dump.enabled': true,
