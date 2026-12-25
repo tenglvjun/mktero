@@ -289,7 +289,7 @@ test('translates a complete Markdown document in one provider request', async ()
     assert.equal(cached[0][0], 'a'.repeat(64));
     assert.equal(cached[0][1], 'c'.repeat(64));
     assert.equal(result.translationProfile, TRANSLATION_PROFILE_ID);
-    assert.equal(result.promptVersion, 'mktero-translation-v8');
+    assert.equal(result.promptVersion, 'mktero-translation-v9');
     assert.equal(JSON.parse(result.settingsIdentity).translationProfile, TRANSLATION_PROFILE_ID);
     assert.equal(cached[0][2].translatedMarkdown, result.translatedMarkdown);
     assert.equal(cached[0][2].translationProfile, TRANSLATION_PROFILE_ID);
@@ -2427,7 +2427,7 @@ test('forces a fresh full translation instead of returning a complete cache hit'
         onProgress: value => progress.push(value),
     });
 
-    assert.deepEqual(requests.flat().map(entry => entry.id), ['b1', 'b2']);
+    assert.deepEqual(requests.flatMap(requestSources).map(entry => entry.id), ['b1', 'b2']);
     assert.equal(result.translatedMarkdown, '# \u65b0\u8bba\u6587\n\n\u65b0\u6bb5\u843d\u3002');
     assert.equal(result.cacheHit, false);
     assert.deepEqual(progress[0], {
@@ -2545,7 +2545,7 @@ test('retranslates every block when a visible retry uses changed settings', asyn
         },
     });
 
-    assert.deepEqual(requests.flat().map(entry => entry.id), ['b1', 'b2', 'b3']);
+    assert.deepEqual(requests.flatMap(requestSources).map(entry => entry.id), ['b1', 'b2', 'b3']);
     assert.equal(result.targetLanguage, 'fr-FR');
     assert.equal(result.translationKey, 'd'.repeat(64));
     assert.equal(result.partial, false);
@@ -2785,7 +2785,7 @@ test('splits a long H1 section into bounded batches and restores paragraph order
     assert.equal(requests.length, 3);
     assert.ok(maximumActive <= 5);
     assert.deepEqual(
-        requests.map(request => parseTranslationRequest(request).length),
+        requests.map(request => requestSources(parseTranslationRequest(request)).length),
         [8, 8, 2]
     );
     assert.deepEqual(
@@ -2824,7 +2824,7 @@ test('retries only a missing block from an otherwise valid batch', async () => {
         markdown: '# Paper\n\nParagraph.',
     });
 
-    assert.deepEqual(requests.map(entries => entries.length), [2, 1]);
+    assert.deepEqual(requests.map(entries => requestSources(entries).length), [2, 1]);
     assert.equal(requestSources(requests[1])[0].sourceMarkdown, 'Paragraph.');
     assert.equal(result.translatedMarkdown, '# 论文\n\n译文。');
 });
@@ -2852,17 +2852,19 @@ test('falls back to translating only text segments after protected content retri
                     request.messages[1].content
                 );
                 requests.push(entries);
-                if ('sourceText' in entries[0]) {
+                if (isSegmentRequest(entries)) {
                     return {
                         text: JSON.stringify(entries.map(entry => ({
                             id: entry.id,
-                            translatedText: `译${entry.id}`,
+                            text: `译${entry.id}`,
                         }))),
+                        usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 },
                     };
                 }
                 return {
                     text: JSON.stringify(entries.map(entry => translateEntry(entry, source => source.includes('Gram matrices')
-                        ? source.replace(/MKTEROPROTECTED\d+PLACEHOLDER/, '') : source))),
+                        ? source.replace(/MK\d+Z/u, '') : source))),
+                    usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
                 };
             },
         },
@@ -2880,12 +2882,13 @@ test('falls back to translating only text segments after protected content retri
     });
 
     assert.equal(requests.length, 4);
-    assert.equal(requests[0].length, 2);
-    assert.deepEqual(requests.slice(1, 3).map(entries => entries.length), [1, 1]);
-    assert.ok(requests[3].every(entry => 'sourceText' in entry));
+    assert.deepEqual(result.usage, { inputTokens: 41, outputTokens: 27, totalTokens: 68 });
+    assert.deepEqual(requests.slice(0, 3).map(entries => requestSources(entries).length), [2, 1, 1]);
+    assert.ok(isSegmentRequest(requests[3]));
+    assert.ok(requests[3].every(entry => typeof entry.text === 'string'));
     assert.doesNotMatch(
         JSON.stringify(requests[3]),
-        /MKTEROPROTECTED|X_\{c\}|Y_\{c\}|Fig\. S3/
+        /MK\d+Z|MKTEROPROTECTED|X_\{c\}|Y_\{c\}|Fig\. S3/
     );
     assert.equal(result.partial, false);
     assert.deepEqual(result.failedBlocks, []);
@@ -2901,34 +2904,42 @@ for (const { name, fallbackResponse, messagePattern } of [{
     name: 'missing',
     fallbackResponse: entries => [{
         id: entries[0].id,
-        translatedText: '比较',
+        text: '比较',
     }],
     messagePattern: /omitted.*segment/i,
 }, {
     name: 'duplicate',
     fallbackResponse: entries => [{
         id: entries[0].id,
-        translatedText: '比较',
+        text: '比较',
     }, {
         id: entries[0].id,
-        translatedText: '对比',
+        text: '对比',
     }, {
         id: entries[1].id,
-        translatedText: '和',
+        text: '和',
     }],
     messagePattern: /duplicate.*segment/i,
 }, {
     name: 'unknown',
     fallbackResponse: entries => [...entries.map(entry => ({
         id: entry.id,
-        translatedText: '译文',
+        text: '译文',
     })), {
         id: 'unknown-segment',
-        translatedText: '注入内容',
+        text: '注入内容',
     }],
     messagePattern: /unknown.*segment/i,
+}, {
+    name: 'fabricated marker',
+    fallbackResponse: entries => entries.map(({ id }) => ({ id, text: '译文 MK0Z' })),
+    messagePattern: /changed protected content/i,
+}, {
+    name: 'blank',
+    fallbackResponse: entries => entries.map(({ id }) => ({ id, text: ' ' })),
+    messagePattern: /missing translation text/i,
 }]) {
-    test(`keeps the source after a ${name} protected text segment response`, async () => {
+    test(`keeps the source after an invalid protected text segment response (${name})`, async () => {
         let calls = 0;
         const source = 'Compare $x$ and $y$.';
         const service = new MarkdownTranslationService({
@@ -2938,11 +2949,11 @@ for (const { name, fallbackResponse, messagePattern } of [{
                     const entries = parseTranslationRequest(
                         request.messages[1].content
                     );
-                    if ('sourceText' in entries[0]) {
+                    if (isSegmentRequest(entries)) {
                         return { text: JSON.stringify(fallbackResponse(entries)) };
                     }
                     return {
-                        text: JSON.stringify(entries.map(entry => translateEntry(entry, source => source.replace(/MKTEROPROTECTED\d+PLACEHOLDER/, '')))),
+                        text: JSON.stringify(entries.map(entry => translateEntry(entry, source => source.replace(/MK\d+Z/u, '')))),
                     };
                 },
             },
@@ -2972,17 +2983,17 @@ test('keeps the source when the protected text fallback reaches its output limit
                 const entries = parseTranslationRequest(
                     request.messages[1].content
                 );
-                if ('sourceText' in entries[0]) {
+                if (isSegmentRequest(entries)) {
                     return {
                         text: JSON.stringify(entries.map(entry => ({
                             id: entry.id,
-                            translatedText: '译文',
+                            text: '译文',
                         }))),
                         finishReason: 'length',
                     };
                 }
                 return {
-                    text: JSON.stringify(entries.map(entry => translateEntry(entry, source => source.replace(/MKTEROPROTECTED\d+PLACEHOLDER/, '')))),
+                    text: JSON.stringify(entries.map(entry => translateEntry(entry, source => source.replace(/MK\d+Z/u, '')))),
                 };
             },
         },
@@ -3011,12 +3022,12 @@ test('propagates cancellation from the protected text fallback', async () => {
                 const entries = parseTranslationRequest(
                     request.messages[1].content
                 );
-                if ('sourceText' in entries[0]) {
+                if (isSegmentRequest(entries)) {
                     controller.abort();
                     return { text: '[]' };
                 }
                 return {
-                    text: JSON.stringify(entries.map(entry => translateEntry(entry, source => source.replace(/MKTEROPROTECTED\d+PLACEHOLDER/, '')))),
+                    text: JSON.stringify(entries.map(entry => translateEntry(entry, source => source.replace(/MK\d+Z/u, '')))),
                 };
             },
         },
@@ -3056,7 +3067,7 @@ test('does not use the protected text fallback for ordinary structure errors', a
     });
 
     assert.equal(requests.length, 3);
-    assert.ok(requests.flat().every(entry => Array.isArray(entry.units)));
+    assert.deepEqual(requests.flat().map(row => row.id), ['b1.s1', 'b1.s1', 'b1.s1']);
     assert.equal(result.partial, true);
     assert.equal(result.translatedMarkdown, 'One paragraph.');
 });
@@ -3065,9 +3076,10 @@ test('retries every block after the initial batch request fails', async () => {
     let calls = 0;
     const service = new MarkdownTranslationService({
         aiGateway: {
-            async generateText() {
+            async generateText({ messages }) {
                 calls++;
-                throw Object.assign(new Error('bad response'), {
+                assert.doesNotMatch(JSON.stringify(messages), /provider response details/);
+                throw Object.assign(new Error('provider response details'), {
                     code: 'AI_INVALID_RESPONSE',
                 });
             },
@@ -3429,23 +3441,23 @@ function createBoundaryService({ output, onProviderCall = () => {} }) {
 
 function translateSingleBlockRequest(requestMarkdown, translatedMarkdown) {
     const entries = parseTranslationRequest(requestMarkdown);
-    if (entries.length !== 1) throw new Error('A single-block request is required');
-    return JSON.stringify([translateEntry(entries[0], () => entries[0].units
-        ? translatedMarkdown.replace(/^#+ /, '') : translatedMarkdown)]);
+    assert.equal(entries.length, 1);
+    const [{ id }] = entries;
+    const text = id.includes('.s') ? translatedMarkdown.replace(/^#+ /u, '') : translatedMarkdown;
+    return JSON.stringify([{ id, text }]);
 }
 
-function translateEntry(entry, translate) {
-    if (!entry.units) return { id: entry.id, translatedMarkdown: translate(entry.sourceMarkdown) };
-    return { id: entry.id, units: entry.units.map(unit => ({
-        id: unit.id,
-        translatedMarkdown: translate(unit.sourceMarkdown),
-    })) };
+function translateEntry({ id, text }, translate) {
+    return { id, text: translate(text) };
 }
 
 function requestSources(entries) {
-    return entries.map(({ id, units, sourceMarkdown }) => ({
-        id, sourceMarkdown: units ? units.map(unit => unit.sourceMarkdown).join(' ') : sourceMarkdown,
-    }));
+    const byBlock = Map.groupBy(entries, row => row.id.split('.')[0]);
+    return Array.from(byBlock, ([id, rows]) => ({ id, sourceMarkdown: rows.map(row => row.text).join(' ') }));
+}
+
+function isSegmentRequest(entries) {
+    return /^(?:s\d+\.)?segment-\d+$/u.test(entries[0].id);
 }
 
 function translateMarkedSection(requestMarkdown, translatedHeading) {
@@ -3540,7 +3552,7 @@ function scopeFixture(options = {}) {
     return { service, sent, settings, records };
 }
 
-test('child, parent, repeat and finish send 3, 3, 0 and 18 entries', async () => {
+test('child, parent, repeat and finish send 3, 3, 0 and 18 blocks', async () => {
     const { PAPER_MARKDOWN: markdown } = await import('../preview/fixture/paper.js');
     const { service, sent, settings } = scopeFixture();
     const doc = { documentKey: 'a'.repeat(64), markdown };
@@ -3844,7 +3856,7 @@ test('cancelling after a checkpoint leaves only the tail to request', { timeout:
     assert.equal(cached.completedBlocks, 8);
     const resumed = [];
     service.aiGateway.generateText = request => {
-        resumed.push(...parseTranslationRequest(request.messages[1].content));
+        resumed.push(...requestSources(parseTranslationRequest(request.messages[1].content)));
         return send(request);
     };
     assert.equal((await service.translateDocument(doc)).completedBlocks, 10);
@@ -3997,7 +4009,7 @@ test('a late batch after cancellation cannot replace a second reader’s complet
     service.aiGateway.generateText = async ({ messages }) => {
         const payload = messages[1].content;
         const request = sizes.length;
-        sizes.push(parseTranslationRequest(payload).length);
+        sizes.push(requestSources(parseTranslationRequest(payload)).length);
         if (request === 1) await gate.promise;
         return { text: translateBatchRequest(payload, text => text.replace('Paragraph', request < 2 ? '旧' : '新')) };
     };

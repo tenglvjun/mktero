@@ -506,9 +506,7 @@ test('retranslates a previous profile only on request and restores verified sent
                 ['Accuracy improved.', '准确率提高了。'], ['Latency fell.', '延迟下降了。'],
                 ['Keep this old block.', '重新翻译的段落。'],
             ]);
-            return { text: JSON.stringify(entries.map(({ id, units }) => ({ id, units: units.map(unit => ({
-                id: unit.id, translatedMarkdown: translated.get(unit.sourceMarkdown),
-            })).reverse() }))) };
+            return { text: JSON.stringify(entries.map(({ id, text }) => ({ id, text: translated.get(text) })).reverse()) };
         } },
     });
     const baseline = await service().getCachedDocumentTranslation(doc);
@@ -537,6 +535,54 @@ test('retranslates a previous profile only on request and restores verified sent
     assert.equal(damaged.translatedMarkdown, fresh.translatedMarkdown);
     assert.equal(damaged.blockRanges[0].alignmentUnits, undefined);
     assert.equal(requests, 1);
+});
+
+test('a previous v8/v3 translation stays on disk across an explicit refresh', async t => {
+    const { cache } = await createCacheFixture(t);
+    const doc = { documentKey: CACHE_KEY, markdown: 'Compare $x$.' };
+    const settings = {
+        enabled: true, streaming: false, apiKey: 'fixture', model: 'fixture',
+        provider: 'custom', protocol: 'openai-chat-completions', apiBase: 'https://invalid.example/v1',
+        targetLanguage: 'zh-CN',
+    };
+    const [block] = collectMarkdownTranslationBlocks(doc.markdown);
+    const identity = {
+        provider: settings.provider, protocol: settings.protocol, apiBase: settings.apiBase,
+        model: settings.model, reasoning: 'none', targetLanguage: 'zh-CN',
+        promptVersion: 'mktero-translation-v8', translationProfile: 'mktero-translation-profile-v3',
+    };
+    const oldKey = await sha256Hex(new TextEncoder().encode(JSON.stringify({
+        documentKey: CACHE_KEY, source: doc.markdown, ...identity,
+    })), { crypto: webcrypto });
+    await cache.put(CACHE_KEY, { markdown: doc.markdown });
+    await cache.putTranslation(CACHE_KEY, oldKey, {
+        model: settings.model, targetLanguage: identity.targetLanguage, promptVersion: identity.promptVersion,
+        translationProfile: identity.translationProfile, settingsIdentity: JSON.stringify(identity),
+        sourceBlocks: [{ id: block.id, markdown: doc.markdown }], partial: false, failedBlocks: [],
+        blocks: [{ id: block.id, markdown: block.requestMarkdown.replace('Compare', '旧译') }],
+        translatedMarkdown: '旧译 $x$.', comparisonMarkdown: '',
+    });
+    const before = await cache.getTranslation(CACHE_KEY, oldKey);
+    assert.ok(before);
+    let calls = 0;
+    const service = new MarkdownTranslationService({
+        cache, getSettings: () => settings,
+        aiGateway: { async generateText({ messages }) {
+            calls++;
+            const rows = JSON.parse(messages[1].content);
+            return { text: JSON.stringify(rows.map(({ id, text }) => ({ id, text: text.replace('Compare', '新译') }))) };
+        } },
+    });
+    assert.equal(await service.getCachedDocumentTranslation(doc), null);
+    assert.deepEqual(await service.listCachedDocumentTranslationVariants(doc), []);
+    assert.deepEqual(await cache.listOutdatedTranslationLanguages(CACHE_KEY, TRANSLATION_PROFILE_ID), ['zh-CN']);
+    assert.equal(calls, 0);
+    const fresh = await service.translateDocument(doc);
+    assert.notEqual(fresh.translationKey, oldKey);
+    assert.equal(fresh.translatedMarkdown, '新译 $x$.');
+    assert.deepEqual(await cache.getTranslation(CACHE_KEY, oldKey), before);
+    assert.equal((await service.getCachedDocumentTranslation(doc)).translatedMarkdown, '新译 $x$.');
+    assert.equal(calls, 1);
 });
 
 test('a canceled translation write keeps the previous record even after staging the replacement', async t => {

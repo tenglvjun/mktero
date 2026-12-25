@@ -160,7 +160,7 @@ Each request sends only the selected text to your configured AI provider and may
 
 ### See the original behind a translation
 
-Select even one word in a reliably aligned translation to look up the **original sentence** it came from. Section and document translation (v8) assigns IDs to the source sentences before sending them in batches to your configured AI provider. Mktero checks the returned IDs and Markdown structure. This identifies the source the model was asked to translate; it does not certify that the translation is correct or establish a word-by-word match.
+Select even one word in a reliably aligned translation to look up the **original sentence** it came from. For section, document and as-you-read translation (v9), Mktero assigns a short ID to each sentence, sentence group or whole block before sending it to your AI provider. Mktero checks the returned IDs, protected markers and Markdown structure, then matches each translation to its source locally. This mapping identifies the source passage. Translation accuracy and word-by-word correspondence still require your judgment.
 
 Dotted identifiers such as section numbers, model versions and decimals stay together during segmentation. When a sentence boundary is uncertain, Mktero conservatively groups the nearby sentences rather than discarding the other mappings in the block. Selecting any part of that translation shows the complete corresponding source group, labeled `Original for this selection (includes a sentence group)`. The reader does not infer a sentence match inside the group. Lists and table cells keep their own boundaries; structures that cannot be safely aligned still require whole-block access.
 
@@ -240,7 +240,9 @@ An application that reads clipboard HTML, such as a word processor or browser ed
 
 #### Cache and corrections
 
-When Mktero updates its full-document translation rules, open the article and choose `Translate document` to create a translation under the new rules. Only that action sends the article to your configured provider and may incur charges. The update leaves earlier translations on disk and excludes them from the reader’s available languages.
+After a translation rule update, Mktero keeps earlier translations and partial progress on this device. The language menu shows results that match the current rules. If a language has only outdated results, choose `Translate document` to start a new translation. Your provider may charge for it.
+
+Full-document translation supports up to 2,000 translatable blocks. For papers with 2,001–5,000 blocks, section translation and `Translate as I read` are unavailable for a language with only outdated progress. You can still use `Translate selection` on the original text. Each selection sends a separate request to your provider and may incur charges.
 
 Within the same translation profile, translations are cached independently by source content, provider, protocol, model, language, reasoning effort, and prompt version. This lets partial work resume. When an update rereads a MinerU result, unchanged blocks keep their translations; changed blocks become pending. Sentence mappings are cached unencrypted with the translation in your Zotero profile. After a correction, a block may still be readable even if its sentence mappings can no longer be verified against the current text.
 

@@ -81,11 +81,9 @@ export async function prepareFixtures(run, profile, { secondPageForUnaligned = f
             aiGateway: { async generateText({ messages }) {
                 assert.ok(aligned, 'Reading an unaligned block must not call the gateway');
                 mockedRequests++;
-                const [entry] = JSON.parse(messages.at(-1).content);
-                assert.deepEqual(entry.units.map(unit => unit.sourceMarkdown), sentences);
-                return { text: JSON.stringify([{ id: entry.id, units: entry.units.map(({ id }, i) => ({
-                    id, translatedMarkdown: units[i],
-                })) }]), model };
+                const rows = JSON.parse(messages.at(-1).content);
+                assert.deepEqual(rows.map(row => row.text), sentences);
+                return { text: JSON.stringify(rows.map(({ id }, i) => ({ id, text: units[i] }))), model };
             } },
             getSettings: () => ({ ...getSettings(), apiKey: 'synthetic-mock-only', streaming: false }),
             cache,

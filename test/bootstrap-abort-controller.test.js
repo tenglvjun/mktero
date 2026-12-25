@@ -1218,10 +1218,8 @@ test('uses the language menu without changing the default translation language',
     ).click();
     const correctionRequest = await waitFor(() => providerRequests[6]);
     assert.deepEqual(
-        JSON.parse(correctionRequest.body.messages.at(-1).content).map(
-            entry => entry.units.map(unit => unit.sourceMarkdown)
-        ),
-        [['Study']]
+        JSON.parse(correctionRequest.body.messages.at(-1).content).map(row => row.text),
+        ['Study']
     );
     await waitFor(() => shadow.querySelector(
         '#mktero-translate-document'
@@ -1396,14 +1394,9 @@ test('uses the language menu without changing the default translation language',
         await cache.put(cacheKey, { markdown: source, assets: [], sourceMap: [], extractedPages: 1, totalPages: 1 });
         const requests = [];
         const reply = body => {
-            const entries = JSON.parse(body.messages.at(-1).content);
-            requests.push(entries.length);
-            return JSON.stringify(entries.map(entry => entry.units ? {
-                id: entry.id,
-                units: entry.units.map(unit => ({
-                    id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Method', '方法'),
-                })),
-            } : { id: entry.id, translatedMarkdown: entry.sourceMarkdown }));
+            const rows = JSON.parse(body.messages.at(-1).content);
+            requests.push(new Set(rows.map(row => row.id.split('.')[0])).size);
+            return JSON.stringify(rows.map(({ id, text }) => ({ id, text: text.replace('Method', '方法') })));
         };
         const open = async id => {
             toolbarButtons[0].click();
@@ -1544,11 +1537,8 @@ test('uses the language menu without changing the default translation language',
         const { model, view } = readerPresentation;
         view.syncActiveNavigation(markdown.indexOf('Passage 9.'));
         const gate = Promise.withResolvers();
-        const reply = body => JSON.stringify(JSON.parse(body.messages.at(-1).content).map(entry => ({
-            id: entry.id,
-            units: entry.units.map(unit => ({
-                id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Passage', '段落'),
-            })),
+        const reply = body => JSON.stringify(JSON.parse(body.messages.at(-1).content).map(({ id, text }) => ({
+            id, text: text.replace('Passage', '段落'),
         })));
         providerReplies.length = 0;
         providerReplies.push(reply, async body => {
@@ -1623,9 +1613,8 @@ test('uses the language menu without changing the default translation language',
             return root.querySelector('[data-section-action="follow"]');
         };
         const first = providerRequests.length;
-        const reply = body => JSON.stringify(JSON.parse(body.messages.at(-1).content).map(entry => ({
-            id: entry.id,
-            units: entry.units.map(unit => ({ id: unit.id, translatedMarkdown: unit.sourceMarkdown.replace('Viewport', '区域') })),
+        const reply = body => JSON.stringify(JSON.parse(body.messages.at(-1).content).map(({ id, text }) => ({
+            id, text: text.replace('Viewport', '区域'),
         })));
         const nativeTimer = win.setTimeout.bind(win);
         const nativeClear = win.clearTimeout.bind(win);
@@ -2034,10 +2023,7 @@ function createZoteroNotifier() {
 
 function headingTranslationReply(translatedMarkdown) {
     return body => JSON.stringify(
-        JSON.parse(body.messages.at(-1).content).map(({ id, units }) => ({
-            id,
-            units: units.map(unit => ({ id: unit.id, translatedMarkdown })),
-        }))
+        JSON.parse(body.messages.at(-1).content).map(({ id }) => ({ id, text: translatedMarkdown }))
     );
 }
 
