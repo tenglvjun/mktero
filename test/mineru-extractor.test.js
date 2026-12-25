@@ -66,7 +66,7 @@ test('reads the current Zotero PDF and delegates conversion', async () => {
     assert.equal(calls[0].signal, controller.signal);
     assert.deepEqual([...calls[0].fileData], [1, 2, 3]);
     calls[0].onProgress(50);
-    assert.deepEqual(progress, [50]);
+    assert.deepEqual(progress, [1, 50]);
 });
 
 test('progressive documents carry the operation profile after the setting changes', async () => {
@@ -90,6 +90,7 @@ test('progressive documents carry the operation profile after the setting change
 
 test('prepares the offline PDF index in parallel with MinerU conversion', async () => {
     const fileData = new Uint8Array([1, 2, 3]);
+    const progress = [];
     const controller = new AbortController();
     let indexStarted = false;
     let finishIndex;
@@ -109,6 +110,7 @@ test('prepares the offline PDF index in parallel with MinerU conversion', async 
         getApiKey: () => 'configured-token',
         readFile: async () => fileData,
         preparePDFIndex(itemID, options) {
+            assert.deepEqual(progress, [1]);
             assert.equal(itemID, 42);
             assert.equal(options.fileData, fileData);
             assert.equal(options.signal, controller.signal);
@@ -119,6 +121,7 @@ test('prepares the offline PDF index in parallel with MinerU conversion', async 
 
     const result = await extractor.extract(42, {
         signal: controller.signal,
+        onProgress: value => progress.push(value),
     });
 
     assert.equal(result.markdown, '# Indexed result');
@@ -202,7 +205,7 @@ test('returns a cached result without requiring a MinerU API token', async () =>
     assert.equal(result.markdown, '# Cached MinerU result');
     assert.equal(result.cacheHit, true);
     assert.equal(result.cacheKey, cacheKey);
-    assert.deepEqual(progress, [100]);
+    assert.deepEqual(progress, [1, 100]);
 });
 
 test('returns a persisted corrected revision before MinerU conversion', async () => {
@@ -250,7 +253,7 @@ test('returns a persisted corrected revision before MinerU conversion', async ()
     assert.equal(result.cacheHit, true);
     assert.equal(result.userEdited, true);
     assert.equal(result.cacheKey, cacheKey);
-    assert.deepEqual(progress, [100]);
+    assert.deepEqual(progress, [1, 100]);
 });
 
 test('passes cache and force-refresh policy through the conversion interface', async () => {

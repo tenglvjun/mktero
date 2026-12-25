@@ -49,6 +49,51 @@ test('extracts PDF text without loading a packaged fake-worker URL', async () =>
     }
 });
 
+test('long PDF indexing yields between pages without changing the text or order', async () => {
+    const events = [];
+    let time = 0;
+    const task = createSyntheticPDFDocument(['one', 'two', 'three'].map(text => [createTextItem(text)]));
+    const pdf = await task.promise;
+    const getPage = pdf.getPage;
+    pdf.getPage = async number => {
+        events.push(number);
+        if (number === 1) time += 100;
+        return getPage(number);
+    };
+    const engine = createTestPDFEngine({
+        loadDocument: () => task,
+        now: () => time,
+        yieldToUI: async () => { events.push('yield'); },
+    });
+    const index = await engine.extract(Uint8Array.of(1));
+    assert.deepEqual(events, [1, 'yield', 2, 3]);
+    assert.deepEqual(index.pages.map(page => page.rawText), ['one', 'two', 'three']);
+});
+
+test('cancelling during an indexing yield releases the PDF before reading another page', async () => {
+    const controller = new AbortController();
+    const task = createSyntheticPDFDocument([[], []]);
+    const pdf = await task.promise;
+    const getPage = pdf.getPage;
+    const pages = [];
+    let destroyed = 0;
+    let time = 0;
+    pdf.getPage = number => {
+        pages.push(number);
+        time += 100;
+        return getPage(number);
+    };
+    task.destroy = async () => { destroyed++; };
+    const engine = createTestPDFEngine({
+        loadDocument: () => task,
+        now: () => time,
+        yieldToUI: async () => controller.abort(),
+    });
+    await assert.rejects(engine.extract(Uint8Array.of(1), { signal: controller.signal }), { name: 'AbortError' });
+    assert.deepEqual(pages, [1]);
+    assert.equal(destroyed, 1);
+});
+
 test('counts the pages of a real PDF', async () => {
     const fileData = new Uint8Array(await readFile(
         new URL('./fixtures/offline-annotation.pdf', import.meta.url)

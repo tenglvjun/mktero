@@ -50,6 +50,35 @@ test('publishes one provisional document, patches each figure, and prepares twic
     assert.equal(prepares, 2);
 });
 
+test('gives UI events a turn before figure planning and before mounting the provisional document', async () => {
+    const { input } = makeFigureInput();
+    const steps = [];
+    const run = createProgressiveFigureRunner({
+        restoration: progressiveService(),
+        prepare: value => { steps.push('prepare'); return prepareFigureFixture(value); },
+        yieldToUI: async () => { steps.push('yield'); },
+        hash,
+    });
+    await run(input, { fileData: Uint8Array.of(1), onEvent: event => steps.push(event.type) });
+    assert.deepEqual(steps.slice(0, 4), ['yield', 'prepare', 'yield', 'document']);
+    assert.equal(steps.at(-1), 'complete');
+});
+
+test('cancelling before provisional display prevents stale documents and figure patches', async () => {
+    const { input } = makeFigureInput();
+    const controller = new AbortController();
+    const events = [];
+    let yields = 0;
+    const run = createProgressiveFigureRunner({
+        restoration: progressiveService(), prepare: prepareFigureFixture, hash,
+        yieldToUI: async () => { if (++yields === 2) controller.abort(); },
+    });
+    await assert.rejects(run(input, {
+        fileData: Uint8Array.of(1), signal: controller.signal, onEvent: event => events.push(event.type),
+    }), { name: 'AbortError' });
+    assert.deepEqual(events, []);
+});
+
 test('finalizes the rendered draft when plan prepare throws and does not emit a document after a figure', async () => {
     const { input } = makeFigureInput();
     let prepares = 0;

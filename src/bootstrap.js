@@ -651,7 +651,10 @@ globalThis.startup = async function startup({ id, rootURI }) {
         Zotero,
         path => IOUtils.read(path)
     );
+    // A timer gives Zotero a turn even when a background tab has no animation frames.
+    const yieldToUI = () => new Promise(resolve => setTimeout(resolve, 0));
     const pdfTextEngine = createPDFJSTextEngine({
+        yieldToUI,
         workerSrc: `${rootURI}pdf.worker.mjs`,
         cMapUrl: `${rootURI}pdfjs/cmaps/`,
         standardFontDataUrl: `${rootURI}pdfjs/standard_fonts/`,
@@ -912,8 +915,10 @@ globalThis.startup = async function startup({ id, rootURI }) {
     };
     const progressiveWithFigures = (decode, prepare) => async (raw, context) => {
         const input = await decodeInput(decode, raw, context);
+        context.onProgress?.(CONVERSION_PROGRESS.RESTORING_FIGURES);
         const run = createProgressiveFigureRunner({
             restoration: figureRestoration,
+            yieldToUI,
             prepare,
             finalize: finalizeRestoredDocument,
             hash: sha256Hex,
@@ -5798,6 +5803,12 @@ async function runMarkdownAnnotationAction(action, ...args) {
 function conversionProgressLog(progress, resumingTask = false) {
     if (progress >= CONVERSION_PROGRESS.COMPLETE) {
         return 'conversion result available';
+    }
+    if (progress >= CONVERSION_PROGRESS.RESTORING_FIGURES) {
+        return 'restoring figures';
+    }
+    if (progress >= CONVERSION_PROGRESS.PREPARING_DOCUMENT) {
+        return 'preparing Markdown from the conversion result';
     }
     if (progress >= CONVERSION_PROGRESS.DOWNLOADING) {
         return 'conversion parsing finished; downloading the result';

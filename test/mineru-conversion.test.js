@@ -1266,6 +1266,28 @@ test('a translation copy failure does not fail the conversion', async () => {
     assert.deepEqual(errors, ['disk full']);
 });
 
+test('a retained MinerU archive reports local preparation before document and figure work', async () => {
+    const events = [];
+    const conversion = new MinerUConversion({
+        client: createUnexpectedClient(),
+        pendingTasks: createMemoryPendingTasks(),
+        resultStore: { get: async () => ({ archive: Uint8Array.of(1) }), put: async () => {} },
+        createResultKey: async () => 'raw-key',
+        extractStoredResult: () => ({ markdown: '# Stored' }),
+        progressiveResult: async (raw, { onProgress }) => {
+            events.push('prepare');
+            onProgress(CONVERSION_PROGRESS.RESTORING_FIGURES);
+            return raw;
+        },
+    });
+    const result = await conversion.convert({
+        key: 'current-key', fileData: Uint8Array.of(1), cacheEnabled: true,
+        onProgress: (value, state) => events.push([value, state?.operation]),
+    });
+    assert.equal(result.origin, 'cache');
+    assert.deepEqual(events, [[96, 'rebuild-cache'], 'prepare', [97, undefined], [100, undefined]]);
+});
+
 test('re-reading a stored result under a new profile carries translations over', async () => {
     const copies = [];
     const conversion = new MinerUConversion({
