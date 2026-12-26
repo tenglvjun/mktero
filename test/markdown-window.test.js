@@ -12946,8 +12946,20 @@ test('restored research targets accept a source selection on demand and keep its
     const drafts = [];
     let releaseLocation;
     let holdLocation = false;
+    const locations = [
+        { pageIndex: 0, bbox: [100, 800, 900, 900] },
+        { pageIndex: 1, bbox: [100, 80, 900, 160] },
+    ];
     const model = readyNotesModel([], {
         markdown: 'Evidence in the original paper.',
+        sourceHash: 'b'.repeat(64),
+        sourceMap: [{
+            type: 'text', markdownFrom: 0, markdownTo: 31, locations,
+            locationRanges: [
+                { markdownFrom: 0, markdownTo: 15, location: locations[0] },
+                { markdownFrom: 16, markdownTo: 31, location: locations[1] },
+            ],
+        }],
         zoteroNotes: createNotesBridge({
             async list() {
                 return { status: 'ready', editable: true, annotationCount: 0,
@@ -12981,6 +12993,13 @@ test('restored research targets accept a source selection on demand and keep its
         await view.addSelectionToNote(selection, { side: 'source' });
         assert.equal(drafts[0].text, model.markdown);
         assert.deepEqual(drafts[0].ranges, selection.ranges);
+        assert.deepEqual(drafts[0].pdfPageSelection, {
+            sourceHash: model.sourceHash,
+            parts: [
+                { ...locations[0], text: 'Evidence in the' },
+                { ...locations[1], text: ' original paper.' },
+            ],
+        });
         assert.equal(inserted[0].noteID, research.id);
         assert.equal(shadow.querySelector('.mktero-note-destination').textContent,
             'Writing to: Research question');

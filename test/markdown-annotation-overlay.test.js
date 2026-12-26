@@ -34,6 +34,20 @@ test('maps a PDF highlight across hidden Markdown formatting', async () => {
     });
 });
 
+test('restores older Chinese PDF highlights that stored radical glyphs on both pages', async () => {
+    const selected = ['为了检验跨页段落能否完整同步，', '我们在下一页继续阅读同一句话。'];
+    const markdown = selected.join('');
+    const annotations = ['为了检验跨⻚段落能否完整同步，', '我们在下⼀⻚继续阅读同⼀句话。']
+        .map((text, pageIndex) => ({
+            id: 'PAGE000' + pageIndex, type: 'highlight', pageIndex, text,
+            color: '#ffd400', comment: '',
+        }));
+    const overlay = new MarkdownAnnotationOverlay({ extractor: { extract: async () => annotations } });
+    const { matched, unmatched } = await overlay.resolve(42, markdown);
+    assert.deepEqual(unmatched, []);
+    assert.deepEqual(matched.map(({ ranges }) => markdown.slice(ranges[0].from, ranges.at(-1).to)), selected);
+});
+
 test('matches PDF highlights across Markdown escapes and inline math', async () => {
     const degreeSource = 'Results: A difference of $0.30\\;^{\\circ}C$.';
     const firstSource = 'Finding minimums (MIN) using AVG\\_MCL.';

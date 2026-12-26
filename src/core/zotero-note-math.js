@@ -54,7 +54,7 @@ export function replaceNoteMathPlaceholders(html, segmentsByIndex, { parseHTML }
         const prefix = text.slice(0, at);
         const suffix = text.slice(at + placeholder.length);
         if (!isHighlightAffix(prefix) || !isHighlightAffix(suffix)) return null;
-        rebuildHighlight(document, span, segments, prefix, suffix);
+        if (!rebuildHighlight(document, span, segments, prefix, suffix)) return null;
         found.add(index);
     }
     if (expected.some(index => !found.has(index))) return null;
@@ -80,8 +80,9 @@ export function rewriteNoteHighlightMath(html, segmentsFor, { parseHTML }) {
         if (!segments?.length) continue;
         const affixes = highlightAffixes(span.textContent || '', segments);
         if (!affixes) continue;
-        rebuildHighlight(document, span, segments, affixes.prefix, affixes.suffix);
-        changed = true;
+        if (rebuildHighlight(document, span, segments, affixes.prefix, affixes.suffix)) {
+            changed = true;
+        }
     }
     return changed ? document.body.innerHTML : null;
 }
@@ -163,12 +164,24 @@ function trailingAffix(text, key) {
 // starts a new one, as the note shows a formula block.
 function rebuildHighlight(document, span, segments, prefix, suffix) {
     const runs = buildRuns(segments, prefix, suffix);
+    if (!runs.some(run => run.type === 'text' && run.text.trim())) return false;
+    // Outside a blockquote Zotero unlinks any fragment without both quote
+    // marks. Keep one source-linked excerpt around the math, including when
+    // the paragraph splits into several blocks at a display formula.
+    if (!span.closest('blockquote')) {
+        const paragraph = span.closest('p');
+        if (!paragraph?.parentElement?.matches('body, div')) return false;
+        const quote = document.createElement('blockquote');
+        paragraph.replaceWith(quote);
+        quote.appendChild(paragraph);
+    }
     const nodes = [];
     for (const run of runs) {
         if (run.type === 'text') {
             if (!run.text) continue;
             const highlight = span.cloneNode(false);
-            appendTextWithBreaks(document, highlight, run.text);
+            // The editor trims ordinary spaces at each fragment boundary.
+            appendTextWithBreaks(document, highlight, run.text.replace(/^ | $/gu, '\u00A0'));
             nodes.push(highlight);
             continue;
         }
@@ -178,6 +191,7 @@ function rebuildHighlight(document, span, segments, prefix, suffix) {
     for (const node of nodes) {
         if (node.localName === 'pre') liftDisplayFormula(document, node);
     }
+    return true;
 }
 
 function buildRuns(segments, prefix, suffix) {

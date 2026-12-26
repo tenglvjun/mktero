@@ -1,3 +1,5 @@
+import { normalizePdfAnnotationText } from '../markdown/pdf-annotation-text.js';
+
 export const MAX_PDF_ANNOTATION_TEXT_LENGTH = 100_000;
 export const MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_CODE_POINTS = 80;
 export const MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_LENGTH
@@ -23,6 +25,26 @@ export function isPDFTextAnnotationType(type) {
     return type === 'highlight' || type === 'underline';
 }
 
+// Some embedded fonts map ordinary Han glyphs to the CJK Radicals Supplement.
+// NFKC handles Kangxi radicals such as ⼀ but leaves ⻚ intact. These one-to-one
+// pairs from Unicode CJKRadicals.txt keep the original PDF offsets usable.
+const CJK_RADICAL_IDEOGRAPHS = new Map([
+    ['⺦', '丬'], ['⺰', '纟'], ['⻅', '见'], ['⻈', '讠'], ['⻉', '贝'],
+    ['⻋', '车'], ['⻐', '钅'], ['⻓', '长'], ['⻔', '门'], ['⻙', '韦'],
+    ['⻚', '页'], ['⻛', '风'], ['⻜', '飞'], ['⻠', '饣'], ['⻢', '马'],
+    ['⻥', '鱼'], ['⻦', '鸟'], ['⻧', '卤'], ['⻨', '麦'], ['⻩', '黄'],
+    ['⻪', '黾'], ['⻫', '斉'], ['⻬', '齐'], ['⻭', '歯'], ['⻮', '齿'],
+    ['⻯', '竜'], ['⻰', '龙'], ['⻲', '亀'], ['⻳', '龟'],
+]);
+
+export function foldPDFRadicals(text) {
+    return text?.replace(/[\u2E80-\u2EFF]/gu, glyph => CJK_RADICAL_IDEOGRAPHS.get(glyph) ?? glyph);
+}
+
+export function normalizePDFSearchText(text) {
+    return foldPDFRadicals(normalizePdfAnnotationText(text));
+}
+
 export function normalizePDFAnnotationTextQuote(value) {
     if (value === undefined || value === null) return null;
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -41,6 +63,14 @@ export function normalizePDFAnnotationTextQuote(value) {
         throw new TypeError('Invalid PDF annotation text quote');
     }
     return prefix || suffix ? { prefix, suffix } : null;
+}
+
+export function createTextQuoteFromVisibleIndex(range, visible) {
+    const limit = MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_CODE_POINTS;
+    return normalizePDFAnnotationTextQuote({
+        prefix: trailingCodePoints(visible.text, limit, visible.visibleOffsetAt(range.from)),
+        suffix: leadingCodePoints(visible.text, limit, visible.visibleOffsetAt(range.to)),
+    });
 }
 
 export function leadingCodePoints(value, limit, from = 0) {

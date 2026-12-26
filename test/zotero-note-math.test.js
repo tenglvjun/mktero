@@ -135,15 +135,39 @@ test('replaces a serialized placeholder highlight with text and formulas', () =>
     const highlights = [...document.querySelectorAll('span.highlight')];
 
     assert.deepEqual(highlights.map(span => span.textContent), [
-        '\u201Cwhere ',
-        ' is the mean\u201D',
+        '\u201Cwhere\u00A0',
+        '\u00A0is the mean\u201D',
     ]);
     assert.ok(highlights.every(span => (
         span.getAttribute('data-annotation') === ANNOTATION
+            && span.closest('blockquote')
     )));
     assert.equal(document.querySelector('span.math').textContent, '$\\mu$');
     assert.ok(document.querySelector('span.citation'));
     assert.doesNotMatch(output, /MKTERONOTEMATH/u);
+});
+
+test('keeps each text fragment of a formula underline linked in one native quote', () => {
+    const paragraph = '<p><span class="underline" data-annotation="' + ANNOTATION + '">'
+        + '“' + noteMathPlaceholder(0) + '”</span> ' + CITATION + '</p>';
+    const segments = [
+        { type: 'text', text: 'The scale ' },
+        { type: 'math', tex: '10^{3}' },
+        { type: 'text', text: ' corresponds to ' },
+        { type: 'math', tex: '10^{8}' },
+        { type: 'text', text: ' for nearby sources.' },
+    ];
+    for (const html of [paragraph, '<blockquote>' + paragraph + '</blockquote>']) {
+        const result = replaceNoteMathPlaceholders(html, new Map([[0, segments]]), { parseHTML });
+        const body = parseBody(result).body;
+        assert.equal(body.querySelectorAll('blockquote').length, 1);
+        const fragments = [...body.querySelectorAll('blockquote p span.underline')];
+        assert.equal(fragments.length, 3);
+        assert.ok(fragments.every(span => span.getAttribute('data-annotation') === ANNOTATION));
+        assert.equal(fragments[1].textContent, '\u00A0corresponds to\u00A0');
+        assert.equal(body.querySelectorAll('blockquote p span.math').length, 2);
+        assert.equal(body.querySelectorAll('span.citation').length, 1);
+    }
 });
 
 test('splits the paragraph around a display formula in a highlight', () => {
@@ -156,8 +180,9 @@ test('splits the paragraph around a display formula in a highlight', () => {
     ];
 
     const output = replaceNoteMathPlaceholders(html, new Map([[0, segments]]), { parseHTML });
-    const body = parseBody(output).body;
+    const body = parseBody(output).body.querySelector('blockquote');
 
+    assert.ok(body);
     assert.deepEqual([...body.children].map(node => node.localName), ['p', 'pre', 'p']);
     assert.equal(body.querySelector('pre.math').textContent, '$$\\hat{G} = \\mu \\tag{2}$$');
     assert.equal(body.children[0].textContent, 'The estimate');
@@ -198,6 +223,11 @@ test('gives up on placeholders it cannot place, so Zotero inserts the text', () 
         replaceNoteMathPlaceholders(missing, new Map([[0, segments]]), {}),
         null
     );
+    const placeholder = '<span class="highlight" data-annotation="' + ANNOTATION + '">'
+        + noteMathPlaceholder(0) + '</span>';
+    for (const html of ['<p>' + placeholder + '</p>', '<h2>' + placeholder + '</h2>']) {
+        assert.equal(replaceNoteMathPlaceholders(html, new Map([[0, segments]]), { parseHTML }), null);
+    }
 });
 
 test('rewrites the highlights of a saved note that match their annotation', () => {
@@ -223,6 +253,8 @@ test('rewrites the highlights of a saved note that match their annotation', () =
     const document = parseBody(output);
 
     assert.ok(document.querySelector('div[data-citation-items][data-schema-version="9"]'));
+    assert.equal(document.querySelectorAll('blockquote span.highlight').length, 2);
+    assert.ok(document.querySelector('div > p > span.highlight'));
     assert.equal(document.querySelector('span.math').textContent, '$\\mu$');
     assert.equal(
         document.querySelectorAll('span.highlight')[2].textContent,
@@ -261,7 +293,7 @@ test('rewrites a saved highlight whose formula subscripts were hidden', () => {
         document.querySelector('span.math').textContent,
         String.raw`$\hat{G}_t = w(t)\hat{G}_{\mathrm{genomic}}$`
     );
-    assert.match(document.body.textContent, /\u201Cset point /u);
+    assert.match(document.body.textContent, /\u201Cset point\s/u);
 });
 
 function noteEditorHarness({ zoteroOverrides = {}, instanceOverrides = {} } = {}) {

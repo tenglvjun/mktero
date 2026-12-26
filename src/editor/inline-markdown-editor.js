@@ -92,7 +92,7 @@ import {
     setRetainedSelection,
     setSelectionFlash,
 } from './selection-flash.js';
-import { readerPointerSelectionExtension } from './reader-selection-style.js';
+import { readerPointerSelectionExtension, selectionViewportMoved } from './reader-selection-style.js';
 
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 // Configure display math before CodeMirror adds its mixed HTML parser.
@@ -622,7 +622,7 @@ export function createInlineMarkdownEditor({
     let correctionViewportFallbackEnabled = false;
     let translationHighlightTimer = null;
     let translationSelectionScheduled = false;
-    let translationDragPointer = null;
+    let selectionDrag = null;
     let cancelledTranslationKey = null;
     let currentTranslationView = 'original';
     let selectionFlashTimer = null;
@@ -1622,7 +1622,7 @@ export function createInlineMarkdownEditor({
         // Original selections have no translated-side marks to clear. Even an
         // empty transaction can restore the editor cursor over a widget range.
         if (destroyed || !view || currentTranslationView === 'original'
-            || translationDragPointer !== null || annotationTool?.isActive()) return;
+            || selectionDrag || annotationTool?.isActive()) return;
         const nativeSelection = rootSelectionFor(parent);
         if (translationSourcePopup.contains(nativeSelection?.anchorNode)
             || annotationPopup.isNoteOpen()) return;
@@ -1795,7 +1795,7 @@ export function createInlineMarkdownEditor({
     };
 
     const scheduleTranslationSelectionUpdate = () => {
-        if (translationDragPointer !== null || translationSelectionScheduled || destroyed) return;
+        if (selectionDrag || translationSelectionScheduled || destroyed) return;
         translationSelectionScheduled = true;
         // Let the browser and CodeMirror finish updating the final range.
         if (typeof ownerWindow.requestAnimationFrame === 'function') {
@@ -1808,22 +1808,26 @@ export function createInlineMarkdownEditor({
     const dragPointer = event => event.pointerType === 'mouse' ? 'mouse' : event.pointerId ?? 'mouse';
     const startTranslationDrag = event => {
         if (annotationTool.consumes(event)) return;
-        if (translationDragPointer !== null || event.button !== 0 || event.isPrimary === false) return;
-        translationDragPointer = dragPointer(event);
+        if (selectionDrag || event.button !== 0 || event.isPrimary === false) return;
+        selectionDrag = { pointer: dragPointer(event), viewport: view.scrollDOM.getBoundingClientRect() };
         if (currentTranslationView === 'original') return;
         cancelledTranslationKey = null;
         invalidateTranslationSelection();
     };
     const finishTranslationDrag = event => {
-        if (event.button !== 0 || translationDragPointer !== dragPointer(event)) return;
-        translationDragPointer = null;
+        if (event.button !== 0 || selectionDrag?.pointer !== dragPointer(event)) return;
+        const { viewport } = selectionDrag;
+        selectionDrag = null;
+        if (selectionViewportMoved(view, viewport)) {
+            clearFinishedAnnotationSelection(annotationSelectionClearEpoch, () => true);
+        }
         onReadingSelectionChange?.();
         scheduleTranslationSelectionUpdate();
     };
     const cancelTranslationDrag = event => {
-        if (translationDragPointer === null
-            || (event.type === 'pointercancel' && translationDragPointer !== dragPointer(event))) return;
-        translationDragPointer = null;
+        if (!selectionDrag
+            || (event.type === 'pointercancel' && selectionDrag.pointer !== dragPointer(event))) return;
+        selectionDrag = null;
         onReadingSelectionChange?.();
         if (currentTranslationView === 'original') return;
         // Gecko may still deliver selectionchange for the abandoned range.
@@ -2497,7 +2501,7 @@ export function createInlineMarkdownEditor({
         },
         hasReadingSelection() {
             const selection = rootSelectionFor(parent);
-            return translationDragPointer !== null || annotationTool.isActive() || annotationPopup.isEditing()
+            return Boolean(selectionDrag) || annotationTool.isActive() || annotationPopup.isEditing()
                 || annotationPopup.isSelectionOpen() || annotationPopup.isNoteOpen()
                 || translationSourcePopup.isOpen()
                 || Boolean(selection && !selection.isCollapsed && view.contentDOM.contains(selection.anchorNode));

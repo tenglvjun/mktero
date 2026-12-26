@@ -18,6 +18,34 @@ test('reduces TeX and PDF glyphs of one formula to the same key', () => {
     assert.equal(mathCompactText(TEX_SENTENCE), mathCompactText(PDF_SENTENCE));
 });
 
+test('keeps square roots distinct from their arguments and maps the root back to the TeX command', () => {
+    const tex = createMathCompactTextIndex('at \\sqrt{s} = 8 \\, TeV');
+    assert.equal(tex.text, mathCompactText('at √𝑠 = 8 TeV'));
+    assert.notEqual(tex.text, mathCompactText('at 𝑠 = 8 TeV'));
+    assert.deepEqual(tex.sourceRange(2, 1), { from: 3, to: 8 });
+    assert.equal(mathCompactText('\\sqrt{\\sqrt{x}}'), '√√x');
+});
+
+test('reads a TeX nonbreaking space between a measurement and its unit', () => {
+    const tex = createMathCompactTextIndex('20.3~fb^{-1}');
+    assert.equal(tex.text, mathCompactText('20.3 fb−1'));
+    assert.deepEqual(tex.sourceRange(3, 2), { from: 5, to: 7 });
+    assert.equal(mathCompactText('a ~ b'), 'a~b');
+    assert.equal(createMathCompactTextIndex('3~fb', { pdfTextLayer: true }).text, '3~fb');
+});
+
+test('keeps a font command and its argument together when reordering stacked scripts', () => {
+    const source = 'p_\\mathrm{T}^{\\mathrm{jet}}';
+    const tex = createMathCompactTextIndex(source);
+    assert.equal(tex.text, mathCompactText('𝑝jet\nT'));
+    assert.equal(mathCompactText('p_\\mathbf {T}^\\mathrm{jet}'), tex.text);
+    const jet = tex.sourceRange(1, 3);
+    assert.equal(source.slice(jet.from, jet.to), 'jet');
+    assert.deepEqual(tex.sourceRange(4, 1), { from: 10, to: 11 });
+    assert.equal(mathCompactText('x_\\alpha{T}^2'), 'xαt2');
+    assert.equal(mathCompactText('x_\\mathrm{T^2'), 'xt2');
+});
+
 test('maps a math-compact match back to the PDF source text', () => {
     const page = `explicit operating context, ${PDF_SENTENCE}\nOperational knowledge`;
     const index = createMathCompactTextIndex(page);

@@ -610,14 +610,14 @@ test('keeps rendered display math spacing inside the CodeMirror block widget', (
     ].join('\n'));
     assert.match(annotation, /display:\s*none/);
 
-    const mathHighlight = ruleBody(
-        '.markdown-editor-host > .cm-editor .cm-mktero-math-display > .cm-mktero-pdf-annotation'
-    );
-    assert.match(mathHighlight, /display:\s*block/);
-    assert.match(mathHighlight, /width:\s*100%/);
-    assert.match(mathHighlight, /box-sizing:\s*border-box/);
-    assert.match(mathHighlight, /max-width:\s*100%/);
-    assert.match(mathHighlight, /padding:\s*0\.2em 0\.75em/);
+    const mark = ruleBody('.markdown-editor-host > .cm-editor .cm-mktero-math-display .cm-mktero-pdf-annotation');
+    assert.doesNotMatch(mark, /\b(?:padding|margin|line-height|font-size):/);
+    assert.match(mark, /text-decoration-line:\s*none/);
+    const underline = ruleBody([
+        '.markdown-editor-host > .cm-editor .cm-mktero-math-display .cm-mktero-pdf-annotation--underline',
+        '    :is(math > semantics, .math-display-equation-number, .math-fallback)',
+    ].join('\n'));
+    assert.match(underline, /box-shadow:\s*0 2px 0 var\(--mktero-math-underline-color\)/);
 });
 
 test('reveals the formula and table copy actions on hover or focus', () => {
@@ -1347,6 +1347,11 @@ test('styles Zotero-colored PDF annotations and their action popup', () => {
         underline,
         /text-decoration-color:\s*var\(--mktero-annotation-color\)/
     );
+
+    const formulaUnderline = ruleBody(
+        '.markdown-editor-host > .cm-editor .cm-mktero-math .cm-mktero-pdf-annotation--underline'
+    );
+    assert.match(formulaUnderline, /box-shadow:\s*0 2px 0 var\(--mktero-annotation-color\)/);
 
     const noteMarker = ruleBody(
         '.markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation-note'

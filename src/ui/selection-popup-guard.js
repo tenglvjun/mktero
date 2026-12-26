@@ -7,6 +7,19 @@ import {
 const POPUP_SELECTOR = '.selection-popup';
 const TRANSLATE = /translate\(\s*(-?(?:\d+\.?\d*|\.\d+))px\s*,\s*(-?(?:\d+\.?\d*|\.\d+))px\s*\)/;
 
+// Gecko may revoke the document wrapper before the next reader event. Even
+// reading defaultView on that wrapper then throws.
+export function isReaderDocumentClosed(document) {
+    if (!document) return true;
+    try {
+        const view = document.defaultView;
+        return view === null || Boolean(view?.closed);
+    }
+    catch {
+        return true;
+    }
+}
+
 // Zotero writes the popup position as translate() on an absolutely positioned
 // element whose static top is not the viewport origin. A correction therefore
 // has to be a delta from the popup's current border box, and only while that
@@ -31,13 +44,14 @@ export function installSelectionPopupGuard({
     let disposed = false;
     let queued = false;
     let applying = false;
+    const readerWindow = document.defaultView;
     const scrollTargets = new Set();
     const Observer = readerMutationObserver(document);
     const observer = Observer ? new Observer(request) : null;
 
     function request() {
         if (disposed) return;
-        if (!document.defaultView || document.defaultView.closed) {
+        if (isReaderDocumentClosed(document)) {
             dispose();
             return;
         }
@@ -78,8 +92,8 @@ export function installSelectionPopupGuard({
 
     function bindScrollTargets() {
         watchScroll(document);
-        watchScroll(document.defaultView);
-        watchScroll(safeCall(scrollTarget));
+        watchScroll(readerWindow);
+        safeCall(() => watchScroll(scrollTarget?.()));
     }
 
     function watchScroll(target) {
@@ -88,17 +102,24 @@ export function installSelectionPopupGuard({
         target.addEventListener('scroll', request, true);
     }
 
+    function onPageHide(event) {
+        if (!event.persisted) dispose();
+    }
+
     function dispose() {
         if (disposed) return;
         disposed = true;
-        observer?.disconnect();
+        // The reader and its nested PDF frame can go away independently.
+        safeCall(() => observer?.disconnect());
+        safeCall(() => readerWindow?.removeEventListener?.('pagehide', onPageHide));
         for (const target of scrollTargets) {
-            target.removeEventListener?.('scroll', request, true);
+            safeCall(() => target.removeEventListener?.('scroll', request, true));
         }
         scrollTargets.clear();
         onDispose?.();
     }
 
+    readerWindow?.addEventListener?.('pagehide', onPageHide);
     try {
         observer?.observe(document.documentElement || document, {
             subtree: true,
@@ -111,7 +132,13 @@ export function installSelectionPopupGuard({
         // A reader document that cannot be observed still gets the correction
         // scheduled below. Later Zotero repositions will not be followed.
     }
-    request();
+    try {
+        request();
+    }
+    catch (error) {
+        dispose();
+        throw error;
+    }
     return dispose;
 }
 

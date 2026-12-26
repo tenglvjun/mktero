@@ -1,4 +1,4 @@
-import { createVisibleMarkdownTextIndex } from '../markdown/markdown-visible-text.js';
+import { createVisibleMarkdownTextIndex, typesetFormulasInRange } from '../markdown/markdown-visible-text.js';
 import { DISPLAY_MATH_BLOCK, markdownWithDisplayMath } from '../markdown/markdown-math-blocks.js';
 import {
     createNormalizedTextIndex,
@@ -386,6 +386,59 @@ export function resolvePDFPageIndexHint(
     return nearestPages.length === 1 ? nearestPages[0] : null;
 }
 
+// A joined paragraph and a passage crossing a display equation both need
+// separate PDF regions. Only whitespace may be missing between fragments.
+export function resolveStitchedSourceRanges(sourceMap, range, markdown) {
+    const entries = overlappingSourceMapEntries(sourceMap, range, markdown.length);
+    const [entry] = entries;
+    if (!entry) return null;
+    const single = entries.length === 1;
+    if (single) {
+        if (entry.type !== 'text' || !entry.locationRanges
+            || entry.markdownFrom > range.from || entry.markdownTo < range.to) return null;
+    }
+    else if (!entries.some(isEquationEntry)) return null;
+
+    const displays = single ? null : new Map(typesetFormulasInRange(markdown, range)
+        .filter(formula => formula.display)
+        .map(formula => [formula.from, formula.to]));
+    const fragments = [];
+    let cursor = range.from;
+    for (const block of entries) {
+        const displayMath = isEquationEntry(block);
+        if (block.corrected || (block.type !== 'text' && !displayMath)) return null;
+        // An OCR box can only stand for a whole typeset display, never a
+        // partial formula, an image description or an edited expression.
+        if (displayMath && (displays.get(block.markdownFrom) !== block.markdownTo || block.locationRanges)) {
+            return null;
+        }
+        if (!block.locationRanges && block.locations.length !== 1) return null;
+        const pieces = block.locationRanges ?? [{ ...block, location: block.locations[0] }];
+        for (const piece of pieces) {
+            const from = Math.max(range.from, piece.markdownFrom);
+            const to = Math.min(range.to, piece.markdownTo);
+            if (from >= to) continue;
+            if (from < cursor || markdown.slice(cursor, from).trim()) return null;
+            const { pageIndex, bbox } = piece.location;
+            if (!block.locations.some(location => sameLocation(location, piece.location))) return null;
+            if (fragments.length && pageIndex < fragments.at(-1).pageIndex) return null;
+            const fragment = { from, to, pageIndex, bbox: [...bbox] };
+            if (displayMath) fragment.displayMath = true;
+            fragments.push(fragment);
+            cursor = to;
+        }
+    }
+    if (!fragments.length || markdown.slice(cursor, range.to).trim()) return null;
+    if (!single) return fragments;
+    // A single word may also occur in another panel on the same page.
+    const locations = fragments.length === 1 ? entry.locations : fragments;
+    return locations.some(part => !sameLocation(part, fragments[0])) ? fragments : null;
+}
+
+function isEquationEntry(entry) {
+    return entry.type === 'equation' || entry.type === 'interline_equation';
+}
+
 // A selection that fully contains exactly one mapped block identifies that
 // block's OCR region. The PDF text layer often mangles display equations, so
 // this region is the only reliable anchor for them.
@@ -617,15 +670,17 @@ export function isValidNormalizedSourceBBox(value) {
         && value[1] < value[3];
 }
 
+function sameLocation(left, right) {
+    return left.pageIndex === right.pageIndex
+        && left.bbox.every((value, index) => value === right.bbox[index]);
+}
+
 function appendUniqueLocation(locations, contentBlock) {
     const location = {
         pageIndex: contentBlock.pageIndex,
         bbox: [...contentBlock.bbox],
     };
-    const existing = locations.find(existing => (
-        existing.pageIndex === location.pageIndex
-        && existing.bbox.every((value, index) => value === location.bbox[index])
-    ));
+    const existing = locations.find(existing => sameLocation(existing, location));
     if (existing) return existing;
     locations.push(location);
     return location;
@@ -636,10 +691,7 @@ function appendMatchedTextRange(entry, matchedRange, location) {
     if (entry.locationRanges.some(existing => (
         existing.markdownFrom === matchedRange.from
         && existing.markdownTo === matchedRange.to
-        && existing.location.pageIndex === location.pageIndex
-        && existing.location.bbox.every((value, index) => (
-            value === location.bbox[index]
-        ))
+        && sameLocation(existing.location, location)
     ))) return;
     entry.locationRanges.push({
         markdownFrom: matchedRange.from,

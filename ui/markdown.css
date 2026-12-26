@@ -4632,6 +4632,14 @@ blockquote.mktero-note,
     text-underline-offset: 3px;
 }
 
+/* Gecko does not paint the surrounding text decoration through MathML. */
+.markdown-editor-host > .cm-editor .cm-mktero-math .cm-mktero-pdf-annotation--underline {
+    display: inline-block;
+    border-radius: 0;
+    text-decoration-line: none;
+    box-shadow: 0 2px 0 var(--mktero-annotation-color);
+}
+
 .markdown-editor-host > .cm-editor .cm-mktero-pdf-annotation:focus-visible {
     outline: 2px solid color-mix(
         in srgb,
@@ -6594,14 +6602,40 @@ blockquote.mktero-note,
     user-select: text;
 }
 
-.markdown-editor-host > .cm-editor .cm-mktero-math-display > .cm-mktero-pdf-annotation {
-    display: block;
-    width: 100%;
-    box-sizing: border-box;
-    max-width: 100%;
-    padding: 0.2em 0.75em;
-    border-radius: 6px;
-    cursor: pointer;
+/* In Gecko a propagated text decoration changes MathML script spacing.
+   Paint below the formula's own box, including tall fractions and scripts. */
+.markdown-editor-host > .cm-editor .cm-mktero-math-display .cm-mktero-pdf-annotation {
+    position: relative;
+    text-decoration-line: none;
+}
+
+.markdown-editor-host > .cm-editor .cm-mktero-math-display .cm-mktero-pdf-annotation-note {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 50%;
+}
+
+.markdown-editor-host > .cm-editor .cm-mktero-math-display .cm-mktero-pdf-annotation--highlight:is(
+    .cm-mktero-pdf-annotation--sync-pending, .cm-mktero-pdf-annotation--sync-failed
+)::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 -4px;
+    border-bottom: 1px dashed color-mix(in srgb, var(--muted) 70%, transparent);
+    pointer-events: none;
+}
+
+.markdown-editor-host > .cm-editor .cm-mktero-math-display .cm-mktero-pdf-annotation--highlight.cm-mktero-pdf-annotation--sync-failed::after {
+    border-bottom: 2px dotted var(--warning);
+}
+
+.markdown-editor-host > .cm-editor .cm-mktero-math-display .cm-mktero-pdf-annotation--underline {
+    --mktero-math-underline-color: var(--mktero-annotation-color);
+}
+
+.markdown-editor-host > .cm-editor .cm-mktero-math-display .cm-mktero-pdf-annotation--underline
+    :is(math > semantics, .math-display-equation-number, .math-fallback) {
+    box-shadow: 0 2px 0 var(--mktero-math-underline-color);
 }
 
 .markdown-editor-host > .cm-editor .cm-mktero-math annotation,

@@ -6,9 +6,9 @@ Create annotations from Markdown, write Zotero notes beside the paper, and corre
 
 ## Annotate from Markdown
 
-Existing Zotero text highlights and underlines load when a document opens.
+Existing Zotero text highlights and underlines load when a document opens. If a Zotero banner shifts the reader during a drag, Mktero cancels that selection. Drag again once the text settles.
 
-To mark several passages, choose `Highlight tool` or `Underline tool` in the top toolbar. Drag across original body text or a heading with a finger, pen, or mouse. Each time you release, Mktero saves a yellow annotation. Swipe in either margin to scroll. Choose the active tool again or press Esc to exit. The tool applies only to the current tab.
+To mark several passages, choose `Highlight tool` or `Underline tool` in the top toolbar. Drag across original body text or a heading with a finger, pen, or mouse. Release to save a yellow annotation. Swipe in either margin to scroll. Choose the active tool again or press Esc to exit. The tool applies only to the current tab.
 
 In `Bilingual` view, keep each drag within one original passage. To annotate translated text, select it and check the matching original in the popup.
 
@@ -73,7 +73,7 @@ The list uses the current pinned note. A missing PDF is marked unavailable. A re
 
 Open a note in the `Notes` column, including a standalone note if that is your target, or use the pinned research note. Then choose `Add to Note` from a text-selection popup, an annotation popup, or an item in the `Annotations` segment. The action identifies the actual target note; if another note is already open, it receives the passage.
 
-The passage is inserted the same way as in Zotero's PDF reader: highlighted text, a citation, and the page. Clicking that citation opens Zotero's PDF reader. Adding an ordinary selection does not save a highlight.
+The note includes highlighted text, a citation, and the page. Clicking the citation opens Zotero's PDF reader. Adding a selection directly uses the same PDF locations as highlighting it, with a source link for each page in order. This writes only to the note.
 
 After a successful `Add to Note`, a dismissible prompt appears outside the editor: `Excerpt added. You can now write your questions, critiques or connections.` Simply selecting text does not show it.
 
@@ -122,9 +122,15 @@ A drag that starts in a figure caption stays within that caption while the point
 
 A selection split into more than 512 separate parts is refused with a message. When an annotation overlaps a citation, table reference, or figure reference, the reference keeps interaction priority. Annotation actions remain available from surrounding marked text, the comment marker, or the sidebar.
 
-Common MinerU LaTeX math symbols and simple subscripts are normalized to the PDF's extracted text. Matching tolerates a few characters mangled by the PDF text layer, so selections containing formulas can still be located. A display formula whose LaTeX does not survive extraction falls back to that block's recorded OCR region.
+Mktero matches common LaTeX symbols, including square roots, to the glyphs in the PDF. It accounts for spacing between numbers and units and for PDFs that put superscripts before subscripts in the extracted text. When the same formula appears several times on a page, Mktero uses the saved PDF position and surrounding text to restore the mark in Markdown. A display formula whose LaTeX does not survive extraction falls back to that block's recorded OCR region.
 
-When locating Chinese text on a PDF page, Mktero can match across line breaks or extra spacing between Han characters. If more than one location matches, the page and surrounding text help identify it. If the match remains ambiguous, the annotation stays local.
+You can underline a display equation alone or drag through it from the surrounding text. In Markdown, the line appears below the formula and its number and preserves the spacing of subscripts and superscripts. When a complete, unedited equation has a single mapped PDF region, Mktero uses that region and checks the surrounding text separately. It saves the selected parts on the same page as one Zotero annotation. If any part cannot be located reliably, the mark stays local for retry.
+
+Some embedded fonts yield punctuation in place of superscripts or subscripts. Mktero checks the glyphs’ size, position and count against the formula and uses surrounding text to identify the passage. The saved annotation keeps the selected TeX. Mktero also recognizes differences in capitalization for words printed in small caps, even when a selection ends partway through the word. If the location is ambiguous, the mark stays local.
+
+In some chart titles, the PDF text layer returns control characters for spaces, commas and periods. Mktero can locate these titles when all letters match, the same code recurs at word breaks and each code has a consistent meaning. If the selection continues into body text on the same page, Mktero checks both mapped regions and saves one annotation covering the selected lines.
+
+When locating Chinese text, Mktero can match across line breaks or extra spacing between Han characters on a page. Some PDF fonts encode characters such as `页` as the lookalike radical `⻚`. Mktero matches these forms on each page and keeps the text you selected. If more than one location matches, the page and surrounding text help identify it. If the match remains ambiguous, the annotation stays local.
 
 When loading a PDF annotation back into Markdown, Mktero handles line-end hyphens that either join a split word or remain part of a compound word, including both forms in one annotation. Each complete candidate must retain ordinary word boundaries and unwrapped lexical hyphens; conflicting candidates stay ambiguous. Its PDF position and surrounding text help distinguish repeated passages. If a page header or a different PDF reading order prevents one side from matching anywhere, a unique match on the other side is enough. Conflicting contexts or multiple remaining matches stay marked as ambiguous.
 
@@ -132,11 +138,13 @@ Cross-page matching can leave out repeated notices at the physical top or bottom
 
 When the PDF character stream differs from the two-column reading order, Mktero can try a derived reading order when clear column, running-header, or floating-figure evidence supports it, then map the match back to the original characters and coordinates. A caption in the body font can also use an independent caption map bound to the current PDF and Markdown, after its complete text, unique match, full region, and separation from the body have been verified. OCR text that omits body passages is not treated as one continuous selection, and a figure number alone does not justify skipping ordinary prose. A floating block without enough evidence can still prevent cross-page matching; select each page separately, or choose the exact location in Zotero's PDF reader.
 
+When a joined paragraph has exact source ranges, Mktero checks each fragment inside its original PDF region, including separate regions on the same page. This works even when footnotes or chart labels interrupt the text. If any part is missing or ambiguous, the entire mark stays local. If you open the PDF first after a restart, Mktero checks the cached document and its page mapping before retrying. If it cannot verify the location, open the Markdown and choose `Retry Zotero sync` in the Annotations sidebar.
+
 A cross-page selection creates one Zotero annotation of the chosen type per page, keeping the whole Markdown selection navigable. A paragraph that resumes a page or two later is located the same way, across a full-page figure or running footer in between.
 
 #### Groups for cross-page and disjoint annotations
 
-Changing one part's color, or deleting it from Markdown, affects every part Mktero created for that selection. A comment stays on the part where it was written.
+Each new cross-page selection has its own group, even when it shares a page fragment with an earlier highlight. Changing one part's color or deleting it from Markdown affects every part Mktero created for that selection. A comment stays on the part where it was written.
 
 A translated selection can produce several Zotero annotations when the original passages are disjoint, even on the same PDF page. Mktero displays the group as one annotation in the reader.
 
@@ -158,13 +166,14 @@ If Zotero cannot host its note editor inside the tab, the note opens in Zotero's
 
 #### Formulas in added passages
 
-A formula inserted with a passage becomes a rendered note formula. Zotero's highlights cannot contain formulas, so the highlight stops before each formula and resumes after it; a display formula becomes its own block. Text keeps its highlight color and page link, while the formula has neither. The PDF annotation is unchanged.
+Mktero puts a passage with formulas in a Zotero blockquote so each text fragment keeps its source link when the editor saves the note. Highlights and underlines stop before each formula and resume after it. Formulas render separately, with display formulas in their own blocks. Click the adjoining text to return to the PDF.
 
 These cases keep Zotero's plain text:
 
 - A passage split across pages.
 - An annotation Mktero cannot place in Markdown.
 - An annotation whose text no longer matches its position.
+- A custom note template that cannot contain the source-linked formula passage.
 
 If Zotero's note editor changes in an unrecognized way, insertion falls back to Zotero's behavior without rendered formulas. For `Add Note from Annotations`, Zotero writes the note first; Mktero then saves it once more with formulas for each annotation it could place in Markdown, using the same rules.
 

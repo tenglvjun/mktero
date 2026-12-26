@@ -3,17 +3,18 @@ import {
     createHyphenFoldedPdfAnnotationTextIndex,
     createPdfAnnotationTextIndex,
     expandPdfAnnotationSourceRange,
-    normalizePdfAnnotationText,
 } from '../markdown/pdf-annotation-text.js';
 import {
     createVisibleMarkdownTextIndex,
-    expandMarkdownRangeToMathBoundaries,
     unescapeImageMathText,
 } from '../markdown/markdown-visible-text.js';
 import {
+    createTextQuoteFromVisibleIndex,
+    foldPDFRadicals,
     leadingCodePoints,
     MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_CODE_POINTS,
     normalizePDFAnnotationTextQuote,
+    normalizePDFSearchText,
     trailingCodePoints,
 } from './pdf-annotation.js';
 import { resolvePDFPageIndexHint } from './markdown-source-map.js';
@@ -123,6 +124,12 @@ export class MarkdownAnnotationOverlay {
     }
 
     async #match({ itemID, markdown, sourceMap }, state, annotation, text) {
+        // A short word can have thousands of occurrences. Keep the default
+        // math boundaries separate from the image-aware visible text index.
+        const expandMathRange = range => {
+            state.mathBoundaryIndex ||= createVisibleMarkdownTextIndex(markdown);
+            return state.mathBoundaryIndex.expandSourceRangeToMathBoundaries(range);
+        };
         const candidateResult = findTextOccurrences(
             state.index.text,
             text,
@@ -131,8 +138,7 @@ export class MarkdownAnnotationOverlay {
         const candidates = candidateResult.offsets;
         const exactRanges = candidateResult.truncated
             ? []
-            : candidates.map(candidate => expandMarkdownRangeToMathBoundaries(
-                markdown,
+            : candidates.map(candidate => expandMathRange(
                 expandPdfAnnotationSourceRange(
                     markdown,
                     state.index.sourceRange(candidate, text.length)
@@ -151,11 +157,12 @@ export class MarkdownAnnotationOverlay {
         if (!exactRange && exactPageRanges.length > 1) {
             const textQuote = await this.#locateTextQuote(
                 itemID,
-                annotation
+                annotation,
+                () => exactPageRanges.map(range => createTextQuoteFromVisibleIndex(range, state.index))
             );
             if (textQuote) {
                 state.normalizedIndex ||= createPdfAnnotationTextIndex(
-                    state.index.text,
+                    foldPDFRadicals(state.index.text),
                     offset => state.index.sourceOffsetAt(offset)
                 );
                 exactRange = selectTextQuoteCandidateRange(
@@ -172,10 +179,10 @@ export class MarkdownAnnotationOverlay {
                 exactRange
             ));
         }
-        const normalizedText = normalizePdfAnnotationText(text);
+        const normalizedText = normalizePDFSearchText(text);
         if (!state.normalizedIndex && !candidates.length) {
             state.normalizedIndex = createPdfAnnotationTextIndex(
-                state.index.text,
+                foldPDFRadicals(state.index.text),
                 offset => state.index.sourceOffsetAt(offset)
             );
         }
@@ -189,14 +196,8 @@ export class MarkdownAnnotationOverlay {
         const normalizedCandidates = normalizedCandidateResult.offsets;
         const normalizedRanges = normalizedCandidateResult.truncated
             ? []
-            : normalizedCandidates.map(candidate => (
-                expandMarkdownRangeToMathBoundaries(
-                    markdown,
-                    state.normalizedIndex.sourceRange(
-                        candidate,
-                        normalizedText.length
-                    )
-                )
+            : normalizedCandidates.map(candidate => expandMathRange(
+                state.normalizedIndex.sourceRange(candidate, normalizedText.length)
             ));
         const normalizedPageRanges = selectPageCandidates(
             normalizedRanges,
@@ -234,12 +235,7 @@ export class MarkdownAnnotationOverlay {
                 state.index.text
             );
             lineWrappedResult = lineWrappedAnnotationRanges(
-                state.index, state.lineWrappedIndex, text, range => {
-                    // This index has the same options as the standalone
-                    // boundary helper, and is parsed once per document.
-                    state.mathBoundaryIndex ||= createVisibleMarkdownTextIndex(markdown);
-                    return state.mathBoundaryIndex.expandSourceRangeToMathBoundaries(range);
-                }
+                state.index, state.lineWrappedIndex, text, expandMathRange
             );
         }
         const lineWrappedPageRanges = selectPageCandidates(
@@ -282,10 +278,10 @@ export class MarkdownAnnotationOverlay {
                 state.index.text
             );
             mathCompactCandidates = mathCompactAnnotationRanges(
-                markdown,
                 state.index,
                 state.mathCompactIndex,
-                text
+                text,
+                expandMathRange
             );
             const mathCompactRange = selectCandidateRange(
                 selectPageCandidates(
@@ -314,11 +310,11 @@ export class MarkdownAnnotationOverlay {
         return { reason: ambiguous ? 'ambiguous' : 'not-found' };
     }
 
-    async #locateTextQuote(itemID, annotation) {
+    async #locateTextQuote(itemID, annotation, candidateQuotes) {
         if (!this.locateTextQuote) return null;
         try {
             return normalizePDFAnnotationTextQuote(
-                await this.locateTextQuote(itemID, annotation)
+                await this.locateTextQuote(itemID, annotation, candidateQuotes)
             );
         }
         catch (error) {
@@ -382,7 +378,7 @@ function selectTextQuoteCandidateRange(
         normalizedIndex,
         range,
         textQuote,
-        normalizePdfAnnotationText,
+        normalizePDFSearchText,
         MAX_PDF_ANNOTATION_TEXT_QUOTE_CONTEXT_CODE_POINTS
     ));
     const exactMatches = ranges.filter((_, index) => (
@@ -545,7 +541,7 @@ function isWrappedHyphen(text, offset) {
 
 // Maps each math-compact occurrence of `text` through the visible index back
 // to Markdown, grown to whole formulas so no delimiter is left behind.
-function mathCompactAnnotationRanges(markdown, visibleIndex, compactIndex, text) {
+function mathCompactAnnotationRanges(visibleIndex, compactIndex, text, expandMathRange) {
     // A Zotero highlight's text is PDF text-layer text, so a misencoded
     // operator ("Ð" for \bigcup) reads back as the glyph it stands for.
     const key = createMathCompactTextIndex(text, { pdfTextLayer: true }).text;
@@ -558,6 +554,6 @@ function mathCompactAnnotationRanges(markdown, visibleIndex, compactIndex, text)
             visibleRange.from,
             visibleRange.to - visibleRange.from
         );
-        return [expandMarkdownRangeToMathBoundaries(markdown, sourceRange)];
+        return [expandMathRange(sourceRange)];
     });
 }

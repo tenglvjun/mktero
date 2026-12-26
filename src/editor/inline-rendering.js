@@ -4572,19 +4572,11 @@ function annotationsOverlappingRange(overlay, from, to) {
 }
 
 function wrapRenderedMathAnnotations(container, annotations, translate) {
-    const before = container.querySelectorAll(
-        '.cm-mktero-pdf-annotation'
-    ).length;
-    installRenderedAnnotations(container, annotations, translate);
-    const textual = container.querySelectorAll(
-        '.cm-mktero-pdf-annotation'
-    ).length > before;
-    if (textual) return;
+    // Each selection covers the whole widget. A DOM text range can split a
+    // MathML row and move its operands into an HTML span, even for x+y.
+    const tag = container.classList.contains('cm-mktero-math-display') ? 'div' : 'span';
     for (const annotation of annotations) {
-        const wrapper = container.ownerDocument.createElementNS(
-            XHTML_NAMESPACE,
-            'span'
-        );
+        const wrapper = createHTMLNode(container.ownerDocument, tag);
         wrapper.className = annotationClassName(annotation);
         for (const [name, value] of Object.entries(
             annotationAttributes(annotation, translate)

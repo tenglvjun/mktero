@@ -4,6 +4,7 @@ import {
     elementAtPointer,
     resolvePointerSelectionPoint,
     selectionFromPointer,
+    selectionViewportMoved,
 } from './reader-selection-style.js';
 
 const TRANSLATED_LINE = '.cm-mktero-translation-line, .cm-mktero-translation-pair-translated, '
@@ -85,6 +86,7 @@ export function createAnnotationToolController({
         }
         drag = {
             pointerId: event.pointerId, pointerType: event.pointerType,
+            viewport: view.scrollDOM.getBoundingClientRect(),
             x: event.clientX, y: event.clientY, threshold: event.pointerType === 'touch' ? 6 : 3,
             tool, doc: view.state.doc, anchor, preview: null, moved: false,
             marginScrollTop: margin ? view.scrollDOM.scrollTop : null,
@@ -136,6 +138,10 @@ export function createAnnotationToolController({
         if (drag.marginScrollTop !== null) {
             drag.moved = true;
             view.scrollDOM.scrollTop = drag.marginScrollTop + drag.y - event.clientY;
+            return false;
+        }
+        if (selectionViewportMoved(view, drag.viewport)) {
+            cancel();
             return false;
         }
         if (!drag.moved) {

@@ -6,9 +6,12 @@ export function isNumericCitationContent(text) {
 
 export function isLikelyNumericSuperscriptExponent(body, from, value) {
     if (!/^\s*\d+\s*$/u.test(value)) return false;
+    // Long author lists can contain thousands of affiliation marks. Start
+    // at each mark and read its base backwards, avoiding a scan from page 1.
     const preceding = String(body).slice(0, from);
-    if (/\d[ \t]*$/u.test(preceding)) return true;
-    const baseMatch = /([\p{L}_][\p{L}\p{N}_]*)([ \t]*)$/u.exec(preceding);
+    const basePattern = /(?<=(\d|[\p{L}_][\p{L}\p{N}_]*)([ \t]*))/uy;
+    basePattern.lastIndex = preceding.length;
+    const baseMatch = basePattern.exec(preceding);
     if (!baseMatch) return false;
     const base = baseMatch[1];
     const spacing = baseMatch[2];

@@ -701,11 +701,6 @@ globalThis.startup = async function startup({ id, rootURI }) {
             wasmUrl: `${rootURI}pdfjs/wasm/`,
         }),
     });
-    runtime.annotationActions = createZoteroAnnotationActions(Zotero, {
-        locateText: (itemID, text, options) => (
-            pdfAnnotationLocator.locate(itemID, text, options)
-        ),
-    });
     if (Zotero.Attachments && Zotero.Item) {
         runtime.savedMarkdownStore = createZoteroSavedMarkdownStore({
             zotero: Zotero,
@@ -734,13 +729,14 @@ globalThis.startup = async function startup({ id, rootURI }) {
     }
     const annotationOverlay = new MarkdownAnnotationOverlay({
         extractor: new ZoteroAnnotationExtractor(Zotero),
-        locateTextQuote: (itemID, annotation) => (
+        locateTextQuote: (itemID, annotation, candidateQuotes) => (
             pdfAnnotationLocator.locateTextQuote(
                 itemID,
                 annotation.text,
                 {
                     pdfPageIndexHint: annotation.pageIndex,
                     sortIndex: annotation.sortIndex,
+                    candidateQuotes,
                 }
             )
         ),
@@ -759,8 +755,15 @@ globalThis.startup = async function startup({ id, rootURI }) {
         onError: error => logMkteroError(error),
     });
     runtime.annotationGroups = annotationGroups;
+    runtime.annotationActions = createZoteroAnnotationActions(Zotero, {
+        annotationGroups,
+        locateText: (itemID, text, options) => (
+            pdfAnnotationLocator.locate(itemID, text, options)
+        ),
+    });
     const localAnnotations = new MarkdownLocalAnnotations({
         store: annotationStore,
+        readCachedDocument: itemID => runtime.extractor?.readCached(itemID, { offline: true }),
         createPDFAnnotation: (itemID, draft, context) => (
             runtime.annotationActions.createFromText(itemID, draft, context)
         ),

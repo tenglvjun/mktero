@@ -6,6 +6,7 @@ import {
 import { pdfSelectionPagesFromAnnotation } from '../core/pdf-selection-source-resolver.js';
 import {
     installSelectionPopupGuard,
+    isReaderDocumentClosed,
     pdfSelectionViewRect,
     readPdfSelectionRects,
 } from './selection-popup-guard.js';
@@ -33,16 +34,13 @@ export function registerReaderToolbar({
 
     let active = true;
     const popupGuards = new Map();
+    const selectionRequests = new WeakMap();
 
-    function ensureSelectionPopupGuard(reader, doc = getReaderDocument(reader)) {
-        if (!active || reader?.type !== 'pdf' || !doc?.querySelector) return;
-        for (const [existing, dispose] of [...popupGuards]) {
-            if (!existing.defaultView || existing.defaultView.closed) {
-                dispose();
-                popupGuards.delete(existing);
-            }
+    function ensureSelectionPopupGuard(reader, doc) {
+        if (!doc.querySelector || popupGuards.has(doc)) return;
+        for (const [existing, dispose] of popupGuards) {
+            if (isReaderDocumentClosed(existing)) dispose();
         }
-        if (popupGuards.has(doc)) return;
         try {
             popupGuards.set(doc, installSelectionPopupGuard({
                 document: doc,
@@ -52,7 +50,10 @@ export function registerReaderToolbar({
                     pdfViewWindow(reader)
                 ),
                 scrollTarget: () => pdfViewWindow(reader),
-                onDispose: () => popupGuards.delete(doc),
+                onDispose() {
+                    popupGuards.delete(doc);
+                    selectionRequests.delete(doc);
+                },
             }));
         }
         catch (error) {
@@ -88,7 +89,7 @@ export function registerReaderToolbar({
         append,
         suppressAvailableNotification = false,
     }) => {
-        if (!active || reader?.type !== 'pdf') return;
+        if (!active || reader?.type !== 'pdf' || isReaderDocumentClosed(doc)) return;
         ensureSelectionPopupGuard(reader, doc);
         if (!suppressAvailableNotification) notifyPDFReaderAvailable(reader);
         if (!doc.querySelector?.(MARKDOWN_BUTTON_SELECTOR)) {
@@ -107,9 +108,8 @@ export function registerReaderToolbar({
 
     // A deferred hash check belongs to one popup, even when a newer selection
     // has already replaced it in the same reader document.
-    const selectionRequests = new WeakMap();
     const selectionHandler = ({ reader, doc, params, append }) => {
-        if (!active || reader?.type !== 'pdf') return;
+        if (!active || reader?.type !== 'pdf' || isReaderDocumentClosed(doc)) return;
         ensureSelectionPopupGuard(reader, doc);
         if (typeof onOpenSelection !== 'function') return;
         const annotation = params?.annotation;
@@ -117,7 +117,7 @@ export function registerReaderToolbar({
         selectionRequests.set(doc, request);
         if (!pdfSelectionPagesFromAnnotation(annotation)) return;
         const show = () => {
-            if (!active || selectionRequests.get(doc) !== request || doc.defaultView?.closed) return;
+            if (!active || selectionRequests.get(doc) !== request || isReaderDocumentClosed(doc)) return;
             if (doc.querySelector?.(SELECTION_BUTTON_SELECTOR)) return;
             if (typeof isMarkdownReady === 'function' && !isMarkdownReady(reader, { onVerified: show })) return;
             selectionRequests.delete(doc);
@@ -243,7 +243,8 @@ function injectOpenReaderToolbars(
         notifyPDFReaderAvailable(reader);
         try {
             const doc = getReaderDocument(reader);
-            ensureSelectionPopupGuard?.(reader, doc);
+            if (reader.type !== 'pdf' || isReaderDocumentClosed(doc)) continue;
+            ensureSelectionPopupGuard(reader, doc);
             removeToolbarButtonsFromDocument(doc);
             const container = doc?.querySelector?.(CUSTOM_SECTIONS_SELECTOR);
             if (!container) continue;
@@ -269,7 +270,7 @@ function removeOpenReaderToolbarButtons(zotero) {
     for (const reader of getOpenReaders(zotero)) {
         try {
             const doc = getReaderDocument(reader);
-            removeToolbarButtonsFromDocument(doc);
+            if (!isReaderDocumentClosed(doc)) removeToolbarButtonsFromDocument(doc);
         }
         catch (error) {
             zotero.logError?.(error);

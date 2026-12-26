@@ -1732,6 +1732,33 @@ test('highlights a display math formula covered by an annotation', () => {
     dom.window.close();
 });
 
+test('keeps MathML intact when a formula and the passage containing it are both marked', t => {
+    const markdown = 'Before $x+y$.\n\n$$\nx+y\n$$\n\nAfter.';
+    const { editor, document, dom } = createAnnotationSelectionEditor(markdown, 'local');
+    t.after(() => {
+        editor.destroy();
+        dom.window.close();
+    });
+    const formulas = () => [...document.querySelectorAll('.cm-content math')].map(math => math.outerHTML);
+    const original = formulas();
+    assert.equal(original.length, 2);
+    const from = markdown.indexOf('$$');
+    const matched = [
+        { id: 'INLINE', type: 'underline', color: '#ff6666', text: 'x+y', ranges: [{ from: 7, to: 12 }] },
+        { id: 'DISPLAY', type: 'underline', color: '#ff6666', text: 'x+y', comment: 'Check',
+            ranges: [{ from, to: markdown.lastIndexOf('$$') + 2 }] },
+        { id: 'PASSAGE', type: 'highlight', color: '#ffd400', text: markdown,
+            ranges: [{ from: 0, to: markdown.length }] },
+    ];
+    editor.setDocument({ markdown, annotationOverlay: { matched, unmatched: [] } });
+    assert.deepEqual(formulas(), original);
+    for (const math of document.querySelectorAll('.cm-content math')) {
+        assert.ok(math.closest('.cm-mktero-pdf-annotation--underline'));
+        assert.ok(math.closest('.cm-mktero-pdf-annotation--highlight'));
+    }
+    assert.equal(document.querySelectorAll('.cm-mktero-math-display .cm-mktero-pdf-annotation-note').length, 1);
+});
+
 test('edits PDF annotation notes safely after clicking the note marker', async () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
@@ -1979,6 +2006,40 @@ function waitForAnnotationPopupToClose(dom, document) {
         observer.observe(document.body, { childList: true, subtree: true });
     });
 }
+
+test('dismisses an ordinary drag if a banner moves the reader and accepts the next drag', () => {
+    const dom = new JSDOM('<!doctype html><div id="editor"></div>', { pretendToBeVisual: true });
+    const { document, PointerEvent, MouseEvent } = dom.window;
+    const editor = createInlineMarkdownEditor({
+        document, parent: document.querySelector('#editor'), initialMarkdown: 'The original passage.',
+    });
+    try {
+        const scroller = document.querySelector('.cm-scroller');
+        const line = document.querySelector('.cm-line');
+        let top = 0;
+        scroller.getBoundingClientRect = () => new dom.window.DOMRect(0, top, 600, 400);
+        const drag = () => {
+            const pointer = { bubbles: true, button: 0, isPrimary: true, pointerType: 'mouse' };
+            line.dispatchEvent(new PointerEvent('pointerdown', pointer));
+            const range = document.createRange();
+            range.selectNodeContents(line);
+            document.getSelection().removeAllRanges();
+            document.getSelection().addRange(range);
+            top = 34;
+            line.dispatchEvent(new PointerEvent('pointerup', pointer));
+            line.dispatchEvent(new MouseEvent('mouseup', pointer));
+        };
+        drag();
+        assert.equal(document.getSelection().isCollapsed, true);
+        assert.equal(document.querySelector('.mktero-markdown-selection-actions'), null);
+        drag();
+        assert.ok(document.querySelector('.mktero-markdown-selection-actions'));
+    }
+    finally {
+        editor.destroy();
+        dom.window.close();
+    }
+});
 
 test('forwards the popup destination through source-selection preparation', async () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', { pretendToBeVisual: true });
