@@ -96,6 +96,7 @@ export function createSourceComparisonPanel({
     let generation = 0;
     let abortController = null;
     let pendingPromise = null;
+    let renderedRegionsKey = '';
 
     previousButton.addEventListener('click', () => {
         if (currentPageIndex <= 0) return;
@@ -116,6 +117,10 @@ export function createSourceComparisonPanel({
         panel.hidden = !open;
         if (!open) {
             cancelRender();
+            image.removeAttribute('src');
+            page.hidden = true;
+            renderedKey = '';
+            setRenderStatus('');
             return Promise.resolve();
         }
         return renderCurrentPage();
@@ -136,7 +141,6 @@ export function createSourceComparisonPanel({
             image.removeAttribute('src');
             page.hidden = true;
             renderedKey = '';
-            regions.replaceChildren();
             setRenderStatus('');
             return Promise.resolve();
         }
@@ -156,19 +160,32 @@ export function createSourceComparisonPanel({
         pageViewport.hidden = !hasPage;
         pageLabel.hidden = !hasPage;
         pageLabel.textContent = hasPage
-            ? translate('viewer.sourceComparisonPage', {
-                page: selectedPage.pageIndex + 1,
-                total: selection.pages.length,
-            })
+            ? selection.pages.length > 1
+                ? translate('viewer.sourceComparisonPage', {
+                    page: selectedPage.pageIndex + 1,
+                    index: currentPageIndex + 1,
+                    total: selection.pages.length,
+                })
+                : translate('viewer.sourcePeekPage', {
+                    page: selectedPage.pageIndex + 1,
+                })
             : '';
+        const hasMultiplePages = selection.pages.length > 1;
+        previousButton.hidden = !hasMultiplePages;
+        nextButton.hidden = !hasMultiplePages;
         previousButton.disabled = !hasPage || currentPageIndex === 0;
         nextButton.disabled = !hasPage
             || currentPageIndex >= selection.pages.length - 1;
-        pageControls.hidden = !hasPage || selection.pages.length < 2;
+        pageControls.hidden = !hasPage;
         syncRegions(selectedPage);
     }
 
     function syncRegions(selectedPage) {
+        const key = selectedPage
+            ? `${selectedPage.pageIndex}:${selectedPage.boxes.map(box => box.join(',')).join(';')}`
+            : '';
+        if (key === renderedRegionsKey) return;
+        renderedRegionsKey = key;
         regions.replaceChildren();
         if (!selectedPage) return;
         selectedPage.boxes.forEach((bbox, index) => {

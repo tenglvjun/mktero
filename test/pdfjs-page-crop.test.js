@@ -241,6 +241,75 @@ test('cancels an in-progress PDF page render when its signal aborts', async () =
     await renderer.dispose(42);
 });
 
+test('keeps a shared PDF load available when one waiting render is cancelled', async () => {
+    const pdf = createFakeDocument();
+    let resolveDocument;
+    let destroyCount = 0;
+    const loadingTask = {
+        promise: new Promise(resolve => {
+            resolveDocument = resolve;
+        }),
+        async destroy() {
+            destroyCount += 1;
+        },
+    };
+    const renderer = createPDFPageCropRenderer({
+        loadFile: async () => Uint8Array.from([1, 2, 3, 4]),
+        loadDocument: () => loadingTask,
+    });
+    const controller = new AbortController();
+    const location = { pageIndex: 0, bbox: [100, 100, 500, 400] };
+    const cancelled = renderer.render(42, location, {
+        createCanvas: createCanvasRecorder().createCanvas,
+        signal: controller.signal,
+    });
+    const current = renderer.render(42, location, {
+        createCanvas: createCanvasRecorder().createCanvas,
+    });
+
+    await Promise.resolve();
+    controller.abort();
+    resolveDocument(pdf);
+
+    await assert.rejects(cancelled, error => error.name === 'AbortError');
+    const result = await current;
+    assert.match(result.dataURL, /^data:image\/jpeg;base64,/);
+    assert.deepEqual(pdf.rendered, [1]);
+    assert.equal(destroyCount, 0);
+    await renderer.dispose(42);
+    assert.equal(destroyCount, 1);
+});
+
+test('disposing a PDF session cancels its active document load', async () => {
+    let rejectDocument;
+    let destroyCount = 0;
+    const renderer = createPDFPageCropRenderer({
+        loadFile: async () => Uint8Array.from([1, 2, 3, 4]),
+        loadDocument: () => ({
+            promise: new Promise((resolve, reject) => {
+                void resolve;
+                rejectDocument = reject;
+            }),
+            async destroy() {
+                destroyCount += 1;
+                const error = new Error('Loading task destroyed');
+                error.name = 'AbortError';
+                rejectDocument(error);
+            },
+        }),
+    });
+    const rendering = renderer.render(42, {
+        pageIndex: 0,
+        bbox: [100, 100, 500, 400],
+    }, { createCanvas: createCanvasRecorder().createCanvas });
+    await Promise.resolve();
+    await Promise.resolve();
+    await renderer.dispose(42);
+
+    await assert.rejects(rendering, error => error.name === 'AbortError');
+    assert.equal(destroyCount, 1);
+});
+
 test('rejects invalid locations and missing canvas rendering', async () => {
     const renderer = createPDFPageCropRenderer({
         loadFile: async () => Uint8Array.from([1, 2, 3, 4]),

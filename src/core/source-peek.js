@@ -10,12 +10,7 @@ export function selectSourcePeek(
     offset,
     documentLength = Infinity
 ) {
-    const selection = selectSourceMapEntry(
-        sourceMap,
-        offset,
-        documentLength
-    );
-    const entry = selection?.entry;
+    const entry = selectSourceMapEntry(sourceMap, offset, documentLength)?.entry;
     if (!entry) return null;
 
     const pageIndex = entry.locations[0].pageIndex;
@@ -39,11 +34,7 @@ export function selectSourceComparison(
     offset,
     documentLength = Infinity
 ) {
-    const selection = selectSourceMapEntry(
-        sourceMap,
-        offset,
-        documentLength
-    );
+    const selection = selectSourceMapEntry(sourceMap, offset, documentLength);
     if (!selection) {
         return {
             status: 'unavailable',
@@ -54,18 +45,13 @@ export function selectSourceComparison(
     }
 
     const pagesByIndex = new Map();
-    for (const location of selection.entry.locations) {
-        let page = pagesByIndex.get(location.pageIndex);
-        if (!page) {
-            page = { pageIndex: location.pageIndex, boxes: [] };
-            pagesByIndex.set(location.pageIndex, page);
-        }
-        if (page.boxes.some(box => (
-            box.every((coordinate, index) => coordinate === location.bbox[index])
-        ))) {
-            continue;
-        }
-        page.boxes.push([...location.bbox]);
+    const seen = new Set();
+    for (const { pageIndex, bbox } of selection.entry.locations) {
+        const key = [pageIndex, ...bbox].join(',');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!pagesByIndex.has(pageIndex)) pagesByIndex.set(pageIndex, { pageIndex, boxes: [] });
+        pagesByIndex.get(pageIndex).boxes.push([...bbox]);
     }
 
     return {

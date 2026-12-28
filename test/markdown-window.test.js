@@ -8725,6 +8725,13 @@ test('opens the synchronized PDF source comparison from the reader toolbar', asy
             'data:image/jpeg;base64,page-2'
         );
         assert.equal(rendered[0].options.maxWidth, 1200);
+        const { createCanvas, ownerDocument } = rendered[0].options;
+        assert.equal(ownerDocument === panel.ownerDocument, true);
+        const canvas = createCanvas(1200, 1500);
+        assert.equal(canvas.namespaceURI, 'http://www.w3.org/1999/xhtml');
+        assert.equal(canvas.isConnected, false);
+        assert.equal(panel.querySelector('.markdown-source-comparison-page-controls').hidden, false);
+        assert.equal(panel.querySelector('.markdown-source-comparison-page').textContent, 'Page 3');
         panel.querySelector('.markdown-source-comparison-region').click();
         await Promise.resolve();
         assert.deepEqual(opened, [{
@@ -8910,8 +8917,19 @@ test('keeps the PDF source peek across translation reading modes', async () => {
             comparisonPanel.querySelector(
                 '.markdown-source-comparison-page'
             ).textContent,
-            'Page 3 of 1'
+            'Page 3'
         );
+        assert.equal(peek.hidden, true);
+        view.render({ ...model, translationView: 'compare' });
+        editorOptions.onViewportChange(43);
+        await flushPeek();
+        assert.equal(comparisonPanel.querySelector('.markdown-source-comparison-status').dataset.state, 'matched');
+        assert.equal(comparisonPanel.querySelector('.markdown-source-comparison-page').textContent, 'Page 3');
+        assert.equal(rendered.at(-1).pageIndex, 2);
+        shadow.querySelector('#mktero-source-comparison-toggle').click();
+        await flushPeek();
+        assert.equal(peek.hidden, false);
+        assert.equal(caption.textContent, 'Page 3');
     }
     finally {
         view.destroy();

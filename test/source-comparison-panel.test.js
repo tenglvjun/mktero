@@ -23,7 +23,9 @@ function createPanel({ renderPage, openSourceLocation } = {}) {
     const { document } = parseHTML('<html><body></body></html>');
     const panel = createSourceComparisonPanel({
         document,
-        translate: (key, values = {}) => `${key} ${values.page || ''} ${values.total || ''}`.trim(),
+        translate: (key, { page, index, total } = {}) => key === 'viewer.sourcePeekPage'
+            ? `Page ${page}`
+            : [key, page, index, total].filter(Boolean).join(' '),
         renderPage: renderPage || (async location => ({
             dataURL: `data:image/jpeg;base64,page-${location.pageIndex}`,
             pageIndex: location.pageIndex,
@@ -60,6 +62,9 @@ test('opens with a high-resolution matched page and highlights each mapped regio
     assert.equal(panel.element.querySelectorAll('.markdown-source-comparison-region').length, 2);
     assert.ok(calls[0].options.maxWidth > 160);
     assert.ok(calls[0].options.maxHeight > 220);
+    assert.equal(panel.element.querySelector('.markdown-source-comparison-page-controls').hidden, false);
+    assert.equal(panel.element.querySelector('.markdown-source-comparison-previous').hidden, true);
+    assert.equal(panel.element.querySelector('.markdown-source-comparison-page').textContent, 'Page 3');
 });
 
 test('switches across source pages and opens the selected mapped region', async () => {
@@ -77,7 +82,7 @@ test('switches across source pages and opens the selected mapped region', async 
     next.click();
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    assert.equal(panel.element.querySelector('.markdown-source-comparison-page').textContent, 'viewer.sourceComparisonPage 5 2');
+    assert.equal(panel.element.querySelector('.markdown-source-comparison-page').textContent, 'viewer.sourceComparisonPage 5 2 2');
     panel.element.querySelector('.markdown-source-comparison-region').click();
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.deepEqual(opened, [{
@@ -157,4 +162,45 @@ test('shows a localized page error and keeps an unavailable page hidden', async 
         panel.element.querySelector('.markdown-source-comparison-page-shell').hidden,
         true
     );
+});
+
+test('only moves regions for a new paragraph on the same PDF page', async () => {
+    const calls = [];
+    const { panel } = createPanel({
+        renderPage: async source => {
+            calls.push(source);
+            return { dataURL: 'data:image/jpeg;base64,cGFnZQ==', pageIndex: source.pageIndex };
+        },
+    });
+    const map = [entry(0, 10, [location(2)]), entry(11, 20, [location(2, [100, 700, 500, 800])])];
+    await panel.update(map, 1, 20);
+    await panel.setOpen(true);
+    await panel.update(map, 12, 20);
+    assert.equal(calls.length, 1);
+    const region = panel.element.querySelector('.markdown-source-comparison-region');
+    assert.equal(region.style.top, '70%');
+    await panel.update(map, 13, 20);
+    assert.equal(panel.element.querySelector('.markdown-source-comparison-region') === region, true);
+    await panel.setOpen(false);
+    assert.equal(panel.element.querySelector('img').hasAttribute('src'), false);
+    panel.destroy();
+});
+
+test('closing or destroying comparison cancels pending renders and cannot publish old images', async () => {
+    const requests = [];
+    const { panel } = createPanel({
+        renderPage: (_, { signal }) => new Promise(resolve => requests.push({ signal, resolve })),
+    });
+    const image = panel.element.querySelector('img');
+    await panel.update([entry(0, 20, [location(0)])], 1, 20);
+    for (const end of [() => panel.setOpen(false), () => panel.destroy()]) {
+        const pending = panel.setOpen(true);
+        await Promise.resolve();
+        const { signal, resolve } = requests.at(-1);
+        end();
+        assert.equal(signal.aborted, true);
+        resolve({ pageIndex: 0, dataURL: 'data:image/jpeg;base64,cGFnZQ==' });
+        await pending;
+        assert.equal(image.hasAttribute('src'), false);
+    }
 });

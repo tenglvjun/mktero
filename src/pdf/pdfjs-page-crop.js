@@ -86,8 +86,8 @@ export function createPDFPageCropRenderer({
             const session = await ensureSession(itemID, {
                 createCanvas,
                 ownerDocument,
-                signal,
             });
+            if (!active) throw unavailableError();
             throwIfAborted(signal);
             const pageNumber = location.pageIndex + 1;
             if (pageNumber < 1 || pageNumber > session.document.numPages) {
@@ -137,26 +137,38 @@ export function createPDFPageCropRenderer({
         },
     };
 
-    async function ensureSession(itemID, { createCanvas, ownerDocument, signal }) {
+    async function ensureSession(itemID, { createCanvas, ownerDocument }) {
         const existing = sessions.get(itemID);
         if (existing?.ready) return existing.ready;
-        if (existing?.loading) return existing.loading;
+        if (existing?.loading) {
+            const ready = await existing.loading;
+            if (existing.disposed) throw unavailableError();
+            return ready;
+        }
 
+        const session = {
+            loading: null,
+            loadingTask: null,
+            ready: null,
+            disposed: false,
+        };
         const loading = loadSession(itemID, {
             createCanvas,
             ownerDocument,
-            signal,
+            session,
         });
-        sessions.set(itemID, { loading });
+        session.loading = loading;
+        sessions.set(itemID, session);
         try {
             const ready = await loading;
-            if (sessions.get(itemID)?.loading === loading) {
-                sessions.set(itemID, { ready });
+            if (session.disposed) throw unavailableError();
+            if (sessions.get(itemID) === session) {
+                session.ready = ready;
             }
             return ready;
         }
         catch (error) {
-            if (sessions.get(itemID)?.loading === loading) {
+            if (sessions.get(itemID) === session) {
                 sessions.delete(itemID);
             }
             throw error;
@@ -164,9 +176,13 @@ export function createPDFPageCropRenderer({
     }
 
     async function releaseSession(session) {
+        session.disposed = true;
         if (session.ready) {
             await destroySession(session.ready);
             return;
+        }
+        if (session.loadingTask) {
+            await destroyLoadingTask(session.loadingTask).catch(() => {});
         }
         try {
             await destroySession(await session.loading);
@@ -176,13 +192,11 @@ export function createPDFPageCropRenderer({
         }
     }
 
-    async function loadSession(itemID, { createCanvas, ownerDocument, signal }) {
-        throwIfAborted(signal);
+    async function loadSession(itemID, { createCanvas, ownerDocument, session }) {
         const fileData = await loadFile(itemID);
-        throwIfAborted(signal);
+        if (session.disposed) throw unavailableError();
         validatePDFData(fileData);
         const pdfData = Uint8Array.from(fileData);
-        throwIfAborted(signal);
         const loadingTask = loadDocument({
             data: pdfData,
             ownerDocument: ownerDocument || undefined,
@@ -201,8 +215,11 @@ export function createPDFPageCropRenderer({
         if (!loadingTask || typeof loadingTask !== 'object') {
             throw new Error('PDF.js loading task is unavailable');
         }
-        const abort = () => { void destroyLoadingTask(loadingTask); };
-        signal?.addEventListener?.('abort', abort, { once: true });
+        session.loadingTask = loadingTask;
+        if (session.disposed) {
+            await destroyLoadingTask(loadingTask).catch(() => {});
+            throw unavailableError();
+        }
         try {
             const document = await loadingTask.promise;
             if (!Number.isSafeInteger(document.numPages)
@@ -219,9 +236,6 @@ export function createPDFPageCropRenderer({
         catch (error) {
             await destroyLoadingTask(loadingTask).catch(() => {});
             throw error;
-        }
-        finally {
-            signal?.removeEventListener?.('abort', abort);
         }
     }
 }

@@ -40,6 +40,7 @@ import {
 import {
     resolvePDFPageIndexHint,
     resolveSourceMapRegion,
+    isValidSourceLocation,
 } from '../core/markdown-source-map.js';
 import {
     AI_TARGET_LANGUAGES,
@@ -562,6 +563,7 @@ class MarkdownTabView {
         this.temporaryReadingView = null;
         this.lastSavedReading = null;
         this.renderedSourceMap = [];
+        this.renderedSourceComparisonMap = [];
         this.sourcePeekTimer = null;
         this.sourcePeekMicrotask = false;
         this.sourcePeekGeneration = 0;
@@ -959,6 +961,7 @@ class MarkdownTabView {
                 this.syncOutline('');
                 this.syncNotes(createEmptyAnnotationOverlay(), 0);
                 this.renderedSourceMap = [];
+                this.renderedSourceComparisonMap = [];
                 this.hideSourcePeek();
                 this.closeDocumentSearch({ restoreFocus: false });
             }
@@ -986,6 +989,7 @@ class MarkdownTabView {
                 this.syncOutline('');
                 this.syncNotes(createEmptyAnnotationOverlay(), 0);
                 this.renderedSourceMap = [];
+                this.renderedSourceComparisonMap = [];
                 this.hideSourcePeek();
                 this.closeDocumentSearch({ restoreFocus: false });
                 this.editor.setCorrectionState?.({ enabled: false });
@@ -1224,6 +1228,12 @@ class MarkdownTabView {
                         model.translationBlockRanges
                     )
                     : sourceMap;
+                this.renderedSourceComparisonMap = comparisonView
+                    ? mapSourceMapToComparisonReading(
+                        model.sourceMap,
+                        model.translationBlockRanges
+                    )
+                    : this.renderedSourceMap;
                 this.renderedRenderMode = 'markdown';
                 this.renderedTranslationView = nextView;
                 this.renderedTranslationBlockRanges = Array.isArray(
@@ -2314,7 +2324,13 @@ class MarkdownTabView {
             document: this.document,
             translate: (key, values) => this.t(key, values),
             renderPage: (location, options) => (
-                this.model.onRenderSourcePeek?.(location, options)
+                this.model.onRenderSourcePeek?.(location, {
+                    ...options,
+                    createCanvas: (width, height) => (
+                        this.createSourceComparisonCanvas(width, height)
+                    ),
+                    ownerDocument: this.document,
+                })
             ),
             openSourceLocation: location => this.openSourceLocation(location),
         });
@@ -6274,7 +6290,7 @@ class MarkdownTabView {
         if (next) {
             this.hideSourcePeek();
             void this.elements.sourceComparisonPanel.update(
-                this.renderedSourceMap,
+                this.renderedSourceComparisonMap,
                 this.activeNavigationOffset,
                 (this.renderedMarkdown || '').length
             );
@@ -9305,7 +9321,7 @@ class MarkdownTabView {
         this.scheduleSourcePeek();
         if (this.sourceComparisonOpen) {
             void this.elements.sourceComparisonPanel.update(
-                this.renderedSourceMap,
+                this.renderedSourceComparisonMap,
                 this.activeNavigationOffset,
                 (this.renderedMarkdown || '').length
             );
@@ -9434,6 +9450,14 @@ class MarkdownTabView {
         canvas.height = Math.max(1, Math.ceil(Number(height) || 1));
         canvas.hidden = true;
         this.ensureSourcePeekCanvasHost().appendChild(canvas);
+        return canvas;
+    }
+
+    createSourceComparisonCanvas(width, height) {
+        const canvas = this.document.createElementNS(XHTML_NAMESPACE, 'canvas');
+        canvas.width = Math.max(1, Math.ceil(Number(width) || 1));
+        canvas.height = Math.max(1, Math.ceil(Number(height) || 1));
+        canvas.hidden = true;
         return canvas;
     }
 
@@ -10484,6 +10508,46 @@ function mapSourceMapToComparison(sourceMap, blockRanges) {
             ...(locationRanges === undefined ? {} : { locationRanges }),
         }];
     });
+}
+
+function mapSourceMapToComparisonReading(sourceMap, blockRanges) {
+    const sourceSide = mapSourceMapToComparison(sourceMap, blockRanges);
+    if (!Array.isArray(sourceMap) || !Array.isArray(blockRanges)) {
+        return sourceSide;
+    }
+
+    const translationSide = blockRanges.flatMap(block => {
+        const from = block?.comparisonTranslationFrom;
+        const to = block?.comparisonTranslationTo;
+        if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to <= from) {
+            return [];
+        }
+
+        const locations = [];
+        const seen = new Set();
+        for (const entry of sourceMap) {
+            if (!mapSourceRangeToComparison({
+                from: entry?.markdownFrom,
+                to: entry?.markdownTo,
+            }, [block])) {
+                continue;
+            }
+            for (const location of entry.locations || []) {
+                if (!isValidSourceLocation(location)) continue;
+                const key = `${location.pageIndex}:${location.bbox?.join(',')}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                locations.push({
+                    pageIndex: location.pageIndex,
+                    bbox: [...location.bbox],
+                });
+            }
+        }
+        return locations.length
+            ? [{ type: 'text', markdownFrom: from, markdownTo: to, locations }]
+            : [];
+    });
+    return [...sourceSide, ...translationSide];
 }
 
 // The source peek reads this map in translated-view coordinates. The PDF

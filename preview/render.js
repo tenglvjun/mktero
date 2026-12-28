@@ -308,8 +308,8 @@ function drawCode(context, item, segment, style) {
 
 // The reader's source peek shows a small page thumbnail; production encodes a
 // downscaled copy of the PDF reader's page canvas the same way.
-export function renderPageThumbnail(page, options, { createCanvas, maxWidth = 160, maxHeight = 220 }) {
-    const scale = Math.min(maxWidth / PAGE_WIDTH, maxHeight / PAGE_HEIGHT) * 2;
+export function renderPageThumbnail(page, options, { createCanvas, maxWidth = 320, maxHeight = 440 }) {
+    const scale = Math.min(maxWidth / PAGE_WIDTH, maxHeight / PAGE_HEIGHT);
     const canvas = createCanvas(1, 1);
     drawPage(canvas, page, { ...options, scale });
     return canvas.toDataURL('image/jpeg', 0.86);
