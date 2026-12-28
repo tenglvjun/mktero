@@ -101,7 +101,12 @@ test('shows an initial synchronization failure that settles before the reader be
             if (value === undefined) delete globalThis[key];
             else globalThis[key] = value;
         }
-        await fs.rm(profile, { recursive: true, force: true });
+        await fs.rm(profile, {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 100,
+        });
     });
     const cacheKey = await createMarkdownCacheKey(bytes, { parserProfile: MISTRAL_PARSER_PROFILE_ID });
     await createZoteroMarkdownCache({ zotero, ioUtils, pathUtils }).put(cacheKey, {
