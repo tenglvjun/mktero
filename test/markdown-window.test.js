@@ -4634,6 +4634,7 @@ test('keeps reading controls in a toolbar above the Markdown body', () => {
             )),
             [
                 'markdown-typography',
+            'mktero-source-comparison-toggle',
                 'mktero-focus-toggle',
                 'markdown-toolbar-divider',
                 'mktero-document-search-toggle',
@@ -8671,6 +8672,84 @@ test('shows a PDF source peek for the current paragraph and opens the PDF', asyn
     }
 });
 
+test('opens the synchronized PDF source comparison from the reader toolbar', async () => {
+    const opened = [];
+    const rendered = [];
+    const markdown = 'First paragraph. Second paragraph.';
+    const sourceMap = [
+        {
+            type: 'text',
+            markdownFrom: 0,
+            markdownTo: 17,
+            locations: [{ pageIndex: 2, bbox: [100, 100, 500, 300] }],
+        },
+        {
+            type: 'text',
+            markdownFrom: 18,
+            markdownTo: markdown.length,
+            locations: [{ pageIndex: 4, bbox: [200, 300, 700, 500] }],
+        },
+    ];
+    const { view, shadow } = createView(createModel({
+        status: 'ready',
+        progress: 100,
+        markdown,
+        sourceMap,
+        onOpenSourceInPDF: source => opened.push(source),
+        onRenderSourcePeek: (source, options) => {
+            rendered.push({ source, options });
+            return {
+                dataURL: `data:image/jpeg;base64,page-${source.pageIndex}`,
+                pageIndex: source.pageIndex,
+            };
+        },
+    }), {}, { readerSourcePeek: false });
+
+    try {
+        const toggle = shadow.querySelector('#mktero-source-comparison-toggle');
+        const layout = shadow.querySelector('.markdown-reading-layout');
+        const panel = shadow.querySelector('.markdown-source-comparison');
+        assert.equal(toggle.hidden, false);
+        assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+
+        toggle.click();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+        assert.equal(layout.classList.contains('has-source-comparison'), true);
+        assert.equal(panel.hidden, false);
+        assert.equal(
+            panel.querySelector('.markdown-source-comparison-image').getAttribute('src'),
+            'data:image/jpeg;base64,page-2'
+        );
+        assert.equal(rendered[0].options.maxWidth, 1200);
+        panel.querySelector('.markdown-source-comparison-region').click();
+        await Promise.resolve();
+        assert.deepEqual(opened, [{
+            pageIndex: 2,
+            bbox: [100, 100, 500, 300],
+        }]);
+
+        view.syncActiveNavigation(24);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        assert.equal(
+            panel.querySelector('.markdown-source-comparison-image').getAttribute('src'),
+            'data:image/jpeg;base64,page-4'
+        );
+
+        toggle.click();
+        assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+        assert.equal(panel.hidden, true);
+    }
+    finally {
+        view.destroy();
+    }
+});
+
 test('hides the PDF source peek when the document has no mapping', async () => {
     const rendered = [];
     const { view, shadow } = createView(createModel({
@@ -8814,6 +8893,25 @@ test('keeps the PDF source peek across translation reading modes', async () => {
         await flushPeek();
         assert.equal(peek.hidden, false);
         assert.equal(caption.textContent, 'Page 3');
+
+        shadow.querySelector('#mktero-source-comparison-toggle').click();
+        await flushPeek();
+        const comparisonPanel = shadow.querySelector(
+            '.markdown-source-comparison'
+        );
+        assert.equal(comparisonPanel.hidden, false);
+        assert.equal(
+            comparisonPanel.querySelector(
+                '.markdown-source-comparison-status'
+            ).dataset.state,
+            'matched'
+        );
+        assert.equal(
+            comparisonPanel.querySelector(
+                '.markdown-source-comparison-page'
+            ).textContent,
+            'Page 3 of 1'
+        );
     }
     finally {
         view.destroy();

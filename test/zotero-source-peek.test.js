@@ -87,3 +87,53 @@ test('falls back to the PDF.js crop renderer when no page canvas exists', async 
     assert.equal(calls[0].itemID, 7);
     assert.equal(calls[0].location, location);
 });
+
+test('uses PDF.js for a high-resolution source comparison page', async () => {
+    const pageCanvas = createCanvas(1200, 1600);
+    const calls = [];
+    const zotero = {
+        Reader: {
+            _readers: [{
+                itemID: 42,
+                type: 'pdf',
+                _internalReader: {
+                    _primaryView: {
+                        _iframeWindow: {
+                            document: { createElement: () => createCanvas() },
+                            PDFViewerApplication: {
+                                pdfViewer: {
+                                    getPageView: () => ({ canvas: pageCanvas }),
+                                },
+                            },
+                        },
+                    },
+                },
+            }],
+        },
+    };
+    const renderer = createZoteroSourcePeekRenderer({
+        zotero,
+        cropRenderer: {
+            async render(itemID, location, options) {
+                calls.push({ itemID, location, options });
+                return {
+                    dataURL: 'data:image/jpeg;base64,aGlnaC1yZXM=',
+                    pageIndex: location.pageIndex,
+                };
+            },
+        },
+    });
+    const location = { pageIndex: 0, bbox: [100, 100, 400, 300] };
+
+    await renderer.render(42, location, {
+        createCanvas,
+        maxWidth: 960,
+        maxHeight: 1400,
+    });
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].itemID, 42);
+    assert.equal(calls[0].location, location);
+    assert.equal(calls[0].options.maxWidth, 960);
+    assert.equal(calls[0].options.maxHeight, 1400);
+});

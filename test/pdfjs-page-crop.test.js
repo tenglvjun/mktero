@@ -130,6 +130,117 @@ test('renders a full-page thumbnail and reuses a rendered page', async () => {
     assert.equal(pdf.destroyed, true);
 });
 
+test('renders a higher-resolution page when a larger output size is requested', async () => {
+    const pdf = createFakeDocument();
+    const canvases = createCanvasRecorder();
+    const renderer = createPDFPageCropRenderer({
+        loadFile: async () => Uint8Array.from([1, 2, 3, 4]),
+        loadDocument: () => ({
+            promise: Promise.resolve(pdf),
+            async destroy() {},
+        }),
+    });
+
+    const result = await renderer.render(42, {
+        pageIndex: 0,
+        bbox: [100, 100, 900, 900],
+    }, {
+        createCanvas: canvases.createCanvas,
+        maxWidth: 600,
+        maxHeight: 900,
+    });
+
+    const outputCanvas = canvases.canvases.at(-1);
+    assert.equal(outputCanvas.width, 600);
+    assert.equal(outputCanvas.height, 900);
+    assert.match(result.dataURL, /600x900$/u);
+    assert.deepEqual(pdf.rendered, [1]);
+    await renderer.dispose(42);
+});
+
+test('caps requested output dimensions at the canvas edge limit', async () => {
+    const pdf = createFakeDocument({ pageWidth: 1000, pageHeight: 1000 });
+    const canvases = createCanvasRecorder();
+    const renderer = createPDFPageCropRenderer({
+        loadFile: async () => Uint8Array.from([1, 2, 3, 4]),
+        loadDocument: () => ({
+            promise: Promise.resolve(pdf),
+            async destroy() {},
+        }),
+    });
+
+    await renderer.render(42, {
+        pageIndex: 0,
+        bbox: [100, 100, 900, 900],
+    }, {
+        createCanvas: canvases.createCanvas,
+        maxWidth: 4000,
+        maxHeight: 4000,
+    });
+
+    const outputCanvas = canvases.canvases.at(-1);
+    assert.ok(outputCanvas.width <= 2048);
+    assert.ok(outputCanvas.height <= 2048);
+    await renderer.dispose(42);
+});
+
+test('cancels an in-progress PDF page render when its signal aborts', async () => {
+    let cancelCount = 0;
+    let renderStarted;
+    const started = new Promise(resolve => {
+        renderStarted = resolve;
+    });
+    const pdf = {
+        numPages: 1,
+        async getPage() {
+            return {
+                getViewport() {
+                    return { width: 400, height: 600 };
+                },
+                render() {
+                    let rejectRender;
+                    return {
+                        promise: new Promise((resolve, reject) => {
+                            void resolve;
+                            rejectRender = reject;
+                            renderStarted();
+                        }),
+                        cancel() {
+                            cancelCount += 1;
+                            const error = new Error('Render cancelled');
+                            error.name = 'AbortError';
+                            rejectRender(error);
+                        },
+                    };
+                },
+                cleanup() {},
+            };
+        },
+        async destroy() {},
+    };
+    const renderer = createPDFPageCropRenderer({
+        loadFile: async () => Uint8Array.from([1, 2, 3, 4]),
+        loadDocument: () => ({
+            promise: Promise.resolve(pdf),
+            async destroy() {},
+        }),
+    });
+    const controller = new AbortController();
+    const rendering = renderer.render(42, {
+        pageIndex: 0,
+        bbox: [100, 100, 500, 400],
+    }, {
+        createCanvas: createCanvasRecorder().createCanvas,
+        signal: controller.signal,
+    });
+
+    await started;
+    controller.abort();
+    await assert.rejects(rendering, error => error.name === 'AbortError');
+    assert.equal(cancelCount, 1);
+    await renderer.dispose(42);
+});
+
 test('rejects invalid locations and missing canvas rendering', async () => {
     const renderer = createPDFPageCropRenderer({
         loadFile: async () => Uint8Array.from([1, 2, 3, 4]),

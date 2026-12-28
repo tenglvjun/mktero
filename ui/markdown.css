@@ -2068,6 +2068,194 @@ main {
     padding-inline-end: 0;
 }
 
+.markdown-reading-layout.has-source-comparison {
+    display: grid;
+    grid-template-columns: minmax(0, 58fr) minmax(280px, 42fr);
+}
+
+.markdown-reading-layout.has-source-comparison > .markdown-reading-pane {
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 100%;
+}
+
+.markdown-reading-layout.has-source-comparison .markdown-source-peek {
+    display: none;
+}
+
+.markdown-source-comparison {
+    display: flex;
+    width: 42%;
+    min-width: 280px;
+    max-width: 560px;
+    min-height: 0;
+    flex: 0 1 42%;
+    flex-direction: column;
+    overflow: hidden;
+    border-inline-start: 1px solid var(--border);
+    color: var(--text);
+    background: var(--reader-background);
+}
+
+.markdown-source-comparison[hidden] {
+    display: none;
+}
+
+.markdown-source-comparison [hidden] {
+    display: none;
+}
+
+.markdown-source-comparison-header {
+    display: flex;
+    min-height: 42px;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 12px;
+    border-block-end: 1px solid var(--border-subtle);
+}
+
+.markdown-source-comparison-title {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--text);
+    font: 600 12px/1.4 var(--ui-font);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.markdown-source-comparison-page-controls {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.markdown-source-comparison-page-controls[hidden] {
+    display: none;
+}
+
+.markdown-source-comparison-page-controls button {
+    display: grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    background: transparent;
+    cursor: pointer;
+}
+
+.markdown-source-comparison-page-controls button:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+    color: var(--accent);
+}
+
+.markdown-source-comparison-page-controls button:disabled {
+    cursor: default;
+    opacity: 0.42;
+}
+
+.markdown-source-comparison-page {
+    min-width: 70px;
+    color: var(--muted);
+    font: 11px/1.4 var(--ui-font);
+    text-align: center;
+    white-space: nowrap;
+}
+
+.markdown-source-comparison-status,
+.markdown-source-comparison-render-status {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 7px 12px;
+    color: var(--muted);
+    font: 11px/1.4 var(--ui-font);
+}
+
+.markdown-source-comparison-status[data-state='matched'] {
+    color: var(--text);
+}
+
+.markdown-source-comparison-status[data-state='previous'] {
+    color: var(--warning, #9b6517);
+}
+
+.markdown-source-comparison-viewport {
+    display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
+    justify-content: center;
+    overflow: auto;
+    padding: 12px;
+    background: color-mix(in srgb, var(--reader-background) 92%, #000);
+}
+
+.markdown-source-comparison-page-shell {
+    position: relative;
+    width: min(100%, 520px);
+    height: max-content;
+    flex: 0 0 auto;
+    align-self: flex-start;
+    background: #fff;
+    box-shadow: 0 2px 12px rgb(0 0 0 / 20%);
+}
+
+.markdown-source-comparison-image {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #fff;
+}
+
+.markdown-source-comparison-regions {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.markdown-source-comparison-region {
+    position: absolute;
+    min-width: 4px;
+    min-height: 4px;
+    padding: 0;
+    border: 2px solid color-mix(in srgb, var(--accent) 88%, #fff);
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 12%);
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.markdown-source-comparison-region:hover,
+.markdown-source-comparison-region:focus-visible {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    outline-offset: 1px;
+}
+
+.markdown-source-comparison-toggle[aria-pressed='true'] {
+    border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+
+@media (max-width: 760px) {
+    .markdown-reading-layout.has-source-comparison .markdown-source-comparison {
+        position: absolute;
+        z-index: 4;
+        inset: 0;
+        width: auto;
+        max-width: none;
+        border-inline-start: 0;
+    }
+}
+
 .markdown-focus-exit {
     display: grid;
     width: 30px;

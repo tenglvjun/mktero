@@ -39,6 +39,7 @@ Use the lightning icon (`Test connection`) next to the AI provider to validate a
 | Reading theme | Optional, Auto by default | The page, toolbar, outline, notes list, and reader dialogs change together. Auto follows the system between Soft White and Dark Gray. You can also choose a fixed theme. Pure White uses black text on white. Snow and Sepia offer cooler and warmer paper colors. |
 | Line height, column width, and alignment | Optional | Choose tight/standard/loose spacing, a narrow/standard/wide measure, and left-aligned or justified text. Left aligned is the default. The column follows the window width, up to 45rem (narrow), 80rem (standard), or 120rem (wide). Text, figures, tables, and code share that width. Figure and table captions follow the line spacing and use 90% of the body font size, with a minimum of 14 px. |
 | PDF source thumbnail | Optional, on by default | Show a live PDF crop of the current paragraph. The same switch is in the reader's `Typography` panel |
+| PDF source comparison | Optional, off by default in each tab | Open the PDF page beside Markdown, highlight mapped regions, and switch between source pages for a cross-page passage |
 | Double-click to correct while reading | Optional, off by default | Enable to open a correction by double-clicking text or an editable table cell while reading. Changes apply to open Markdown tabs |
 
 For controls inside the reader, see [Adjust the reading view](./reading.md#adjust-the-reading-view).

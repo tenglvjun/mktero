@@ -954,6 +954,28 @@ test('keeps the PDF source peek below the reader toolbar dropdowns', () => {
     );
 });
 
+test('keeps source comparison pages and mapped regions inside the reading layout', () => {
+    const comparison = ruleBody('.markdown-source-comparison');
+    const page = ruleBody('.markdown-source-comparison-page-shell');
+    const region = ruleBody('.markdown-source-comparison-region');
+    const hiddenPanel = ruleBody('.markdown-source-comparison[hidden]');
+    const narrow = ruleBody(
+        '.markdown-reading-layout.has-source-comparison .markdown-source-comparison'
+    );
+    const comparisonLayout = ruleBody(
+        '.markdown-reading-layout.has-source-comparison'
+    );
+
+    assert.match(comparison, /min-width:\s*280px/);
+    assert.match(comparison, /max-width:\s*560px/);
+    assert.match(comparisonLayout, /grid-template-columns:\s*minmax\(0, 58fr\) minmax\(280px, 42fr\)/);
+    assert.match(page, /position:\s*relative/);
+    assert.match(region, /position:\s*absolute/);
+    assert.match(region, /pointer-events:\s*auto/);
+    assert.match(hiddenPanel, /display:\s*none/);
+    assert.match(narrow, /position:\s*absolute/);
+});
+
 test('keeps document translation status legible without crowding the toolbar', () => {
     const action = ruleBody('.markdown-translation-action');
     const controls = ruleBody('.markdown-translation-controls');

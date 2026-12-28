@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
     normalizedBBoxToCanvasRect,
     paddedNormalizedBBox,
+    selectSourceComparison,
     selectSourcePeek,
     sourcePeekKey,
 } from '../src/core/source-peek.js';
@@ -81,6 +82,58 @@ test('returns null without a usable mapping', () => {
     assert.equal(selectSourcePeek([
         entry(0, 10, [{ pageIndex: 0, bbox: [0, 0, 0, 0] }]),
     ], 4, 10), null);
+});
+
+test('returns every source page and region for the matching paragraph', () => {
+    const comparison = selectSourceComparison([
+        entry(0, 40, [
+            location(3, [100, 200, 300, 400]),
+            location(3, [500, 200, 700, 400]),
+            location(4, [100, 100, 900, 250]),
+            location(3, [100, 200, 300, 400]),
+        ]),
+    ], 12, 40);
+
+    assert.deepEqual(comparison, {
+        status: 'matched',
+        markdownFrom: 0,
+        markdownTo: 40,
+        pages: [
+            {
+                pageIndex: 3,
+                boxes: [
+                    [100, 200, 300, 400],
+                    [500, 200, 700, 400],
+                ],
+            },
+            { pageIndex: 4, boxes: [[100, 100, 900, 250]] },
+        ],
+    });
+});
+
+test('marks a previous source entry when the reading offset has no direct match', () => {
+    const comparison = selectSourceComparison([
+        entry(0, 20, [location(1)]),
+        entry(40, 80, [location(3)]),
+    ], 30, 80);
+
+    assert.equal(comparison.status, 'previous');
+    assert.equal(comparison.markdownFrom, 0);
+    assert.deepEqual(comparison.pages, [{
+        pageIndex: 1,
+        boxes: [[100, 200, 800, 360]],
+    }]);
+});
+
+test('reports unavailable when there is no preceding source entry', () => {
+    assert.deepEqual(selectSourceComparison([
+        entry(10, 20, [location(0)]),
+    ], 4, 20), {
+        status: 'unavailable',
+        markdownFrom: null,
+        markdownTo: null,
+        pages: [],
+    });
 });
 
 test('builds a stable peek key and padded canvas crop', () => {

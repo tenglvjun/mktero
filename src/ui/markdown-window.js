@@ -4,6 +4,7 @@ import {
     createReaderSwitch,
     navigateReaderOptions,
 } from './reader-controls.js';
+import { createSourceComparisonPanel } from './source-comparison-panel.js';
 import { createParsingOptionsDialog } from './mineru-options-dialog.js';
 import { localizeConversionError } from './provider-neutral-copy.js';
 import { createInlineMarkdownEditor } from '../editor/inline-markdown-editor.js';
@@ -566,6 +567,7 @@ class MarkdownTabView {
         this.sourcePeekGeneration = 0;
         this.sourcePeekKey = '';
         this.sourcePeekLocation = null;
+        this.sourceComparisonOpen = false;
         this.focusMode = false;
         this.focusModeRestore = null;
         this.outlineSegment = OUTLINE_SEGMENT_HEADINGS;
@@ -1362,6 +1364,7 @@ class MarkdownTabView {
         this.clearTranslationToast();
         this.clearCorrectionUndo();
         this.hideSourcePeek();
+        this.elements.sourceComparisonPanel?.destroy();
         try {
             this.model.onDisposeSourcePeek?.();
         }
@@ -2307,6 +2310,15 @@ class MarkdownTabView {
         // it to the editor would place it over the toolbar and its dropdowns,
         // which live in the toolbar's own stacking context.
         readingLayout.appendChild(sourcePeek);
+        const sourceComparisonPanel = createSourceComparisonPanel({
+            document: this.document,
+            translate: (key, values) => this.t(key, values),
+            renderPage: (location, options) => (
+                this.model.onRenderSourcePeek?.(location, options)
+            ),
+            openSourceLocation: location => this.openSourceLocation(location),
+        });
+        readingLayout.appendChild(sourceComparisonPanel.element);
         // The banner is the visible exit from correction mode. Its message is
         // the live region; the button sits outside it so a change of the
         // saved-correction count does not re-announce the button label.
@@ -2563,6 +2575,8 @@ class MarkdownTabView {
             sourcePeek,
             sourcePeekImage,
             sourcePeekCaption,
+            sourceComparisonPanel,
+            sourceComparisonToggle: documentActions.sourceComparisonToggle,
             focusExit,
             navigationBack: documentActions.navigationBack,
             navigationForward: documentActions.navigationForward,
@@ -3082,6 +3096,19 @@ class MarkdownTabView {
         const readerControls = this.createElement('div', {
             class: 'markdown-reader-controls',
         });
+        const sourceComparisonToggle = this.createElement('button', {
+            id: 'mktero-source-comparison-toggle',
+            class: 'markdown-reader-action markdown-source-comparison-toggle',
+            type: 'button',
+            'aria-pressed': 'false',
+            'aria-label': this.t('viewer.sourceComparisonToggle'),
+            title: this.t('viewer.sourceComparisonToggle'),
+        });
+        sourceComparisonToggle.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.bookOpen,
+            { className: 'markdown-reader-action-icon', size: 16 }
+        ));
         const focusToggle = this.createElement('button', {
             id: 'mktero-focus-toggle',
             class: 'markdown-focus-toggle',
@@ -3193,6 +3220,7 @@ class MarkdownTabView {
         appendChildren(
             readerControls,
             typography,
+            sourceComparisonToggle,
             focusToggle,
             readerControlsDivider,
             documentSearchControls.documentSearchToggle,
@@ -3773,6 +3801,7 @@ class MarkdownTabView {
             githubReposButton,
             githubReposMenu,
             readerControls,
+            sourceComparisonToggle,
             annotationTools,
             annotationButtons,
             readerFontSize,
@@ -3927,6 +3956,9 @@ class MarkdownTabView {
         });
         this.listen(this.elements.sourcePeekToggle, 'click', () => {
             this.changeReaderSourcePeek(!this.readerSourcePeek);
+        });
+        this.listen(this.elements.sourceComparisonToggle, 'click', () => {
+            this.setSourceComparisonOpen(!this.sourceComparisonOpen);
         });
         this.listen(this.elements.focusToggle, 'click', () => {
             this.setFocusMode(!this.focusMode);
@@ -6226,6 +6258,33 @@ class MarkdownTabView {
         else this.hideSourcePeek();
     }
 
+    setSourceComparisonOpen(open) {
+        if (this.destroyed) return;
+        const next = Boolean(open);
+        if (next === this.sourceComparisonOpen) return;
+        this.sourceComparisonOpen = next;
+        this.elements.sourceComparisonToggle.setAttribute(
+            'aria-pressed',
+            String(next)
+        );
+        this.elements.readingLayout.classList.toggle(
+            'has-source-comparison',
+            next
+        );
+        if (next) {
+            this.hideSourcePeek();
+            void this.elements.sourceComparisonPanel.update(
+                this.renderedSourceMap,
+                this.activeNavigationOffset,
+                (this.renderedMarkdown || '').length
+            );
+            void this.elements.sourceComparisonPanel.setOpen(true);
+            return;
+        }
+        void this.elements.sourceComparisonPanel.setOpen(false);
+        if (this.readerSourcePeek) this.scheduleSourcePeek();
+    }
+
     syncSourcePeekToggle() {
         if (!this.elements?.sourcePeekToggle) return;
         this.elements.sourcePeekToggle.setAttribute(
@@ -7326,6 +7385,14 @@ class MarkdownTabView {
             'title',
             this.t('viewer.sourcePeekOpen')
         );
+        this.elements.sourceComparisonToggle.setAttribute(
+            'aria-label',
+            this.t('viewer.sourceComparisonToggle')
+        );
+        this.elements.sourceComparisonToggle.setAttribute(
+            'title',
+            this.t('viewer.sourceComparisonToggle')
+        );
         this.elements.githubReposMenu.setAttribute(
             'aria-label',
             this.t('viewer.githubRepositories')
@@ -7639,6 +7706,8 @@ class MarkdownTabView {
             || reportAvailable;
         const readerControlsAvailable = model.status === 'ready'
             || loadingView.preserveContent;
+        const sourceComparisonAvailable = readerControlsAvailable
+            && typeof model.onRenderSourcePeek === 'function';
         const settingsAvailable = readerControlsAvailable
             && typeof model.onOpenSettings === 'function';
         const toolbarAvailable = documentActionsAvailable
@@ -7663,6 +7732,10 @@ class MarkdownTabView {
             }
         }
         this.elements.editorActions.hidden = !toolbarAvailable;
+        this.elements.sourceComparisonToggle.hidden = !sourceComparisonAvailable;
+        if (!sourceComparisonAvailable && this.sourceComparisonOpen) {
+            this.setSourceComparisonOpen(false);
+        }
         this.elements.mineruOptions.hidden = !mineruAvailable;
         this.elements.mineruOptions.disabled = !mineruAvailable || model.status !== 'ready'
             || loadingView.visible || figureRestorationPending || model.translationStatus === 'loading'
@@ -9230,10 +9303,21 @@ class MarkdownTabView {
             else link.removeAttribute('aria-current');
         }
         this.scheduleSourcePeek();
+        if (this.sourceComparisonOpen) {
+            void this.elements.sourceComparisonPanel.update(
+                this.renderedSourceMap,
+                this.activeNavigationOffset,
+                (this.renderedMarkdown || '').length
+            );
+        }
     }
 
     scheduleSourcePeek() {
         if (this.destroyed) return;
+        if (this.sourceComparisonOpen) {
+            this.hideSourcePeek();
+            return;
+        }
         if (!this.readerSourcePeek
             || typeof this.model.onRenderSourcePeek !== 'function') {
             this.hideSourcePeek();

@@ -10,27 +10,12 @@ export function selectSourcePeek(
     offset,
     documentLength = Infinity
 ) {
-    if (!Array.isArray(sourceMap)
-        || !Number.isSafeInteger(offset)
-        || offset < 0
-        || offset > documentLength) {
-        return null;
-    }
-
-    const covering = [];
-    let previous = null;
-    for (const entry of sourceMap) {
-        if (!isValidSourceMapEntry(entry, documentLength)) continue;
-        if (entry.markdownFrom <= offset && offset < entry.markdownTo) {
-            covering.push(entry);
-        }
-        if (entry.markdownFrom <= offset
-            && (!previous || entry.markdownFrom >= previous.markdownFrom)) {
-            previous = entry;
-        }
-    }
-
-    const entry = tightestEntry(covering) || previous;
+    const selection = selectSourceMapEntry(
+        sourceMap,
+        offset,
+        documentLength
+    );
+    const entry = selection?.entry;
     if (!entry) return null;
 
     const pageIndex = entry.locations[0].pageIndex;
@@ -47,6 +32,76 @@ export function selectSourcePeek(
         markdownFrom: entry.markdownFrom,
         markdownTo: entry.markdownTo,
     };
+}
+
+export function selectSourceComparison(
+    sourceMap,
+    offset,
+    documentLength = Infinity
+) {
+    const selection = selectSourceMapEntry(
+        sourceMap,
+        offset,
+        documentLength
+    );
+    if (!selection) {
+        return {
+            status: 'unavailable',
+            markdownFrom: null,
+            markdownTo: null,
+            pages: [],
+        };
+    }
+
+    const pagesByIndex = new Map();
+    for (const location of selection.entry.locations) {
+        let page = pagesByIndex.get(location.pageIndex);
+        if (!page) {
+            page = { pageIndex: location.pageIndex, boxes: [] };
+            pagesByIndex.set(location.pageIndex, page);
+        }
+        if (page.boxes.some(box => (
+            box.every((coordinate, index) => coordinate === location.bbox[index])
+        ))) {
+            continue;
+        }
+        page.boxes.push([...location.bbox]);
+    }
+
+    return {
+        status: selection.status,
+        markdownFrom: selection.entry.markdownFrom,
+        markdownTo: selection.entry.markdownTo,
+        pages: [...pagesByIndex.values()].sort((left, right) => (
+            left.pageIndex - right.pageIndex
+        )),
+    };
+}
+
+function selectSourceMapEntry(sourceMap, offset, documentLength) {
+    if (!Array.isArray(sourceMap)
+        || !Number.isSafeInteger(offset)
+        || offset < 0
+        || offset > documentLength) {
+        return undefined;
+    }
+
+    const covering = [];
+    let previous = null;
+    for (const entry of sourceMap) {
+        if (!isValidSourceMapEntry(entry, documentLength)) continue;
+        if (entry.markdownFrom <= offset && offset < entry.markdownTo) {
+            covering.push(entry);
+        }
+        if (entry.markdownFrom <= offset
+            && (!previous || entry.markdownFrom >= previous.markdownFrom)) {
+            previous = entry;
+        }
+    }
+
+    const matched = tightestEntry(covering);
+    if (matched) return { entry: matched, status: 'matched' };
+    return previous ? { entry: previous, status: 'previous' } : undefined;
 }
 
 export function sourcePeekKey(peek) {
