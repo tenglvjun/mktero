@@ -4,13 +4,14 @@ import {
 } from './markdown-source-map.js';
 
 const DEFAULT_PADDING_RATIO = 0.08;
+export const MAX_SOURCE_PAGES = 10_000;
 
 export function selectSourcePeek(
     sourceMap,
     offset,
     documentLength = Infinity
 ) {
-    const entry = selectSourceMapEntry(sourceMap, offset, documentLength)?.entry;
+    const entry = selectSourceMapEntry(sourceMap, offset, documentLength);
     if (!entry) return null;
 
     const pageIndex = entry.locations[0].pageIndex;
@@ -29,68 +30,131 @@ export function selectSourcePeek(
     };
 }
 
-export function selectSourceComparison(
-    sourceMap,
-    offset,
-    documentLength = Infinity
-) {
-    const selection = selectSourceMapEntry(sourceMap, offset, documentLength);
-    if (!selection) {
-        return {
-            status: 'unavailable',
-            markdownFrom: null,
-            markdownTo: null,
-            pages: [],
-        };
-    }
-
-    const pagesByIndex = new Map();
-    const seen = new Set();
-    for (const { pageIndex, bbox } of selection.entry.locations) {
-        const key = [pageIndex, ...bbox].join(',');
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (!pagesByIndex.has(pageIndex)) pagesByIndex.set(pageIndex, { pageIndex, boxes: [] });
-        pagesByIndex.get(pageIndex).boxes.push([...bbox]);
-    }
-
-    return {
-        status: selection.status,
-        markdownFrom: selection.entry.markdownFrom,
-        markdownTo: selection.entry.markdownTo,
-        pages: [...pagesByIndex.values()].sort((left, right) => (
-            left.pageIndex - right.pageIndex
-        )),
-    };
+// The reading line moves from the top to the upper quarter of the viewport,
+// then down to the bottom over the final screen. Both ends stay reachable.
+export function sourceReadingFraction({ scrollTop, clientHeight, scrollHeight }) {
+    const extent = scrollHeight - clientHeight;
+    if (!(extent > 0 && clientHeight > 0)) return 0.25;
+    const distance = Math.min(clientHeight, extent);
+    const top = Math.max(0, Math.min(extent, scrollTop));
+    return Math.min(0.25, top / distance) + Math.max(0, 0.75 - (extent - top) / distance);
 }
 
-// The reading position selects the page. Every mapped block on that page
-// is a jump target, including individual fragments of a joined paragraph.
-export function sourceComparisonRegions(sourceMap, pageIndex, documentLength = Infinity) {
-    if (!Array.isArray(sourceMap)) return [];
-    const regions = new Map();
-    for (const entry of sourceMap) {
+// Build both directions once per reading view. In bilingual mode a box has
+// two Markdown targets. The source comes first and owns the PDF button.
+export function createSourceComparisonIndex(sourceMap, documentLength = Infinity) {
+    const pages = new Map();
+    const boxes = new Map();
+    const ranges = [];
+    let pageCount = 1;
+    for (const entry of Array.isArray(sourceMap) ? sourceMap : []) {
         if (!isValidSourceMapEntry(entry, documentLength)) continue;
-        const fragments = new Map();
-        for (const range of entry.locationRanges || []) {
-            if (range.location.pageIndex !== pageIndex) continue;
-            const key = range.location.bbox.join(',');
-            if (!fragments.has(key)) fragments.set(key, range);
-        }
-        for (const location of entry.locations) {
-            if (location.pageIndex !== pageIndex) continue;
-            const key = location.bbox.join(',');
-            // In bilingual view the source precedes its translation in the map.
-            if (regions.has(key)) continue;
-            const range = fragments.get(key) || entry;
-            regions.set(key, {
-                bbox: [...location.bbox],
-                from: range.markdownFrom,
-                to: range.markdownTo,
-            });
+        for (const piece of comparisonPieces(entry)) {
+            const { key, location, from, to, scrollRange } = piece;
+            const { pageIndex, bbox } = location;
+            if (!boxes.has(key)) {
+                const region = { pageIndex, bbox: [...bbox], from, to };
+                if (scrollRange) region.scrollRange = scrollRange;
+                boxes.set(key, region);
+                if (!pages.has(pageIndex)) pages.set(pageIndex, []);
+                pages.get(pageIndex).push(region);
+                pageCount = Math.max(pageCount, pageIndex + 1);
+            }
+            const range = scrollRange || piece;
+            ranges.push({ from: range.from, to: range.to, region: boxes.get(key) });
         }
     }
-    return [...regions.values()];
+    ranges.sort((a, b) => a.from - b.from || a.to - b.to);
+    let furthestEnd = 0;
+    for (const range of ranges) {
+        furthestEnd = Math.max(furthestEnd, range.to);
+        range.furthestEnd = furthestEnd;
+    }
+
+    function atOffset(offset) {
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > documentLength) return null;
+        let low = 0;
+        let high = ranges.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (ranges[middle].from <= offset) low = middle + 1;
+            else high = middle;
+        }
+        if (!low) return null;
+        // A nested caption or equation wins over the enclosing block. In
+        // whitespace keep the previous mapped passage at its lower edge.
+        let target = ranges[low - 1];
+        for (let i = low - 1; i >= 0 && ranges[i].furthestEnd > offset; i--) {
+            const range = ranges[i];
+            if (range.to > offset && (target.to <= offset
+                || range.to - range.from <= target.to - target.from)) {
+                target = range;
+            }
+        }
+        const { region, from, to } = target;
+        return { region, progress: Math.min(1, (offset - from) / (to - from)) };
+    }
+
+    function atPage(pageIndex, y, current) {
+        const regions = pages.get(pageIndex);
+        if (!regions?.length) return null;
+        const column = current?.pageIndex === pageIndex ? current.bbox : null;
+        let closest;
+        let distance = Infinity;
+        for (const region of regions) {
+            const [left, top, right, bottom] = region.bbox;
+            // Small gaps between paragraphs must not switch text columns.
+            const otherColumn = column && (right <= column[0] || left >= column[2]);
+            const gap = Math.max(0, top - y, y - bottom) + (otherColumn ? 50 : 0);
+            if (gap < distance || (gap === distance && region === current)) {
+                closest = region;
+                distance = gap;
+            }
+        }
+        const { bbox } = closest;
+        const { from, to } = closest.scrollRange || closest;
+        const progress = Math.max(0, Math.min(1, (y - bbox[1]) / (bbox[3] - bbox[1])));
+        const offset = Math.min(to - 1, from + Math.floor(progress * (to - from)));
+        return { region: closest, offset };
+    }
+
+    return { pages, pageCount, atOffset, atPage };
+}
+
+function comparisonPieces(entry) {
+    const pieces = new Map();
+    for (const location of entry.locations) {
+        if (location.pageIndex >= MAX_SOURCE_PAGES) continue;
+        const key = locationKey(location);
+        pieces.set(key, { key, location, from: entry.markdownFrom, to: entry.markdownTo });
+    }
+    if (entry.locationRanges) {
+        for (const { location, markdownFrom, markdownTo } of entry.locationRanges) {
+            const piece = pieces.get(locationKey(location));
+            if (!piece || piece.matched) continue;
+            piece.from = markdownFrom;
+            piece.to = markdownTo;
+            piece.matched = true;
+        }
+    }
+    else if (pieces.size > 1 && entry.markdownTo - entry.markdownFrom >= pieces.size) {
+        // Translated paragraphs can span pages without fragment offsets.
+        // Divide their progress between boxes, keeping clicks on the whole block.
+        const length = entry.markdownTo - entry.markdownFrom;
+        let from = entry.markdownFrom;
+        let i = 0;
+        for (const piece of pieces.values()) {
+            i++;
+            const to = entry.markdownFrom + Math.floor(length * i / pieces.size);
+            piece.scrollRange = { from, to };
+            from = to;
+        }
+    }
+    return pieces.values();
+}
+
+function locationKey({ pageIndex, bbox }) {
+    return [pageIndex, ...bbox].join(',');
 }
 
 function selectSourceMapEntry(sourceMap, offset, documentLength) {
@@ -114,9 +178,7 @@ function selectSourceMapEntry(sourceMap, offset, documentLength) {
         }
     }
 
-    const matched = tightestEntry(covering);
-    if (matched) return { entry: matched, status: 'matched' };
-    return previous ? { entry: previous, status: 'previous' } : undefined;
+    return tightestEntry(covering) || previous;
 }
 
 export function sourcePeekKey(peek) {

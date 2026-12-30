@@ -40,7 +40,7 @@ To go from the PDF to Markdown:
 
 The `PDF source thumbnail` shows a live PDF crop of the current paragraph. Switch it off in `Typography` (`Aa`) to hide it immediately, even if a crop is still rendering.
 
-Open `Compare with the PDF` in the reader toolbar to show the source page beside Markdown. Mktero outlines every mapped region on the displayed page and follows the current reading position. Click an outline to jump to and highlight its Markdown passage. Use the page controls for paragraphs mapped across pages. A status message distinguishes a direct paragraph match from the nearest previous source location.
+Turn on `Compare with the PDF` in the reader toolbar to read Markdown on the left and scroll continuously through the full PDF on the right. Scroll either side and the other follows the corresponding passage. Blue outlines mark mapped regions in the PDF. Click one to jump to and briefly highlight the matching Markdown. On PDF pages without mapped regions, Markdown stays at the last matched passage.
 
 When layout evidence, page coordinates, and Markdown ranges agree, Mktero rebuilds figures from the local PDF. A background worker replaces placeholders in place, so slow restoration does not block reading; see the [figure pipeline](./figure-pipeline.md).
 

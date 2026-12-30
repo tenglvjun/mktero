@@ -974,7 +974,11 @@ test('keeps source comparison pages and mapped regions inside the reading layout
     assert.match(comparison, /border-inline-start:\s*1px solid var\(--border\)/);
     assert.match(comparisonLayout, /grid-template-columns:\s*minmax\(0, 44fr\) minmax\(0, 56fr\)/);
     assert.match(markdownPane, /grid-column:\s*1/);
+    const viewport = ruleBody('.markdown-source-comparison-viewport');
+    assert.match(viewport, /overflow:\s*auto/);
+    assert.match(viewport, /overflow-anchor:\s*none/);
     assert.match(page, /position:\s*relative/);
+    assert.match(page, /aspect-ratio:\s*var\(--source-page-ratio/);
     assert.match(page, /width:\s*min\(100%, 900px\)/);
     assert.match(region, /position:\s*absolute/);
     assert.match(region, /border:\s*1px solid #2767e8/);

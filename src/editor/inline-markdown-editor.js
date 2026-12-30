@@ -18,6 +18,7 @@ import {
     findMarkdownPageMarkers,
     resolvePageMarkerSourceLocation,
 } from '../core/markdown-page-markers.js';
+import { sourceReadingFraction } from '../core/source-peek.js';
 import { createLocalization } from '../i18n/localization.js';
 import { normalizeChromeRanges, subtractChromeRanges } from '../markdown/chrome-ranges.js';
 import { createEvidenceSnippet } from '../markdown/markdown-evidence.js';
@@ -315,10 +316,12 @@ function requestEditorScroll(
     view.requestMeasure({
         key: editorNavigationMeasureKey,
         read(editorView) {
-            if (editorView.state.doc !== requestedDocument) return null;
+            if (editorView.state.doc !== requestedDocument || viewportAnchor?.signal?.aborted) return null;
             const block = editorView.lineBlockAt(position);
             return {
                 position,
+                from: block.from,
+                to: block.to,
                 top: block.top,
                 bottom: block.bottom,
                 align,
@@ -328,13 +331,15 @@ function requestEditorScroll(
             };
         },
         write(measurement, editorView) {
-            if (!measurement || editorView.state.doc !== requestedDocument) return;
+            if (!measurement || editorView.state.doc !== requestedDocument
+                || viewportAnchor?.signal?.aborted) return;
             const nextTop = navigationScrollTop(editorView, measurement);
             if (viewportAnchor) {
                 // A passive refresh must yield immediately to scrolling, including
                 // keyboard, touch and scrollbar input between successive batches.
                 navigationReveals.set(editorView, {
                     document: requestedDocument, position, scrollTop: nextTop, until: 0,
+                    followingSource: Number.isFinite(viewportAnchor.viewportFraction),
                 });
             }
             else holdNavigationReveal(editorView, nextTop, measurement);
@@ -357,7 +362,14 @@ function requestEditorScroll(
 function navigationScrollTop(editorView, measurement) {
     const top = Math.max(0, Number(measurement.top) || 0);
     if (measurement.viewportAnchor) {
-        const { viewportOffset, blockHeight } = measurement.viewportAnchor;
+        const { viewportOffset, blockHeight, viewportFraction } = measurement.viewportAnchor;
+        if (Number.isFinite(viewportFraction)) {
+            const { position, from, to, bottom } = measurement;
+            if (position === 0 && viewportFraction === 0) return 0;
+            const progress = to > from ? (position - from) / (to - from) : 0;
+            const point = top + (bottom - top) * progress + editorView.documentPadding.top;
+            return Math.max(0, point - editorView.scrollDOM.clientHeight * viewportFraction);
+        }
         // A wrapped paragraph can shrink to a few lines when its translation
         // arrives. Preserve the fraction already read within that paragraph.
         const scale = viewportOffset < 0 && blockHeight > 0
@@ -2634,6 +2646,27 @@ export function createInlineMarkdownEditor({
             if (block.bottom < top || block.top > top + view.scrollDOM.clientHeight) return undefined;
             return { viewportOffset: block.top - top, blockHeight: block.bottom - block.top };
         },
+        sourceComparisonPosition() {
+            const reveal = navigationReveals.get(view);
+            // A delayed measure may still report the previous PDF-driven scroll.
+            if (reveal?.document === view.state.doc) {
+                return reveal.followingSource ? null : undefined;
+            }
+            const { scrollTop, clientHeight, scrollHeight } = view.scrollDOM;
+            if (!clientHeight) return undefined;
+            if (scrollTop <= 0) return { offset: 0, fraction: 0 };
+            if (scrollTop + clientHeight >= scrollHeight - 1) {
+                return { offset: view.state.doc.length, fraction: 1 };
+            }
+            const fraction = sourceReadingFraction(view.scrollDOM);
+            const point = Math.max(0, scrollTop + clientHeight * fraction - view.documentPadding.top);
+            const block = view.lineBlockAtHeight(point);
+            const height = block.bottom - block.top;
+            if (height <= 0 || block.from === block.to) return { offset: block.from, fraction };
+            const progress = Math.max(0, Math.min(1, (point - block.top) / height));
+            const offset = Math.min(block.to - 1, block.from + Math.floor((block.to - block.from) * progress));
+            return { offset, fraction };
+        },
         scrollToOffset(offset, options = {}) {
             activateDOMGlobals(ownerWindow);
             const requested = Number(offset);
@@ -2647,7 +2680,8 @@ export function createInlineMarkdownEditor({
                 requestedDocument,
                 true,
                 options.align === 'center' ? 'center' : 'start',
-                Number.isFinite(options.viewportOffset) ? options : null
+                Number.isFinite(options.viewportOffset) || Number.isFinite(options.viewportFraction)
+                    ? options : null
             );
         },
         setTranslationPlaceholders(ranges) {

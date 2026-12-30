@@ -789,7 +789,9 @@ class MarkdownTabView {
             ),
             onReadingNavigation: () => this.viewportTranslation.moved(),
             onViewportChange: offset => {
-                this.syncActiveNavigation(offset);
+                const comparison = this.sourceComparisonOpen
+                    ? this.editor?.sourceComparisonPosition?.() : undefined;
+                this.syncActiveNavigation(offset, undefined, comparison);
                 this.schedulePersistedReadingPosition();
             },
             onNavigationBackChange: available => {
@@ -2333,6 +2335,7 @@ class MarkdownTabView {
                 })
             ),
             revealMarkdown: range => this.locateMarkdownOffset(range.from, range),
+            followMarkdown: (offset, anchor) => this.restoreReadingPosition(offset, anchor),
         });
         readingLayout.appendChild(sourceComparisonPanel.element);
         // The banner is the visible exit from correction mode. Its message is
@@ -3976,6 +3979,9 @@ class MarkdownTabView {
         this.listen(this.elements.sourceComparisonToggle, 'click', () => {
             this.setSourceComparisonOpen(!this.sourceComparisonOpen);
         });
+        for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+            this.listen(this.elements.primaryPane, type, this.elements.sourceComparisonPanel.cancelFollow, true);
+        }
         this.listen(this.elements.focusToggle, 'click', () => {
             this.setFocusMode(!this.focusMode);
         });
@@ -6289,16 +6295,22 @@ class MarkdownTabView {
         );
         if (next) {
             this.hideSourcePeek();
-            void this.elements.sourceComparisonPanel.update(
-                this.renderedSourceComparisonMap,
-                this.activeNavigationOffset,
-                (this.renderedMarkdown || '').length
-            );
+            this.syncSourceComparison(this.activeNavigationOffset);
             void this.elements.sourceComparisonPanel.setOpen(true);
             return;
         }
         void this.elements.sourceComparisonPanel.setOpen(false);
         if (this.readerSourcePeek) this.scheduleSourcePeek();
+    }
+
+    syncSourceComparison(offset, fraction) {
+        void this.elements.sourceComparisonPanel.update(
+            this.renderedSourceComparisonMap,
+            offset,
+            (this.renderedMarkdown || '').length,
+            `${this.model.sourceItemID}:${this.model.cacheKey}`,
+            fraction
+        );
     }
 
     syncSourcePeekToggle() {
@@ -9262,7 +9274,7 @@ class MarkdownTabView {
         return group;
     }
 
-    syncActiveNavigation(offset = 0, annotationID = undefined) {
+    syncActiveNavigation(offset = 0, annotationID = undefined, comparison) {
         const requestedOffset = Number(offset);
         const nextOffset = Number.isFinite(requestedOffset)
             ? Math.max(0, Math.trunc(requestedOffset))
@@ -9319,12 +9331,8 @@ class MarkdownTabView {
             else link.removeAttribute('aria-current');
         }
         this.scheduleSourcePeek();
-        if (this.sourceComparisonOpen) {
-            void this.elements.sourceComparisonPanel.update(
-                this.renderedSourceComparisonMap,
-                this.activeNavigationOffset,
-                (this.renderedMarkdown || '').length
-            );
+        if (this.sourceComparisonOpen && comparison !== null) {
+            this.syncSourceComparison(comparison?.offset ?? nextOffset, comparison?.fraction);
         }
     }
 

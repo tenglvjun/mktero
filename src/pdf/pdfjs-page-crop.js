@@ -10,9 +10,9 @@ import {
 import {
     isValidSourceLocation,
 } from '../core/markdown-source-map.js';
+import { MAX_SOURCE_PAGES } from '../core/source-peek.js';
 
 const MAX_PDF_BYTES = 256 * 1024 * 1024;
-const MAX_PAGES = 10_000;
 const MAX_CANVAS_EDGE = 2048;
 const MIN_RENDER_SCALE = 1;
 const MAX_RENDER_SCALE = 2.5;
@@ -98,10 +98,8 @@ export function createPDFPageCropRenderer({
             throwIfAborted(signal);
             try {
                 const outputBounds = normalizedOutputBounds(maxWidth, maxHeight);
-                const scale = pageThumbnailScale(
-                    page.getViewport({ scale: 1 }),
-                    outputBounds
-                );
+                const viewport = page.getViewport({ scale: 1 });
+                const scale = pageThumbnailScale(viewport, outputBounds);
                 const pageCanvas = await renderPageCanvas(
                     session,
                     page,
@@ -117,6 +115,9 @@ export function createPDFPageCropRenderer({
                         outputBounds
                     ),
                     pageIndex: location.pageIndex,
+                    pageCount: session.document.numPages,
+                    width: viewport.width,
+                    height: viewport.height,
                 };
             }
             finally {
@@ -224,7 +225,7 @@ export function createPDFPageCropRenderer({
             const document = await loadingTask.promise;
             if (!Number.isSafeInteger(document.numPages)
                 || document.numPages < 1
-                || document.numPages > MAX_PAGES) {
+                || document.numPages > MAX_SOURCE_PAGES) {
                 throw new Error('PDF page count exceeds the index limit');
             }
             return {

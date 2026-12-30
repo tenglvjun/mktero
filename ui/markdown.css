@@ -2109,116 +2109,48 @@ main {
     display: none;
 }
 
-.markdown-source-comparison-header {
-    display: flex;
-    min-height: 44px;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 6px 12px;
-    border-block-end: 1px solid var(--border-subtle);
-    background: var(--surface-raised);
-}
-
-.markdown-source-comparison-title {
-    min-width: 0;
-    margin: 0;
-    overflow: hidden;
-    color: var(--text);
-    font: 600 12px/1.4 var(--ui-font);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.markdown-source-comparison-page-controls {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: 6px;
-}
-
-.markdown-source-comparison-page-controls[hidden] {
-    display: none;
-}
-
-.markdown-source-comparison-page-controls button {
-    display: grid;
-    width: 30px;
-    height: 30px;
-    place-items: center;
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    color: var(--text);
-    background: transparent;
-    cursor: pointer;
-}
-
-.markdown-source-comparison-page-controls button:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
-    color: var(--accent);
-}
-
-.markdown-source-comparison-page-controls button:disabled {
-    cursor: default;
-    opacity: 0.42;
-}
-
-.markdown-source-comparison-page {
-    min-width: 70px;
-    color: var(--muted);
-    font: 11px/1.4 var(--ui-font);
-    text-align: center;
-    white-space: nowrap;
-}
-
-.markdown-source-comparison-status,
-.markdown-source-comparison-render-status {
-    flex: 0 0 auto;
-    margin: 0;
-    padding: 7px 12px;
-    color: var(--muted);
-    font: 11px/1.4 var(--ui-font);
-}
-
-.markdown-source-comparison-status[data-state='matched'] {
-    color: var(--text);
-}
-
-.markdown-source-comparison-status[data-state='previous'] {
-    color: var(--warning, #9b6517);
-}
-
-.markdown-source-comparison-status[hidden] {
-    display: none;
-}
-
 .markdown-source-comparison-viewport {
-    display: flex;
+    position: relative;
     min-height: 0;
     flex: 1 1 auto;
-    justify-content: center;
     overflow: auto;
-    padding: 18px;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+    padding: 12px 18px;
     background: color-mix(in srgb, var(--reader-background) 95%, #000);
 }
 
 .markdown-source-comparison-page-shell {
     position: relative;
     width: min(100%, 900px);
-    height: max-content;
-    flex: 0 0 auto;
-    align-self: flex-start;
+    aspect-ratio: var(--source-page-ratio, 1 / 1.414);
+    margin-inline: auto;
     background: #fff;
     box-shadow: 0 2px 12px rgb(0 0 0 / 20%);
 }
 
-.markdown-source-comparison-image {
-    display: block;
-    width: 100%;
-    height: auto;
+.markdown-source-comparison-page-shell + .markdown-source-comparison-page-shell {
+    margin-block-start: 14px;
+}
+
+.markdown-source-comparison-render-status {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 1;
+    margin: 0;
+    padding: 12px;
+    color: #525866;
     background: #fff;
+    font: 12px/1.4 var(--ui-font);
+    text-align: center;
+    pointer-events: none;
+}
+
+.markdown-source-comparison-image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
 }
 
 .markdown-source-comparison-regions {

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {
     normalizedBBoxToCanvasRect,
     paddedNormalizedBBox,
-    selectSourceComparison,
+    createSourceComparisonIndex,
     selectSourcePeek,
-    sourceComparisonRegions,
+    sourceReadingFraction,
     sourcePeekKey,
 } from '../src/core/source-peek.js';
 
@@ -85,56 +85,62 @@ test('returns null without a usable mapping', () => {
     ], 4, 10), null);
 });
 
-test('returns every source page and region for the matching paragraph', () => {
-    const comparison = selectSourceComparison([
-        entry(0, 40, [
-            location(3, [100, 200, 300, 400]),
-            location(3, [500, 200, 700, 400]),
-            location(4, [100, 100, 900, 250]),
-            location(3, [100, 200, 300, 400]),
-        ]),
-    ], 12, 40);
-
-    assert.deepEqual(comparison, {
-        status: 'matched',
-        markdownFrom: 0,
-        markdownTo: 40,
-        pages: [
-            {
-                pageIndex: 3,
-                boxes: [
-                    [100, 200, 300, 400],
-                    [500, 200, 700, 400],
-                ],
-            },
-            { pageIndex: 4, boxes: [[100, 100, 900, 250]] },
-        ],
-    });
+test('looks up the tightest matching fragment or the preceding mapped passage', () => {
+    const index = createSourceComparisonIndex([
+        entry(10, 60, [location(0)]),
+        entry(20, 40, [location(1)]),
+        entry(70, 90, [location(2)]),
+        entry(91, 94, [location(Number.MAX_SAFE_INTEGER)]),
+    ], 100);
+    assert.equal(index.pageCount, 3);
+    assert.equal(index.atOffset(8), null);
+    assert.equal(index.atOffset(30).region.pageIndex, 1);
+    assert.equal(index.atOffset(30).progress, 0.5);
+    assert.equal(index.atOffset(55).region.pageIndex, 0);
+    assert.equal(index.atOffset(65).progress, 1);
+    assert.equal(index.atOffset(101), null);
+    assert.equal(index.atPage(3, 100), null);
 });
 
-test('marks a previous source entry when the reading offset has no direct match', () => {
-    const comparison = selectSourceComparison([
-        entry(0, 20, [location(1)]),
-        entry(40, 80, [location(3)]),
-    ], 30, 80);
-
-    assert.equal(comparison.status, 'previous');
-    assert.equal(comparison.markdownFrom, 0);
-    assert.deepEqual(comparison.pages, [{
-        pageIndex: 1,
-        boxes: [[100, 200, 800, 360]],
-    }]);
+test('keeps the selected column through gaps and maps back to the original bilingual passage', () => {
+    const left = location(0, [100, 100, 400, 500]);
+    const right = location(0, [500, 100, 900, 290]);
+    const below = location(0, [500, 310, 900, 510]);
+    const index = createSourceComparisonIndex([
+        entry(0, 40, [left]),
+        entry(40, 60, [right]),
+        entry(60, 80, [below]),
+        entry(90, 110, [right]),
+    ]);
+    assert.equal(index.pages.get(0).length, 3);
+    const current = index.atOffset(100).region;
+    assert.equal(current.from, 40);
+    assert.equal(index.atPage(0, 300, current).region, current);
+    assert.equal(index.atPage(0, 410, current).offset, 70);
+    assert.equal(index.atPage(0, 75).offset, 0);
 });
 
-test('reports unavailable when there is no preceding source entry', () => {
-    assert.deepEqual(selectSourceComparison([
-        entry(10, 20, [location(0)]),
-    ], 4, 20), {
-        status: 'unavailable',
-        markdownFrom: null,
-        markdownTo: null,
-        pages: [],
+test('spreads translated scrolling across pages while keeping the full block as the click target', () => {
+    const index = createSourceComparisonIndex([
+        entry(10, 110, [location(1), location(2), location(2)]),
+    ]);
+    const second = index.atOffset(85);
+    assert.equal(second.region.pageIndex, 2);
+    assert.equal(second.progress, 0.5);
+    assert.equal(index.atPage(2, 280).offset, 85);
+    assert.equal(second.region.from, 10);
+    assert.equal(second.region.to, 110);
+});
+
+test('the shared reading line reaches both ends even in a short scroller', () => {
+    const line = (scrollTop, scrollHeight = 3000) => sourceReadingFraction({
+        scrollTop, scrollHeight, clientHeight: 600,
     });
+    assert.equal(line(0), 0);
+    assert.equal(line(1000), 0.25);
+    assert.equal(line(2400), 1);
+    assert.equal(line(100, 800), 0.5);
+    assert.equal(line(200, 800), 1);
 });
 
 test('maps each distinct box on a page to its fragment or block in reading order', () => {
@@ -156,14 +162,17 @@ test('maps each distinct box on a page to its fragment or block in reading order
         entry(96, 110, [location(0)]),
         entry(96, 99, [location(0, [0, 0, 0, 1])]),
     ];
-    assert.deepEqual(sourceComparisonRegions(sourceMap, 0, 100), [
-        { bbox: heading.bbox, from: 0, to: 7 },
-        { bbox: first.bbox, from: 9, to: 31 },
-        { bbox: second.bbox, from: 32, to: 55 },
+    const index = createSourceComparisonIndex(sourceMap, 100);
+    assert.deepEqual(index.pages.get(0), [
+        { ...heading, from: 0, to: 7 },
+        { ...first, from: 9, to: 31 },
+        { ...second, from: 32, to: 55 },
     ]);
-    assert.deepEqual(sourceComparisonRegions(sourceMap, 1, 100), [
-        { bbox: following.bbox, from: 56, to: 80 },
+    assert.deepEqual(index.pages.get(1), [
+        { ...following, from: 56, to: 80 },
     ]);
+    assert.equal(index.atOffset(68).region.pageIndex, 1);
+    assert.equal(index.atPage(1, 450).offset, 68);
 });
 
 test('builds a stable peek key and padded canvas crop', () => {

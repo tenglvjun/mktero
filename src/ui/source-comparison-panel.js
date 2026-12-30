@@ -1,360 +1,392 @@
-import { selectSourceComparison, sourceComparisonRegions } from '../core/source-peek.js';
-import { createLucideIcon, LUCIDE_ICONS } from '../icons/lucide-icon.js';
+import {
+    createSourceComparisonIndex,
+    MAX_SOURCE_PAGES,
+    sourceReadingFraction,
+} from '../core/source-peek.js';
 
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 const PAGE_RENDER_MAX_WIDTH = 1200;
 const PAGE_RENDER_MAX_HEIGHT = 1600;
+const MAX_CONCURRENT_RENDERS = 2;
 
 export function createSourceComparisonPanel({
     document,
     translate = key => key,
     renderPage,
     revealMarkdown,
+    followMarkdown,
 } = {}) {
-    if (!document?.createElementNS) {
-        throw new TypeError('A document is required');
-    }
-    if (typeof renderPage !== 'function') {
-        throw new TypeError('A PDF page renderer is required');
-    }
-    if (typeof revealMarkdown !== 'function') {
-        throw new TypeError('A Markdown navigation function is required');
-    }
+    if (!document?.createElementNS) throw new TypeError('A document is required');
+    if (typeof renderPage !== 'function') throw new TypeError('A PDF page renderer is required');
+    if (typeof revealMarkdown !== 'function') throw new TypeError('A Markdown navigation function is required');
 
+    const win = document.defaultView;
     const panel = createElement(document, 'section', {
         class: 'markdown-source-comparison',
         role: 'region',
         'aria-label': translate('viewer.sourceComparison'),
-        hidden: 'true',
     });
-    const header = createElement(document, 'div', {
-        class: 'markdown-source-comparison-header',
-    });
-    const title = createElement(document, 'h2', {
-        class: 'markdown-source-comparison-title',
-    }, translate('viewer.sourceComparison'));
-    const pageControls = createElement(document, 'div', {
-        class: 'markdown-source-comparison-page-controls',
-    });
-    const previousButton = createPageButton(
-        document,
-        'markdown-source-comparison-previous',
-        'viewer.sourceComparisonPreviousPage',
-        LUCIDE_ICONS.chevronLeft,
-        translate
-    );
-    const pageLabel = createElement(document, 'span', {
-        class: 'markdown-source-comparison-page',
-        'aria-live': 'polite',
-    });
-    const nextButton = createPageButton(
-        document,
-        'markdown-source-comparison-next',
-        'viewer.sourceComparisonNextPage',
-        LUCIDE_ICONS.chevronRight,
-        translate
-    );
-    appendChildren(pageControls, previousButton, pageLabel, nextButton);
-    appendChildren(header, title, pageControls);
-
-    const status = createElement(document, 'p', {
-        class: 'markdown-source-comparison-status',
-        role: 'status',
-        'aria-live': 'polite',
-    });
-    const renderStatus = createElement(document, 'p', {
-        class: 'markdown-source-comparison-render-status',
-        role: 'status',
-        'aria-live': 'polite',
-    });
-    const pageViewport = createElement(document, 'div', {
+    panel.hidden = true;
+    const viewport = createElement(document, 'div', {
         class: 'markdown-source-comparison-viewport',
+        tabindex: '0',
     });
-    const page = createElement(document, 'div', {
-        class: 'markdown-source-comparison-page-shell',
-        hidden: 'true',
-    });
-    const image = createElement(document, 'img', {
-        class: 'markdown-source-comparison-image',
-        alt: '',
-        draggable: 'false',
-    });
-    const regions = createElement(document, 'div', {
-        class: 'markdown-source-comparison-regions',
-        'aria-label': translate('viewer.sourceComparisonRegions'),
-    });
-    appendChildren(page, image, regions);
-    pageViewport.appendChild(page);
-    appendChildren(panel, header, status, renderStatus, pageViewport);
+    panel.appendChild(viewport);
 
     let open = false;
     let destroyed = false;
-    let selection = unavailableSelection();
-    let currentPageIndex = 0;
-    let renderedKey = '';
-    let pendingKey = '';
-    let generation = 0;
-    let abortController = null;
-    let pendingPromise = null;
+    let sourceKey;
     let sourceMap;
     let documentLength;
-    let regionPageIndex;
-    const regionButtons = new Map();
-
-    previousButton.addEventListener('click', () => {
-        if (currentPageIndex <= 0) return;
-        currentPageIndex -= 1;
-        syncSelectionUI();
-        void renderCurrentPage();
-    });
-    nextButton.addEventListener('click', () => {
-        if (currentPageIndex >= selection.pages.length - 1) return;
-        currentPageIndex += 1;
-        syncSelectionUI();
-        void renderCurrentPage();
-    });
+    let index = createSourceComparisonIndex([]);
+    let offset = 0;
+    let current = null;
+    let pageCount = null;
+    let defaultRatio = null;
+    let anchor = { pageIndex: 0, y: 0, fraction: 0 };
+    let lastScrollTop = 0;
+    let scrollFrame = null;
+    let pendingFollow = null;
+    const pages = [];
+    const mounted = new Map();
+    let resizeObserver = null;
+    viewport.addEventListener('scroll', onScroll);
 
     function setOpen(value) {
-        if (destroyed) return Promise.resolve();
+        if (destroyed || open === Boolean(value)) return;
         open = Boolean(value);
         panel.hidden = !open;
         if (!open) {
-            cancelRender();
-            image.removeAttribute('src');
-            page.hidden = true;
-            renderedKey = '';
-            setRenderStatus('');
-            return Promise.resolve();
+            resizeObserver?.disconnect();
+            resetPages();
+            return;
         }
-        return renderCurrentPage();
+        if (typeof win?.ResizeObserver === 'function') {
+            resizeObserver ??= new win.ResizeObserver(positionPages);
+            resizeObserver.observe(viewport);
+        }
+        return showOffset();
     }
 
-    function update(nextSourceMap, offset, nextLength) {
-        if (destroyed) return Promise.resolve();
-        if (sourceMap !== nextSourceMap || documentLength !== nextLength) {
-            sourceMap = nextSourceMap;
+    function update(nextMap, nextOffset, nextLength, nextSourceKey, fraction) {
+        if (destroyed) return;
+        const sourceChanged = nextSourceKey !== sourceKey;
+        const mapChanged = sourceMap !== nextMap || documentLength !== nextLength;
+        if (sourceChanged) {
+            sourceKey = nextSourceKey;
+            resetPages();
+        }
+        if (mapChanged) {
+            sourceMap = nextMap;
             documentLength = nextLength;
-            regionPageIndex = null;
+            index = createSourceComparisonIndex(sourceMap, documentLength);
+            for (const page of mounted.values()) {
+                if (page.image) renderRegions(page);
+            }
         }
-        const next = selectSourceComparison(sourceMap, offset, documentLength);
-        const currentPageNumber = selection.pages[currentPageIndex]?.pageIndex;
-        selection = next;
-        const nextIndex = selection.pages.findIndex(item => (
-            item.pageIndex === currentPageNumber
-        ));
-        currentPageIndex = nextIndex >= 0 ? nextIndex : 0;
-        syncSelectionUI();
-        if (selection.status === 'unavailable') {
-            cancelRender();
-            image.removeAttribute('src');
-            page.hidden = true;
-            renderedKey = '';
-            setRenderStatus('');
-            return Promise.resolve();
-        }
-        return open ? renderCurrentPage() : Promise.resolve();
+        // The editor reports the exact position of passive scrolls and clicks.
+        // Feeding it back into the PDF would move the page under the pointer.
+        if (!sourceChanged && !mapChanged && offset === nextOffset) return;
+        offset = nextOffset;
+        if (open) return showOffset(fraction);
     }
 
-    function syncSelectionUI() {
-        const statusKeys = {
-            matched: 'viewer.sourceComparisonMatched',
-            previous: 'viewer.sourceComparisonPrevious',
-            unavailable: 'viewer.sourceComparisonUnavailable',
-        };
-        status.dataset.state = selection.status;
-        status.textContent = translate(statusKeys[selection.status]);
-        status.hidden = selection.status === 'matched';
-        const selectedPage = selection.pages[currentPageIndex];
-        const hasPage = Boolean(selectedPage);
-        pageViewport.hidden = !hasPage;
-        pageLabel.hidden = !hasPage;
-        pageLabel.textContent = hasPage
-            ? selection.pages.length > 1
-                ? translate('viewer.sourceComparisonPage', {
-                    page: selectedPage.pageIndex + 1,
-                    index: currentPageIndex + 1,
-                    total: selection.pages.length,
-                })
-                : translate('viewer.sourcePeekPage', {
-                    page: selectedPage.pageIndex + 1,
-                })
-            : '';
-        const hasMultiplePages = selection.pages.length > 1;
-        previousButton.hidden = !hasMultiplePages;
-        nextButton.hidden = !hasMultiplePages;
-        previousButton.disabled = !hasPage || currentPageIndex === 0;
-        nextButton.disabled = !hasPage
-            || currentPageIndex >= selection.pages.length - 1;
-        pageControls.hidden = !hasPage;
-        syncRegions(selectedPage);
+    function showOffset(fraction = 0.25) {
+        cancelFollow();
+        resizePages(pageCount ?? index.pageCount);
+        const target = index.atOffset(offset);
+        if (!target || !pages[target.region.pageIndex]) {
+            setCurrent(null);
+            if (!offset || index.pages.size) anchor = { pageIndex: 0, y: 0, fraction: 0 };
+        }
+        else {
+            const { region, progress } = target;
+            const { bbox, pageIndex } = region;
+            setCurrent(region);
+            const y = bbox[1] + progress * (bbox[3] - bbox[1]);
+            anchor = { pageIndex, y, fraction };
+            if (!offset && !pageIndex) anchor.y = 0;
+            if (offset === documentLength && pageIndex === pages.length - 1) anchor.y = 1000;
+        }
+        return positionPages();
     }
 
-    function syncRegions(selectedPage) {
-        if (regionPageIndex !== selectedPage?.pageIndex) {
-            regionPageIndex = selectedPage?.pageIndex;
-            regionButtons.clear();
-            regions.replaceChildren();
-            if (selectedPage) renderRegions(selectedPage.pageIndex);
+    function resizePages(count) {
+        while (pages.length > count) {
+            unmount(pages.length - 1);
+            pages.pop().remove();
         }
-        if (!selectedPage) return;
-        const current = new Set(selectedPage.boxes.map(box => box.join(',')));
-        for (const [key, button] of regionButtons) {
-            button.classList.toggle('is-current', current.has(key));
+        if (anchor.pageIndex >= count) anchor = { pageIndex: count - 1, y: 0, fraction: 0 };
+        if (pages.length === count) return;
+        const fragment = document.createDocumentFragment();
+        while (pages.length < count) {
+            const page = createElement(document, 'div', {
+                class: 'markdown-source-comparison-page-shell',
+                'data-page-index': pages.length,
+                role: 'group',
+                'aria-label': translate('viewer.sourcePeekPage', { page: pages.length + 1 }),
+            });
+            pages.push(page);
+            fragment.appendChild(page);
+        }
+        viewport.appendChild(fragment);
+    }
+
+    function positionPages() {
+        const page = pages[anchor.pageIndex];
+        if (!open || !page) return;
+        if (viewport.clientHeight && page.offsetHeight) {
+            const point = page.offsetTop + page.offsetHeight * anchor.y / 1000;
+            const top = point - viewport.clientHeight * anchor.fraction;
+            viewport.scrollTop = !anchor.pageIndex && anchor.y <= 0 ? 0 : Math.max(0, top);
+            lastScrollTop = viewport.scrollTop;
+        }
+        return refreshPages();
+    }
+
+    function pageAt(height) {
+        let low = 0;
+        let high = pages.length;
+        while (low + 1 < high) {
+            const middle = (low + high) >> 1;
+            if (pages[middle].offsetTop <= height) low = middle;
+            else high = middle;
+        }
+        return low;
+    }
+
+    function onScroll() {
+        if (!open || !viewport.clientHeight || scrollFrame !== null) return;
+        if (Math.abs(viewport.scrollTop - lastScrollTop) < 0.5) return;
+        if (win?.requestAnimationFrame) scrollFrame = win.requestAnimationFrame(readPDFPosition);
+        else readPDFPosition();
+    }
+
+    function readPDFPosition() {
+        scrollFrame = null;
+        const { scrollTop, clientHeight } = viewport;
+        if (!open || !pages.length || Math.abs(scrollTop - lastScrollTop) < 0.5) return;
+        lastScrollTop = scrollTop;
+        const fraction = sourceReadingFraction(viewport);
+        const point = scrollTop + clientHeight * fraction;
+        const pageIndex = pageAt(point);
+        const page = pages[pageIndex];
+        if (!page.offsetHeight) return;
+        const y = scrollTop <= 0 ? 0 : (point - page.offsetTop) * 1000 / page.offsetHeight;
+        anchor = { pageIndex, y, fraction };
+        refreshPages();
+        const target = index.atPage(pageIndex, y, current);
+        setCurrent(target?.region ?? null);
+        if (!target || offset === target.offset) return;
+        offset = target.offset;
+        pendingFollow?.abort();
+        pendingFollow = new AbortController();
+        followMarkdown?.(offset, { viewportFraction: fraction, signal: pendingFollow.signal });
+    }
+
+    function cancelFollow() {
+        if (scrollFrame !== null) win.cancelAnimationFrame(scrollFrame);
+        scrollFrame = null;
+        pendingFollow?.abort();
+        pendingFollow = null;
+    }
+
+    // Only lightweight page boxes span the whole file. Render visible pages
+    // before their neighbors and discard far-away bitmaps and click targets.
+    function refreshPages() {
+        const wanted = new Set([anchor.pageIndex]);
+        if (viewport.clientHeight && pages[anchor.pageIndex].offsetHeight) {
+            const first = pageAt(viewport.scrollTop);
+            const last = pageAt(viewport.scrollTop + viewport.clientHeight);
+            for (let i = first; i <= last; i++) wanted.add(i);
+            if (last + 1 < pages.length) wanted.add(last + 1);
+            if (first > 0) wanted.add(first - 1);
+        }
+        for (const pageIndex of mounted.keys()) {
+            if (!wanted.has(pageIndex)) unmount(pageIndex);
+        }
+        for (const pageIndex of wanted) {
+            if (mounted.has(pageIndex)) continue;
+            const shell = pages[pageIndex];
+            const status = createElement(document, 'p', {
+                class: 'markdown-source-comparison-render-status',
+                role: 'status',
+            });
+            status.textContent = translate('viewer.sourceComparisonLoading');
+            shell.appendChild(status);
+            mounted.set(pageIndex, { pageIndex, shell, status, buttons: new Map() });
+        }
+        startRenders();
+        return mounted.get(anchor.pageIndex)?.request;
+    }
+
+    function startRenders() {
+        let slots = MAX_CONCURRENT_RENDERS;
+        for (const page of mounted.values()) {
+            if (page.loading) slots--;
+        }
+        for (const page of mounted.values()) {
+            if (slots <= 0) break;
+            if (page.controller) continue;
+            slots--;
+            page.controller = new AbortController();
+            page.loading = true;
+            page.request = loadPage(page);
         }
     }
 
-    function renderRegions(pageIndex) {
-        const targets = sourceComparisonRegions(sourceMap, pageIndex, documentLength);
-        targets.forEach(({ bbox, from, to }, index) => {
+    async function loadPage(page) {
+        const { shell, pageIndex, controller, status } = page;
+        const { signal } = controller;
+        try {
+            const result = await renderPage({ pageIndex, bbox: [0, 0, 1000, 1000] }, {
+                maxWidth: PAGE_RENDER_MAX_WIDTH,
+                maxHeight: PAGE_RENDER_MAX_HEIGHT,
+                signal,
+            });
+            if (signal.aborted) return;
+            // A different page size can move every following page. Capture
+            // the user's latest position before adjusting those placeholders.
+            if (scrollFrame !== null) {
+                win.cancelAnimationFrame(scrollFrame);
+                readPDFPosition();
+                if (signal.aborted) return;
+            }
+            if (typeof result?.dataURL !== 'string' || !result.dataURL.startsWith('data:image/')) {
+                status.textContent = translate('viewer.sourceComparisonFailed');
+                return;
+            }
+            status.hidden = true;
+            page.image = createElement(document, 'img', {
+                class: 'markdown-source-comparison-image',
+                alt: '',
+                draggable: 'false',
+                src: result.dataURL,
+            });
+            shell.appendChild(page.image);
+            renderRegions(page);
+            const ratio = result.width / result.height;
+            let layoutChanged = false;
+            if (Number.isSafeInteger(result.pageCount) && result.pageCount > pageIndex
+                && result.pageCount <= MAX_SOURCE_PAGES && pageCount === null) {
+                pageCount = result.pageCount;
+                resizePages(pageCount);
+                layoutChanged = true;
+            }
+            if (Number.isFinite(ratio) && ratio > 0) {
+                if (!defaultRatio) {
+                    defaultRatio = ratio;
+                    viewport.style.setProperty('--source-page-ratio', String(ratio));
+                    layoutChanged = true;
+                }
+                if (ratio !== defaultRatio && shell.style.aspectRatio !== String(ratio)) {
+                    shell.style.aspectRatio = String(ratio);
+                    layoutChanged = true;
+                }
+            }
+            if (layoutChanged) positionPages();
+        }
+        catch {
+            if (!signal.aborted) status.textContent = translate('viewer.sourceComparisonFailed');
+        }
+        finally {
+            if (!signal.aborted) {
+                page.loading = false;
+                page.request = null;
+                startRenders();
+            }
+        }
+    }
+
+    function setCurrent(region) {
+        if (current === region) return;
+        mounted.get(current?.pageIndex)?.buttons.get(current)?.classList.remove('is-current');
+        current = region;
+        mounted.get(current?.pageIndex)?.buttons.get(current)?.classList.add('is-current');
+    }
+
+    function renderRegions(page) {
+        const { pageIndex, buttons, shell, status } = page;
+        buttons.clear();
+        page.regions?.remove();
+        const regions = createElement(document, 'div', {
+            class: 'markdown-source-comparison-regions',
+            'aria-label': translate('viewer.sourceComparisonRegions'),
+        });
+        page.regions = regions;
+        const targets = index.pages.get(pageIndex) || [];
+        targets.forEach((target, i) => {
+            const { bbox, from, to } = target;
             const label = translate('viewer.sourceComparisonOpenRegion', {
                 page: pageIndex + 1,
-                region: index + 1,
+                region: i + 1,
             });
-            const region = createElement(document, 'button', {
+            const button = createElement(document, 'button', {
                 class: 'markdown-source-comparison-region',
                 type: 'button',
                 'aria-label': label,
                 title: label,
             });
-            region.style.left = `${bbox[0] / 10}%`;
-            region.style.top = `${bbox[1] / 10}%`;
-            region.style.width = `${(bbox[2] - bbox[0]) / 10}%`;
-            region.style.height = `${(bbox[3] - bbox[1]) / 10}%`;
-            region.addEventListener('click', async () => {
-                if (!open || destroyed || region.parentNode !== regions) return;
+            button.classList.toggle('is-current', target === current);
+            button.style.left = `${bbox[0] / 10}%`;
+            button.style.top = `${bbox[1] / 10}%`;
+            button.style.width = `${(bbox[2] - bbox[0]) / 10}%`;
+            button.style.height = `${(bbox[3] - bbox[1]) / 10}%`;
+            button.addEventListener('click', async () => {
+                if (regions.parentNode !== shell) return;
+                cancelFollow();
+                setCurrent(target);
+                offset = from;
+                status.hidden = true;
                 try {
                     await revealMarkdown({ from, to });
                 }
                 catch {
-                    if (open && region.parentNode === regions) {
-                        setRenderStatus('viewer.sourceComparisonNavigationFailed');
-                    }
+                    status.textContent = translate('viewer.sourceComparisonNavigationFailed');
+                    status.hidden = false;
                 }
             });
-            regionButtons.set(bbox.join(','), region);
-            regions.appendChild(region);
+            buttons.set(target, button);
+            regions.appendChild(button);
         });
+        shell.appendChild(regions);
     }
 
-    function renderCurrentPage() {
-        if (destroyed || !open) return Promise.resolve();
-        const selectedPage = selection.pages[currentPageIndex];
-        if (!selectedPage) return Promise.resolve();
-        const key = `${selectedPage.pageIndex}:${PAGE_RENDER_MAX_WIDTH}:${PAGE_RENDER_MAX_HEIGHT}`;
-        if (key === renderedKey && image.getAttribute('src')) {
-            return Promise.resolve();
-        }
-        if (key === pendingKey && pendingPromise) return pendingPromise;
-
-        cancelRender();
-        image.removeAttribute('src');
-        page.hidden = true;
-        renderedKey = '';
-        const requestGeneration = ++generation;
-        abortController = new AbortController();
-        pendingKey = key;
-        setRenderStatus('viewer.sourceComparisonLoading');
-        const request = Promise.resolve().then(() => renderPage({
-            pageIndex: selectedPage.pageIndex,
-            bbox: [...selectedPage.boxes[0]],
-        }, {
-            maxWidth: PAGE_RENDER_MAX_WIDTH,
-            maxHeight: PAGE_RENDER_MAX_HEIGHT,
-            signal: abortController.signal,
-        })).then(result => {
-            if (destroyed || requestGeneration !== generation) return;
-            if (typeof result?.dataURL !== 'string'
-                || !result.dataURL.startsWith('data:image/')) {
-                image.removeAttribute('src');
-                page.hidden = true;
-                renderedKey = '';
-                setRenderStatus('viewer.sourceComparisonFailed');
-                return;
-            }
-            image.setAttribute('src', result.dataURL);
-            page.hidden = false;
-            renderedKey = key;
-            setRenderStatus('');
-        }).catch(error => {
-            if (destroyed || requestGeneration !== generation
-                || error?.name === 'AbortError') {
-                return;
-            }
-            image.removeAttribute('src');
-            page.hidden = true;
-            renderedKey = '';
-            setRenderStatus('viewer.sourceComparisonFailed');
-        }).finally(() => {
-            if (requestGeneration !== generation) return;
-            abortController = null;
-            pendingKey = '';
-            pendingPromise = null;
-        });
-        pendingPromise = request;
-        return request;
+    function unmount(pageIndex) {
+        const page = mounted.get(pageIndex);
+        if (!page) return;
+        page.controller?.abort();
+        page.image?.removeAttribute('src');
+        page.shell.replaceChildren();
+        mounted.delete(pageIndex);
     }
 
-    function cancelRender() {
-        generation += 1;
-        abortController?.abort();
-        abortController = null;
-        pendingKey = '';
-        pendingPromise = null;
-    }
-
-    function setRenderStatus(key) {
-        renderStatus.dataset.state = key ? 'active' : 'idle';
-        renderStatus.textContent = key ? translate(key) : '';
-        renderStatus.hidden = !key;
+    function resetPages() {
+        cancelFollow();
+        for (const pageIndex of mounted.keys()) unmount(pageIndex);
+        viewport.replaceChildren();
+        viewport.style.removeProperty('--source-page-ratio');
+        pages.length = 0;
+        pageCount = null;
+        defaultRatio = null;
+        current = null;
+        lastScrollTop = 0;
+        anchor = { pageIndex: 0, y: 0, fraction: 0 };
     }
 
     function destroy() {
         if (destroyed) return;
+        setOpen(false);
         destroyed = true;
-        open = false;
-        cancelRender();
+        viewport.removeEventListener('scroll', onScroll);
         panel.remove();
     }
 
-    syncSelectionUI();
-    return { element: panel, setOpen, update, destroy };
+    return { element: panel, setOpen, update, cancelFollow, destroy };
 }
 
-function createPageButton(document, className, labelKey, icon, translate) {
-    const button = createElement(document, 'button', {
-        class: className,
-        type: 'button',
-        'aria-label': translate(labelKey),
-        title: translate(labelKey),
-    });
-    button.appendChild(createLucideIcon(document, icon, { size: 16 }));
-    return button;
-}
-
-function createElement(document, tag, attributes = {}, text = '') {
+function createElement(document, tag, attributes) {
     const element = document.createElementNS(XHTML_NAMESPACE, tag);
-    for (const [name, value] of Object.entries(attributes)) {
-        if (name === 'hidden') {
-            element.hidden = value === 'true';
-        }
-        else {
-            element.setAttribute(name, value);
-        }
-    }
-    if (text) element.textContent = text;
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
     return element;
-}
-
-function appendChildren(parent, ...children) {
-    for (const child of children) parent.appendChild(child);
-    return parent;
-}
-
-function unavailableSelection() {
-    return {
-        status: 'unavailable',
-        markdownFrom: null,
-        markdownTo: null,
-        pages: [],
-    };
 }

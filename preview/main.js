@@ -13,6 +13,8 @@ import {
     formatEvidenceMarkdown,
 } from '../src/markdown/markdown-evidence.js';
 import {
+    PAGE_HEIGHT,
+    PAGE_WIDTH,
     createPaperAnnotationOverlay,
     createPaperSourceMap,
     createPaperTranslation,
@@ -310,7 +312,13 @@ async function start() {
                 figureImage,
             }, options);
             if (thumbnail && !cached) thumbnails.set(peek.pageIndex, dataURL);
-            return { dataURL, pageIndex: peek.pageIndex };
+            return {
+                dataURL,
+                pageIndex: peek.pageIndex,
+                pageCount: pages.length,
+                width: PAGE_WIDTH,
+                height: PAGE_HEIGHT,
+            };
         },
         onDisposeSourcePeek: () => thumbnails.clear(),
 

@@ -640,6 +640,46 @@ async function runInteractions(page, engine) {
         }
     });
 
+    await step('continuous-pdf-comparison', async () => {
+        await scrollToTop();
+        const toggle = page.locator('#mktero-source-comparison-toggle');
+        const pdf = page.locator('.markdown-source-comparison-viewport');
+        const markdown = page.locator('.cm-scroller');
+        await toggle.click();
+        try {
+            await pdf.locator('[data-page-index="0"] img').waitFor({ timeout: 3000 });
+            assert.equal(await page.locator('.markdown-source-comparison-header').count(), 0);
+            assert.ok((await pdf.locator('.markdown-source-comparison-page-shell').count()) > 1);
+            await pdf.hover();
+            // Firefox caps each wheel event at roughly one screen.
+            for (let i = 0; i < 3; i++) {
+                await page.mouse.wheel(0, 800);
+                await page.waitForTimeout(80);
+            }
+            await pdf.locator('[data-page-index="1"] .is-current').waitFor({ timeout: 3000 });
+            await page.waitForFunction(() => {
+                const root = window.__mkteroPreview.view.host.shadowRoot;
+                return root.querySelector('.cm-scroller').scrollTop > 500;
+            }, null, { timeout: 3000 });
+            const end = await pdf.evaluate(node => node.scrollTop);
+            assert.ok(end > 100);
+            await markdown.hover();
+            for (let i = 0; i < 12 && await scrollerTop() > 0; i++) {
+                await page.mouse.wheel(0, -800);
+                await page.waitForTimeout(80);
+            }
+            await page.waitForFunction(() => {
+                const root = window.__mkteroPreview.view.host.shadowRoot;
+                return root.querySelector('.cm-scroller').scrollTop < 5
+                    && root.querySelector('.markdown-source-comparison-viewport').scrollTop < 5;
+            }, null, { timeout: 3000 });
+            return { end };
+        }
+        finally {
+            await toggle.click();
+        }
+    });
+
     await step('wheel-scroll', async () => {
         await scrollToTop();
         const box = await page.locator('.cm-content').boundingBox();

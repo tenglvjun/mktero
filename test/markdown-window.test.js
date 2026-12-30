@@ -8742,8 +8742,9 @@ test('opens the synchronized PDF source comparison from the reader toolbar', asy
         const canvas = createCanvas(1200, 1500);
         assert.equal(canvas.namespaceURI, 'http://www.w3.org/1999/xhtml');
         assert.equal(canvas.isConnected, false);
-        assert.equal(panel.querySelector('.markdown-source-comparison-page-controls').hidden, false);
-        assert.equal(panel.querySelector('.markdown-source-comparison-page').textContent, 'Page 3');
+        assert.equal(panel.querySelector('.markdown-source-comparison-header'), null);
+        assert.equal(panel.querySelectorAll('.markdown-source-comparison-page-shell').length, 5);
+        assert.equal(panel.querySelector('[data-page-index="2"]').getAttribute('aria-label'), 'Page 3');
         const boxes = panel.querySelectorAll('.markdown-source-comparison-region');
         assert.equal(boxes.length, 2);
         assert.match(boxes[1].getAttribute('aria-label'), /Markdown/);
@@ -8923,26 +8924,14 @@ test('keeps the PDF source peek across translation reading modes', async () => {
             '.markdown-source-comparison'
         );
         assert.equal(comparisonPanel.hidden, false);
-        assert.equal(
-            comparisonPanel.querySelector(
-                '.markdown-source-comparison-status'
-            ).dataset.state,
-            'matched'
-        );
-        assert.equal(
-            comparisonPanel.querySelector(
-                '.markdown-source-comparison-page'
-            ).textContent,
-            'Page 3'
-        );
+        assert.ok(comparisonPanel.querySelector('[data-page-index="2"] .is-current'));
         assert.equal(peek.hidden, true);
         comparisonPanel.querySelector('.markdown-source-comparison-region').click();
         assert.equal(view.editor.scrolledOffsets.at(-1), 6);
         view.render({ ...model, translationView: 'compare' });
         editorOptions.onViewportChange(43);
         await flushPeek();
-        assert.equal(comparisonPanel.querySelector('.markdown-source-comparison-status').dataset.state, 'matched');
-        assert.equal(comparisonPanel.querySelector('.markdown-source-comparison-page').textContent, 'Page 3');
+        assert.ok(comparisonPanel.querySelector('[data-page-index="2"] .is-current'));
         assert.equal(rendered.at(-1).pageIndex, 2);
         const boxes = comparisonPanel.querySelectorAll('.markdown-source-comparison-region');
         assert.equal(boxes.length, 1);

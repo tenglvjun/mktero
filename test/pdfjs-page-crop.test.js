@@ -151,6 +151,9 @@ test('renders a higher-resolution page when a larger output size is requested', 
     });
 
     const outputCanvas = canvases.canvases.at(-1);
+    assert.equal(result.pageCount, 2);
+    assert.equal(result.width, 400);
+    assert.equal(result.height, 600);
     assert.equal(outputCanvas.width, 600);
     assert.equal(outputCanvas.height, 900);
     assert.match(result.dataURL, /600x900$/u);
