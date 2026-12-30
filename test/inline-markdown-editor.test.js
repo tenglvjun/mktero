@@ -14977,7 +14977,9 @@ for (const { initialView, kind, hostsAt, disjoint = false, progressive = false }
         back.click();
         assert.equal(document.querySelector('.cm-mktero-selection-flash'), null,
             'switching back clears the source flash before it can map onto translated text');
-        await settleFrame(dom.window);
+        // Run the queued measure before the focus timer. Under load jsdom's
+        // next animation frame can arrive after CodeMirror's 10 ms callback.
+        view.measure();
         assert.equal(selection.toString(), '选中短语', 'the viewport measure restores the native range');
         // Let CodeMirror observe the native range before its 10 ms focus update.
         document.dispatchEvent(new dom.window.Event('selectionchange'));
