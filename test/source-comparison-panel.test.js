@@ -58,6 +58,7 @@ test('opens with a high-resolution matched page and highlights each mapped regio
 
     assert.equal(panel.element.hidden, false);
     assert.equal(panel.element.querySelector('.markdown-source-comparison-status').dataset.state, 'matched');
+    assert.equal(panel.element.querySelector('.markdown-source-comparison-status').hidden, true);
     assert.equal(panel.element.querySelector('.markdown-source-comparison-image').getAttribute('src'), 'data:image/jpeg;base64,page-2');
     assert.equal(panel.element.querySelectorAll('.markdown-source-comparison-region').length, 2);
     assert.ok(calls[0].options.maxWidth > 160);

@@ -965,15 +965,22 @@ test('keeps source comparison pages and mapped regions inside the reading layout
     const comparisonLayout = ruleBody(
         '.markdown-reading-layout.has-source-comparison'
     );
+    const markdownPane = ruleBody(
+        '.markdown-reading-layout.has-source-comparison > .markdown-reading-pane'
+    );
 
-    assert.match(comparison, /min-width:\s*280px/);
-    assert.match(comparison, /max-width:\s*560px/);
-    assert.match(comparisonLayout, /grid-template-columns:\s*minmax\(0, 58fr\) minmax\(280px, 42fr\)/);
+    assert.match(comparison, /grid-column:\s*1/);
+    assert.match(comparison, /min-width:\s*0/);
+    assert.match(comparisonLayout, /grid-template-columns:\s*minmax\(320px, 56fr\) minmax\(0, 44fr\)/);
+    assert.match(markdownPane, /grid-column:\s*2/);
     assert.match(page, /position:\s*relative/);
+    assert.match(page, /width:\s*min\(100%, 900px\)/);
     assert.match(region, /position:\s*absolute/);
+    assert.match(region, /border:\s*2px solid #2767e8/);
     assert.match(region, /pointer-events:\s*auto/);
     assert.match(hiddenPanel, /display:\s*none/);
-    assert.match(narrow, /position:\s*absolute/);
+    assert.match(narrow, /border-inline-end:\s*1px solid var\(--border\)/);
+    assert.doesNotMatch(narrow, /position:\s*absolute/);
 });
 
 test('keeps document translation status legible without crowding the toolbar', () => {

@@ -2334,7 +2334,7 @@ class MarkdownTabView {
             ),
             openSourceLocation: location => this.openSourceLocation(location),
         });
-        readingLayout.appendChild(sourceComparisonPanel.element);
+        readingLayout.insertBefore(sourceComparisonPanel.element, primaryPane);
         // The banner is the visible exit from correction mode. Its message is
         // the live region; the button sits outside it so a change of the
         // saved-correction count does not re-announce the button label.

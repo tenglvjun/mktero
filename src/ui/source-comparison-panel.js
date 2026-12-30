@@ -155,6 +155,7 @@ export function createSourceComparisonPanel({
         };
         status.dataset.state = selection.status;
         status.textContent = translate(statusKeys[selection.status]);
+        status.hidden = selection.status === 'matched';
         const selectedPage = selection.pages[currentPageIndex];
         const hasPage = Boolean(selectedPage);
         pageViewport.hidden = !hasPage;

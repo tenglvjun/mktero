@@ -8711,6 +8711,7 @@ test('opens the synchronized PDF source comparison from the reader toolbar', asy
         const panel = shadow.querySelector('.markdown-source-comparison');
         assert.equal(toggle.hidden, false);
         assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+        assert.equal(layout.firstElementChild, panel);
 
         toggle.click();
         await Promise.resolve();
@@ -8719,6 +8720,14 @@ test('opens the synchronized PDF source comparison from the reader toolbar', asy
 
         assert.equal(toggle.getAttribute('aria-pressed'), 'true');
         assert.equal(layout.classList.contains('has-source-comparison'), true);
+        assert.match(
+            MARKDOWN_STYLES,
+            /\.markdown-reading-layout\.has-source-comparison > \.markdown-reading-pane\s*\{[^}]*grid-column:\s*2;/su
+        );
+        assert.match(
+            MARKDOWN_STYLES,
+            /\.markdown-source-comparison\s*\{[^}]*grid-column:\s*1;/su
+        );
         assert.equal(panel.hidden, false);
         assert.equal(
             panel.querySelector('.markdown-source-comparison-image').getAttribute('src'),

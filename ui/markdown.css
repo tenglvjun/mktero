@@ -2070,10 +2070,12 @@ main {
 
 .markdown-reading-layout.has-source-comparison {
     display: grid;
-    grid-template-columns: minmax(0, 58fr) minmax(280px, 42fr);
+    grid-template-columns: minmax(320px, 56fr) minmax(0, 44fr);
 }
 
 .markdown-reading-layout.has-source-comparison > .markdown-reading-pane {
+    grid-column: 2;
+    grid-row: 1;
     width: 100%;
     min-width: 0;
     flex: 1 1 100%;
@@ -2084,15 +2086,17 @@ main {
 }
 
 .markdown-source-comparison {
+    grid-column: 1;
+    grid-row: 1;
     display: flex;
-    width: 42%;
-    min-width: 280px;
-    max-width: 560px;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
     min-height: 0;
-    flex: 0 1 42%;
+    flex: 1 1 auto;
     flex-direction: column;
     overflow: hidden;
-    border-inline-start: 1px solid var(--border);
+    border-inline-end: 1px solid var(--border);
     color: var(--text);
     background: var(--reader-background);
 }
@@ -2107,13 +2111,14 @@ main {
 
 .markdown-source-comparison-header {
     display: flex;
-    min-height: 42px;
+    min-height: 44px;
     flex: 0 0 auto;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 7px 12px;
+    padding: 6px 12px;
     border-block-end: 1px solid var(--border-subtle);
+    background: var(--surface-raised);
 }
 
 .markdown-source-comparison-title {
@@ -2139,8 +2144,8 @@ main {
 
 .markdown-source-comparison-page-controls button {
     display: grid;
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     place-items: center;
     padding: 0;
     border: 1px solid var(--border);
@@ -2185,19 +2190,23 @@ main {
     color: var(--warning, #9b6517);
 }
 
+.markdown-source-comparison-status[hidden] {
+    display: none;
+}
+
 .markdown-source-comparison-viewport {
     display: flex;
     min-height: 0;
     flex: 1 1 auto;
     justify-content: center;
     overflow: auto;
-    padding: 12px;
-    background: color-mix(in srgb, var(--reader-background) 92%, #000);
+    padding: 18px;
+    background: color-mix(in srgb, var(--reader-background) 95%, #000);
 }
 
 .markdown-source-comparison-page-shell {
     position: relative;
-    width: min(100%, 520px);
+    width: min(100%, 900px);
     height: max-content;
     flex: 0 0 auto;
     align-self: flex-start;
@@ -2223,20 +2232,18 @@ main {
     min-width: 4px;
     min-height: 4px;
     padding: 0;
-    border: 2px solid color-mix(in srgb, var(--accent) 88%, #fff);
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-    box-shadow: 0 0 0 1px rgb(0 0 0 / 12%);
+    border: 2px solid #2767e8;
+    border-radius: 0;
+    background: rgb(47 111 235 / 8%);
     cursor: pointer;
     pointer-events: auto;
 }
 
 .markdown-source-comparison-region:hover,
 .markdown-source-comparison-region:focus-visible {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
-    outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
-    outline-offset: 1px;
+    border-color: #1554d1;
+    background: rgb(47 111 235 / 13%);
+    outline: none;
 }
 
 .markdown-source-comparison-toggle[aria-pressed='true'] {
@@ -2246,13 +2253,13 @@ main {
 }
 
 @media (max-width: 760px) {
+    .markdown-reading-layout.has-source-comparison {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
     .markdown-reading-layout.has-source-comparison .markdown-source-comparison {
-        position: absolute;
-        z-index: 4;
-        inset: 0;
-        width: auto;
-        max-width: none;
-        border-inline-start: 0;
+        min-width: 0;
+        border-inline-end: 1px solid var(--border);
     }
 }
 
