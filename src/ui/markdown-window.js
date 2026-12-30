@@ -4,6 +4,7 @@ import {
     createReaderSwitch,
     navigateReaderOptions,
 } from './reader-controls.js';
+import { createSourceComparisonPanel } from './source-comparison-panel.js';
 import { createParsingOptionsDialog } from './mineru-options-dialog.js';
 import { localizeConversionError } from './provider-neutral-copy.js';
 import { createInlineMarkdownEditor } from '../editor/inline-markdown-editor.js';
@@ -39,6 +40,7 @@ import {
 import {
     resolvePDFPageIndexHint,
     resolveSourceMapRegion,
+    isValidSourceLocation,
 } from '../core/markdown-source-map.js';
 import {
     AI_TARGET_LANGUAGES,
@@ -561,11 +563,13 @@ class MarkdownTabView {
         this.temporaryReadingView = null;
         this.lastSavedReading = null;
         this.renderedSourceMap = [];
+        this.renderedSourceComparisonMap = [];
         this.sourcePeekTimer = null;
         this.sourcePeekMicrotask = false;
         this.sourcePeekGeneration = 0;
         this.sourcePeekKey = '';
         this.sourcePeekLocation = null;
+        this.sourceComparisonOpen = false;
         this.focusMode = false;
         this.focusModeRestore = null;
         this.outlineSegment = OUTLINE_SEGMENT_HEADINGS;
@@ -785,7 +789,9 @@ class MarkdownTabView {
             ),
             onReadingNavigation: () => this.viewportTranslation.moved(),
             onViewportChange: offset => {
-                this.syncActiveNavigation(offset);
+                const comparison = this.sourceComparisonOpen
+                    ? this.editor?.sourceComparisonPosition?.() : undefined;
+                this.syncActiveNavigation(offset, undefined, comparison);
                 this.schedulePersistedReadingPosition();
             },
             onNavigationBackChange: available => {
@@ -957,6 +963,7 @@ class MarkdownTabView {
                 this.syncOutline('');
                 this.syncNotes(createEmptyAnnotationOverlay(), 0);
                 this.renderedSourceMap = [];
+                this.renderedSourceComparisonMap = [];
                 this.hideSourcePeek();
                 this.closeDocumentSearch({ restoreFocus: false });
             }
@@ -984,6 +991,7 @@ class MarkdownTabView {
                 this.syncOutline('');
                 this.syncNotes(createEmptyAnnotationOverlay(), 0);
                 this.renderedSourceMap = [];
+                this.renderedSourceComparisonMap = [];
                 this.hideSourcePeek();
                 this.closeDocumentSearch({ restoreFocus: false });
                 this.editor.setCorrectionState?.({ enabled: false });
@@ -1222,6 +1230,12 @@ class MarkdownTabView {
                         model.translationBlockRanges
                     )
                     : sourceMap;
+                this.renderedSourceComparisonMap = comparisonView
+                    ? mapSourceMapToComparisonReading(
+                        model.sourceMap,
+                        model.translationBlockRanges
+                    )
+                    : this.renderedSourceMap;
                 this.renderedRenderMode = 'markdown';
                 this.renderedTranslationView = nextView;
                 this.renderedTranslationBlockRanges = Array.isArray(
@@ -1362,6 +1376,7 @@ class MarkdownTabView {
         this.clearTranslationToast();
         this.clearCorrectionUndo();
         this.hideSourcePeek();
+        this.elements.sourceComparisonPanel?.destroy();
         try {
             this.model.onDisposeSourcePeek?.();
         }
@@ -2307,6 +2322,22 @@ class MarkdownTabView {
         // it to the editor would place it over the toolbar and its dropdowns,
         // which live in the toolbar's own stacking context.
         readingLayout.appendChild(sourcePeek);
+        const sourceComparisonPanel = createSourceComparisonPanel({
+            document: this.document,
+            translate: (key, values) => this.t(key, values),
+            renderPage: (location, options) => (
+                this.model.onRenderSourcePeek?.(location, {
+                    ...options,
+                    createCanvas: (width, height) => (
+                        this.createSourceComparisonCanvas(width, height)
+                    ),
+                    ownerDocument: this.document,
+                })
+            ),
+            revealMarkdown: range => this.locateMarkdownOffset(range.from, range),
+            followMarkdown: (offset, anchor) => this.restoreReadingPosition(offset, anchor),
+        });
+        readingLayout.appendChild(sourceComparisonPanel.element);
         // The banner is the visible exit from correction mode. Its message is
         // the live region; the button sits outside it so a change of the
         // saved-correction count does not re-announce the button label.
@@ -2563,6 +2594,8 @@ class MarkdownTabView {
             sourcePeek,
             sourcePeekImage,
             sourcePeekCaption,
+            sourceComparisonPanel,
+            sourceComparisonToggle: documentActions.sourceComparisonToggle,
             focusExit,
             navigationBack: documentActions.navigationBack,
             navigationForward: documentActions.navigationForward,
@@ -3082,6 +3115,19 @@ class MarkdownTabView {
         const readerControls = this.createElement('div', {
             class: 'markdown-reader-controls',
         });
+        const sourceComparisonToggle = this.createElement('button', {
+            id: 'mktero-source-comparison-toggle',
+            class: 'markdown-source-comparison-toggle',
+            type: 'button',
+            'aria-pressed': 'false',
+            'aria-label': this.t('viewer.sourceComparisonToggle'),
+            title: this.t('viewer.sourceComparisonToggle'),
+        });
+        sourceComparisonToggle.appendChild(createLucideIcon(
+            this.document,
+            LUCIDE_ICONS.bookOpen,
+            { className: 'markdown-source-comparison-toggle-icon', size: 16 }
+        ));
         const focusToggle = this.createElement('button', {
             id: 'mktero-focus-toggle',
             class: 'markdown-focus-toggle',
@@ -3193,6 +3239,7 @@ class MarkdownTabView {
         appendChildren(
             readerControls,
             typography,
+            sourceComparisonToggle,
             focusToggle,
             readerControlsDivider,
             documentSearchControls.documentSearchToggle,
@@ -3773,6 +3820,7 @@ class MarkdownTabView {
             githubReposButton,
             githubReposMenu,
             readerControls,
+            sourceComparisonToggle,
             annotationTools,
             annotationButtons,
             readerFontSize,
@@ -3928,6 +3976,12 @@ class MarkdownTabView {
         this.listen(this.elements.sourcePeekToggle, 'click', () => {
             this.changeReaderSourcePeek(!this.readerSourcePeek);
         });
+        this.listen(this.elements.sourceComparisonToggle, 'click', () => {
+            this.setSourceComparisonOpen(!this.sourceComparisonOpen);
+        });
+        for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+            this.listen(this.elements.primaryPane, type, this.elements.sourceComparisonPanel.cancelFollow, true);
+        }
         this.listen(this.elements.focusToggle, 'click', () => {
             this.setFocusMode(!this.focusMode);
         });
@@ -6226,6 +6280,39 @@ class MarkdownTabView {
         else this.hideSourcePeek();
     }
 
+    setSourceComparisonOpen(open) {
+        if (this.destroyed) return;
+        const next = Boolean(open);
+        if (next === this.sourceComparisonOpen) return;
+        this.sourceComparisonOpen = next;
+        this.elements.sourceComparisonToggle.setAttribute(
+            'aria-pressed',
+            String(next)
+        );
+        this.elements.readingLayout.classList.toggle(
+            'has-source-comparison',
+            next
+        );
+        if (next) {
+            this.hideSourcePeek();
+            this.syncSourceComparison(this.activeNavigationOffset);
+            void this.elements.sourceComparisonPanel.setOpen(true);
+            return;
+        }
+        void this.elements.sourceComparisonPanel.setOpen(false);
+        if (this.readerSourcePeek) this.scheduleSourcePeek();
+    }
+
+    syncSourceComparison(offset, fraction) {
+        void this.elements.sourceComparisonPanel.update(
+            this.renderedSourceComparisonMap,
+            offset,
+            (this.renderedMarkdown || '').length,
+            `${this.model.sourceItemID}:${this.model.cacheKey}`,
+            fraction
+        );
+    }
+
     syncSourcePeekToggle() {
         if (!this.elements?.sourcePeekToggle) return;
         this.elements.sourcePeekToggle.setAttribute(
@@ -7326,6 +7413,14 @@ class MarkdownTabView {
             'title',
             this.t('viewer.sourcePeekOpen')
         );
+        this.elements.sourceComparisonToggle.setAttribute(
+            'aria-label',
+            this.t('viewer.sourceComparisonToggle')
+        );
+        this.elements.sourceComparisonToggle.setAttribute(
+            'title',
+            this.t('viewer.sourceComparisonToggle')
+        );
         this.elements.githubReposMenu.setAttribute(
             'aria-label',
             this.t('viewer.githubRepositories')
@@ -7639,6 +7734,8 @@ class MarkdownTabView {
             || reportAvailable;
         const readerControlsAvailable = model.status === 'ready'
             || loadingView.preserveContent;
+        const sourceComparisonAvailable = readerControlsAvailable
+            && typeof model.onRenderSourcePeek === 'function';
         const settingsAvailable = readerControlsAvailable
             && typeof model.onOpenSettings === 'function';
         const toolbarAvailable = documentActionsAvailable
@@ -7663,6 +7760,10 @@ class MarkdownTabView {
             }
         }
         this.elements.editorActions.hidden = !toolbarAvailable;
+        this.elements.sourceComparisonToggle.hidden = !sourceComparisonAvailable;
+        if (!sourceComparisonAvailable && this.sourceComparisonOpen) {
+            this.setSourceComparisonOpen(false);
+        }
         this.elements.mineruOptions.hidden = !mineruAvailable;
         this.elements.mineruOptions.disabled = !mineruAvailable || model.status !== 'ready'
             || loadingView.visible || figureRestorationPending || model.translationStatus === 'loading'
@@ -9173,7 +9274,7 @@ class MarkdownTabView {
         return group;
     }
 
-    syncActiveNavigation(offset = 0, annotationID = undefined) {
+    syncActiveNavigation(offset = 0, annotationID = undefined, comparison) {
         const requestedOffset = Number(offset);
         const nextOffset = Number.isFinite(requestedOffset)
             ? Math.max(0, Math.trunc(requestedOffset))
@@ -9230,10 +9331,17 @@ class MarkdownTabView {
             else link.removeAttribute('aria-current');
         }
         this.scheduleSourcePeek();
+        if (this.sourceComparisonOpen && comparison !== null) {
+            this.syncSourceComparison(comparison?.offset ?? nextOffset, comparison?.fraction);
+        }
     }
 
     scheduleSourcePeek() {
         if (this.destroyed) return;
+        if (this.sourceComparisonOpen) {
+            this.hideSourcePeek();
+            return;
+        }
         if (!this.readerSourcePeek
             || typeof this.model.onRenderSourcePeek !== 'function') {
             this.hideSourcePeek();
@@ -9350,6 +9458,14 @@ class MarkdownTabView {
         canvas.height = Math.max(1, Math.ceil(Number(height) || 1));
         canvas.hidden = true;
         this.ensureSourcePeekCanvasHost().appendChild(canvas);
+        return canvas;
+    }
+
+    createSourceComparisonCanvas(width, height) {
+        const canvas = this.document.createElementNS(XHTML_NAMESPACE, 'canvas');
+        canvas.width = Math.max(1, Math.ceil(Number(width) || 1));
+        canvas.height = Math.max(1, Math.ceil(Number(height) || 1));
+        canvas.hidden = true;
         return canvas;
     }
 
@@ -10400,6 +10516,46 @@ function mapSourceMapToComparison(sourceMap, blockRanges) {
             ...(locationRanges === undefined ? {} : { locationRanges }),
         }];
     });
+}
+
+function mapSourceMapToComparisonReading(sourceMap, blockRanges) {
+    const sourceSide = mapSourceMapToComparison(sourceMap, blockRanges);
+    if (!Array.isArray(sourceMap) || !Array.isArray(blockRanges)) {
+        return sourceSide;
+    }
+
+    const translationSide = blockRanges.flatMap(block => {
+        const from = block?.comparisonTranslationFrom;
+        const to = block?.comparisonTranslationTo;
+        if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to <= from) {
+            return [];
+        }
+
+        const locations = [];
+        const seen = new Set();
+        for (const entry of sourceMap) {
+            if (!mapSourceRangeToComparison({
+                from: entry?.markdownFrom,
+                to: entry?.markdownTo,
+            }, [block])) {
+                continue;
+            }
+            for (const location of entry.locations || []) {
+                if (!isValidSourceLocation(location)) continue;
+                const key = `${location.pageIndex}:${location.bbox?.join(',')}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                locations.push({
+                    pageIndex: location.pageIndex,
+                    bbox: [...location.bbox],
+                });
+            }
+        }
+        return locations.length
+            ? [{ type: 'text', markdownFrom: from, markdownTo: to, locations }]
+            : [];
+    });
+    return [...sourceSide, ...translationSide];
 }
 
 // The source peek reads this map in translated-view coordinates. The PDF

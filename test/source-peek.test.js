@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
     normalizedBBoxToCanvasRect,
     paddedNormalizedBBox,
+    createSourceComparisonIndex,
     selectSourcePeek,
+    sourceReadingFraction,
     sourcePeekKey,
 } from '../src/core/source-peek.js';
 
@@ -81,6 +83,96 @@ test('returns null without a usable mapping', () => {
     assert.equal(selectSourcePeek([
         entry(0, 10, [{ pageIndex: 0, bbox: [0, 0, 0, 0] }]),
     ], 4, 10), null);
+});
+
+test('looks up the tightest matching fragment or the preceding mapped passage', () => {
+    const index = createSourceComparisonIndex([
+        entry(10, 60, [location(0)]),
+        entry(20, 40, [location(1)]),
+        entry(70, 90, [location(2)]),
+        entry(91, 94, [location(Number.MAX_SAFE_INTEGER)]),
+    ], 100);
+    assert.equal(index.pageCount, 3);
+    assert.equal(index.atOffset(8), null);
+    assert.equal(index.atOffset(30).region.pageIndex, 1);
+    assert.equal(index.atOffset(30).progress, 0.5);
+    assert.equal(index.atOffset(55).region.pageIndex, 0);
+    assert.equal(index.atOffset(65).progress, 1);
+    assert.equal(index.atOffset(101), null);
+    assert.equal(index.atPage(3, 100), null);
+});
+
+test('keeps the selected column through gaps and maps back to the original bilingual passage', () => {
+    const left = location(0, [100, 100, 400, 500]);
+    const right = location(0, [500, 100, 900, 290]);
+    const below = location(0, [500, 310, 900, 510]);
+    const index = createSourceComparisonIndex([
+        entry(0, 40, [left]),
+        entry(40, 60, [right]),
+        entry(60, 80, [below]),
+        entry(90, 110, [right]),
+    ]);
+    assert.equal(index.pages.get(0).length, 3);
+    const current = index.atOffset(100).region;
+    assert.equal(current.from, 40);
+    assert.equal(index.atPage(0, 300, current).region, current);
+    assert.equal(index.atPage(0, 410, current).offset, 70);
+    assert.equal(index.atPage(0, 75).offset, 0);
+});
+
+test('spreads translated scrolling across pages while keeping the full block as the click target', () => {
+    const index = createSourceComparisonIndex([
+        entry(10, 110, [location(1), location(2), location(2)]),
+    ]);
+    const second = index.atOffset(85);
+    assert.equal(second.region.pageIndex, 2);
+    assert.equal(second.progress, 0.5);
+    assert.equal(index.atPage(2, 280).offset, 85);
+    assert.equal(second.region.from, 10);
+    assert.equal(second.region.to, 110);
+});
+
+test('the shared reading line reaches both ends even in a short scroller', () => {
+    const line = (scrollTop, scrollHeight = 3000) => sourceReadingFraction({
+        scrollTop, scrollHeight, clientHeight: 600,
+    });
+    assert.equal(line(0), 0);
+    assert.equal(line(1000), 0.25);
+    assert.equal(line(2400), 1);
+    assert.equal(line(100, 800), 0.5);
+    assert.equal(line(200, 800), 1);
+});
+
+test('maps each distinct box on a page to its fragment or block in reading order', () => {
+    const heading = location(0, [200, 40, 800, 90]);
+    const first = location(0, [100, 100, 450, 800]);
+    const second = location(0, [550, 100, 900, 800]);
+    const following = location(1, first.bbox);
+    const sourceMap = [
+        entry(0, 7, [heading]),
+        {
+            ...entry(9, 80, [first, second, following]),
+            locationRanges: [
+                { markdownFrom: 9, markdownTo: 31, location: first },
+                { markdownFrom: 32, markdownTo: 55, location: second },
+                { markdownFrom: 56, markdownTo: 80, location: following },
+            ],
+        },
+        entry(82, 95, [first, second]),
+        entry(96, 110, [location(0)]),
+        entry(96, 99, [location(0, [0, 0, 0, 1])]),
+    ];
+    const index = createSourceComparisonIndex(sourceMap, 100);
+    assert.deepEqual(index.pages.get(0), [
+        { ...heading, from: 0, to: 7 },
+        { ...first, from: 9, to: 31 },
+        { ...second, from: 32, to: 55 },
+    ]);
+    assert.deepEqual(index.pages.get(1), [
+        { ...following, from: 56, to: 80 },
+    ]);
+    assert.equal(index.atOffset(68).region.pageIndex, 1);
+    assert.equal(index.atPage(1, 450).offset, 68);
 });
 
 test('builds a stable peek key and padded canvas crop', () => {

@@ -10,9 +10,9 @@ import {
 import {
     isValidSourceLocation,
 } from '../core/markdown-source-map.js';
+import { MAX_SOURCE_PAGES } from '../core/source-peek.js';
 
 const MAX_PDF_BYTES = 256 * 1024 * 1024;
-const MAX_PAGES = 10_000;
 const MAX_CANVAS_EDGE = 2048;
 const MIN_RENDER_SCALE = 1;
 const MAX_RENDER_SCALE = 2.5;
@@ -67,6 +67,8 @@ export function createPDFPageCropRenderer({
             createCanvas,
             ownerDocument = null,
             signal,
+            maxWidth = PAGE_THUMBNAIL_MAX_WIDTH,
+            maxHeight = PAGE_THUMBNAIL_MAX_HEIGHT,
         } = {}) {
             if (!active) throw unavailableError();
             throwIfAborted(signal);
@@ -84,8 +86,8 @@ export function createPDFPageCropRenderer({
             const session = await ensureSession(itemID, {
                 createCanvas,
                 ownerDocument,
-                signal,
             });
+            if (!active) throw unavailableError();
             throwIfAborted(signal);
             const pageNumber = location.pageIndex + 1;
             if (pageNumber < 1 || pageNumber > session.document.numPages) {
@@ -95,7 +97,9 @@ export function createPDFPageCropRenderer({
             const page = await session.document.getPage(pageNumber);
             throwIfAborted(signal);
             try {
-                const scale = pageThumbnailScale(page.getViewport({ scale: 1 }));
+                const outputBounds = normalizedOutputBounds(maxWidth, maxHeight);
+                const viewport = page.getViewport({ scale: 1 });
+                const scale = pageThumbnailScale(viewport, outputBounds);
                 const pageCanvas = await renderPageCanvas(
                     session,
                     page,
@@ -105,8 +109,15 @@ export function createPDFPageCropRenderer({
                     signal
                 );
                 return {
-                    dataURL: encodePageThumbnailDataURL(pageCanvas, createCanvas),
+                    dataURL: encodePageThumbnailDataURL(
+                        pageCanvas,
+                        createCanvas,
+                        outputBounds
+                    ),
                     pageIndex: location.pageIndex,
+                    pageCount: session.document.numPages,
+                    width: viewport.width,
+                    height: viewport.height,
                 };
             }
             finally {
@@ -127,26 +138,38 @@ export function createPDFPageCropRenderer({
         },
     };
 
-    async function ensureSession(itemID, { createCanvas, ownerDocument, signal }) {
+    async function ensureSession(itemID, { createCanvas, ownerDocument }) {
         const existing = sessions.get(itemID);
         if (existing?.ready) return existing.ready;
-        if (existing?.loading) return existing.loading;
+        if (existing?.loading) {
+            const ready = await existing.loading;
+            if (existing.disposed) throw unavailableError();
+            return ready;
+        }
 
+        const session = {
+            loading: null,
+            loadingTask: null,
+            ready: null,
+            disposed: false,
+        };
         const loading = loadSession(itemID, {
             createCanvas,
             ownerDocument,
-            signal,
+            session,
         });
-        sessions.set(itemID, { loading });
+        session.loading = loading;
+        sessions.set(itemID, session);
         try {
             const ready = await loading;
-            if (sessions.get(itemID)?.loading === loading) {
-                sessions.set(itemID, { ready });
+            if (session.disposed) throw unavailableError();
+            if (sessions.get(itemID) === session) {
+                session.ready = ready;
             }
             return ready;
         }
         catch (error) {
-            if (sessions.get(itemID)?.loading === loading) {
+            if (sessions.get(itemID) === session) {
                 sessions.delete(itemID);
             }
             throw error;
@@ -154,9 +177,13 @@ export function createPDFPageCropRenderer({
     }
 
     async function releaseSession(session) {
+        session.disposed = true;
         if (session.ready) {
             await destroySession(session.ready);
             return;
+        }
+        if (session.loadingTask) {
+            await destroyLoadingTask(session.loadingTask).catch(() => {});
         }
         try {
             await destroySession(await session.loading);
@@ -166,13 +193,11 @@ export function createPDFPageCropRenderer({
         }
     }
 
-    async function loadSession(itemID, { createCanvas, ownerDocument, signal }) {
-        throwIfAborted(signal);
+    async function loadSession(itemID, { createCanvas, ownerDocument, session }) {
         const fileData = await loadFile(itemID);
-        throwIfAborted(signal);
+        if (session.disposed) throw unavailableError();
         validatePDFData(fileData);
         const pdfData = Uint8Array.from(fileData);
-        throwIfAborted(signal);
         const loadingTask = loadDocument({
             data: pdfData,
             ownerDocument: ownerDocument || undefined,
@@ -191,13 +216,16 @@ export function createPDFPageCropRenderer({
         if (!loadingTask || typeof loadingTask !== 'object') {
             throw new Error('PDF.js loading task is unavailable');
         }
-        const abort = () => { void destroyLoadingTask(loadingTask); };
-        signal?.addEventListener?.('abort', abort, { once: true });
+        session.loadingTask = loadingTask;
+        if (session.disposed) {
+            await destroyLoadingTask(loadingTask).catch(() => {});
+            throw unavailableError();
+        }
         try {
             const document = await loadingTask.promise;
             if (!Number.isSafeInteger(document.numPages)
                 || document.numPages < 1
-                || document.numPages > MAX_PAGES) {
+                || document.numPages > MAX_SOURCE_PAGES) {
                 throw new Error('PDF page count exceeds the index limit');
             }
             return {
@@ -209,9 +237,6 @@ export function createPDFPageCropRenderer({
         catch (error) {
             await destroyLoadingTask(loadingTask).catch(() => {});
             throw error;
-        }
-        finally {
-            signal?.removeEventListener?.('abort', abort);
         }
     }
 }
@@ -247,8 +272,16 @@ async function renderPageCanvas(
         intent: 'print',
         annotationMode: 0,
     });
-    throwIfAborted(signal);
-    await renderTask.promise;
+    const cancelRender = () => renderTask.cancel?.();
+    signal?.addEventListener?.('abort', cancelRender, { once: true });
+    try {
+        throwIfAborted(signal);
+        await renderTask.promise;
+        throwIfAborted(signal);
+    }
+    finally {
+        signal?.removeEventListener?.('abort', cancelRender);
+    }
     session.pages.set(pageIndex, { canvas, scale });
     if (session.pages.size > 3) {
         const oldest = session.pages.keys().next().value;
@@ -257,7 +290,10 @@ async function renderPageCanvas(
     return canvas;
 }
 
-function pageThumbnailScale(viewport) {
+function pageThumbnailScale(
+    viewport,
+    { maxWidth, maxHeight } = normalizedOutputBounds()
+) {
     const pageWidth = Number(viewport?.width);
     const pageHeight = Number(viewport?.height);
     if (!Number.isFinite(pageWidth)
@@ -267,8 +303,8 @@ function pageThumbnailScale(viewport) {
         throw new Error('PDF page geometry is unavailable');
     }
     let scale = Math.min(
-        PAGE_THUMBNAIL_MAX_WIDTH * PAGE_THUMBNAIL_RENDER_SCALE / pageWidth,
-        PAGE_THUMBNAIL_MAX_HEIGHT * PAGE_THUMBNAIL_RENDER_SCALE / pageHeight,
+        maxWidth * PAGE_THUMBNAIL_RENDER_SCALE / pageWidth,
+        maxHeight * PAGE_THUMBNAIL_RENDER_SCALE / pageHeight,
         MAX_RENDER_SCALE
     );
     scale = Math.max(MIN_RENDER_SCALE, scale);
@@ -277,7 +313,11 @@ function pageThumbnailScale(viewport) {
     return scale;
 }
 
-export function encodePageThumbnailDataURL(pageCanvas, createCanvas) {
+export function encodePageThumbnailDataURL(
+    pageCanvas,
+    createCanvas,
+    { maxWidth, maxHeight } = normalizedOutputBounds()
+) {
     const sourceWidth = Number(pageCanvas?.width);
     const sourceHeight = Number(pageCanvas?.height);
     if (!Number.isFinite(sourceWidth)
@@ -287,8 +327,8 @@ export function encodePageThumbnailDataURL(pageCanvas, createCanvas) {
         throw new Error('PDF page thumbnail is unavailable');
     }
     const scale = Math.min(
-        PAGE_THUMBNAIL_MAX_WIDTH / sourceWidth,
-        PAGE_THUMBNAIL_MAX_HEIGHT / sourceHeight,
+        maxWidth / sourceWidth,
+        maxHeight / sourceHeight,
         1
     );
     const width = Math.max(1, Math.round(sourceWidth * scale));
@@ -317,6 +357,22 @@ export function encodePageThumbnailDataURL(pageCanvas, createCanvas) {
         throw new Error('PDF page thumbnail encoding is unavailable');
     }
     return dataURL;
+}
+
+function normalizedOutputBounds(
+    maxWidth = PAGE_THUMBNAIL_MAX_WIDTH,
+    maxHeight = PAGE_THUMBNAIL_MAX_HEIGHT
+) {
+    const width = Number(maxWidth);
+    const height = Number(maxHeight);
+    return {
+        maxWidth: Number.isFinite(width)
+            ? Math.max(1, Math.min(MAX_CANVAS_EDGE, Math.floor(width)))
+            : PAGE_THUMBNAIL_MAX_WIDTH,
+        maxHeight: Number.isFinite(height)
+            ? Math.max(1, Math.min(MAX_CANVAS_EDGE, Math.floor(height)))
+            : PAGE_THUMBNAIL_MAX_HEIGHT,
+    };
 }
 
 function validatePDFData(fileData) {

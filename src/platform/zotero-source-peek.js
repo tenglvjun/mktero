@@ -12,13 +12,17 @@ export function createZoteroSourcePeekRenderer({
     }
     return {
         async render(itemID, location, options = {}) {
-            const captured = captureReaderPageCrop(
-                zotero,
-                itemID,
-                location,
-                options.createCanvas
-            );
-            if (captured) return captured;
+            const highResolution = Number.isFinite(options.maxWidth)
+                || Number.isFinite(options.maxHeight);
+            if (!highResolution) {
+                const captured = captureReaderPageCrop(
+                    zotero,
+                    itemID,
+                    location,
+                    options.createCanvas
+                );
+                if (captured) return captured;
+            }
             return cropRenderer.render(itemID, location, {
                 ...options,
                 ...readerCanvasEnvironment(zotero, itemID),

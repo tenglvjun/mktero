@@ -2068,6 +2068,126 @@ main {
     padding-inline-end: 0;
 }
 
+.markdown-reading-layout.has-source-comparison {
+    display: grid;
+    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+}
+
+.markdown-reading-layout.has-source-comparison > .markdown-reading-pane {
+    grid-column: 1;
+    grid-row: 1;
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 100%;
+}
+
+.markdown-reading-layout.has-source-comparison .markdown-source-peek {
+    display: none;
+}
+
+.markdown-source-comparison {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    overflow: hidden;
+    border-inline-start: 1px solid var(--border);
+    color: var(--text);
+    background: var(--reader-background);
+}
+
+.markdown-source-comparison[hidden] {
+    display: none;
+}
+
+.markdown-source-comparison [hidden] {
+    display: none;
+}
+
+.markdown-source-comparison-viewport {
+    position: relative;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow: auto;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+    padding: 12px 18px;
+    background: color-mix(in srgb, var(--reader-background) 95%, #000);
+}
+
+.markdown-source-comparison-page-shell {
+    position: relative;
+    width: min(100%, 900px);
+    aspect-ratio: var(--source-page-ratio, 1 / 1.414);
+    margin-inline: auto;
+    background: #fff;
+    box-shadow: 0 2px 12px rgb(0 0 0 / 20%);
+}
+
+.markdown-source-comparison-page-shell + .markdown-source-comparison-page-shell {
+    margin-block-start: 14px;
+}
+
+.markdown-source-comparison-render-status {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 1;
+    margin: 0;
+    padding: 12px;
+    color: #525866;
+    background: #fff;
+    font: 12px/1.4 var(--ui-font);
+    text-align: center;
+    pointer-events: none;
+}
+
+.markdown-source-comparison-image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.markdown-source-comparison-regions {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.markdown-source-comparison-region {
+    position: absolute;
+    min-width: 4px;
+    min-height: 4px;
+    padding: 0;
+    border: 1px solid #2767e8;
+    border-radius: 0;
+    background: transparent;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.markdown-source-comparison-region.is-current {
+    background: rgb(47 111 235 / 6%);
+}
+
+.markdown-source-comparison-region:hover,
+.markdown-source-comparison-region:focus-visible {
+    border-color: #1554d1;
+    background: rgb(47 111 235 / 13%);
+    outline: 1px solid #1554d1;
+}
+
+@container markdown-reader (max-width: 760px) {
+    .markdown-reading-layout.has-source-comparison {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+}
+
 .markdown-focus-exit {
     display: grid;
     width: 30px;
@@ -3286,6 +3406,7 @@ main {
 .markdown-document-search-toggle,
 .markdown-citation-graph-toggle,
 .markdown-toolbar-export-toggle,
+.markdown-source-comparison-toggle,
 .markdown-focus-toggle,
 .markdown-typography-toggle,
 .markdown-github-repos-toggle,
@@ -3303,7 +3424,12 @@ main {
     cursor: pointer;
 }
 
+.markdown-source-comparison-toggle {
+    border-color: transparent;
+}
+
 .markdown-document-search-toggle:hover,
+.markdown-source-comparison-toggle:hover:not([aria-pressed='true']),
 .markdown-annotation-tool:hover:not(:disabled, [aria-pressed='true']),
 .markdown-citation-graph-toggle:hover:not(:disabled),
 .markdown-toolbar-export-toggle:hover:not(:disabled) {
@@ -3362,6 +3488,7 @@ main {
 .markdown-citation-graph-toggle:focus-visible,
 .markdown-toolbar-export-toggle:focus-visible,
 .markdown-toolbar-print-toggle:focus-visible,
+.markdown-source-comparison-toggle:focus-visible,
 .markdown-focus-toggle:focus-visible,
 .markdown-typography-toggle:focus-visible,
 .markdown-github-repos-toggle:focus-visible {
@@ -3371,6 +3498,7 @@ main {
 
 .markdown-document-search-toggle[aria-expanded='true'],
 .markdown-toolbar-export-toggle[aria-expanded='true'],
+.markdown-source-comparison-toggle[aria-pressed='true'],
 .markdown-focus-toggle[aria-pressed='true'],
 .markdown-typography-toggle[aria-expanded='true'],
 .markdown-section-toggle[aria-expanded='true'],
@@ -3380,6 +3508,10 @@ main {
 }
 
 .markdown-focus-toggle[aria-pressed='true'] {
+    color: var(--accent-strong);
+}
+
+.markdown-source-comparison-toggle[aria-pressed='true'] {
     color: var(--accent-strong);
 }
 

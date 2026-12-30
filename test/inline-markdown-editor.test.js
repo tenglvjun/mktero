@@ -11665,6 +11665,46 @@ test('keeps the exact navigation target through scroll and later layout notifica
     }
 });
 
+test('aligns a point inside a wrapped paragraph and yields PDF following to the next user scroll', () => {
+    const dom = new JSDOM('<!doctype html><div id="editor"></div>', { pretendToBeVisual: true });
+    const { document } = dom.window;
+    const editor = createInlineMarkdownEditor({
+        parent: document.querySelector('#editor'),
+        initialMarkdown: 'a'.repeat(200),
+    });
+    const view = EditorView.findFromDOM(document.querySelector('.cm-editor'));
+    const paragraph = { from: 0, to: 200, top: 400, bottom: 1200 };
+    Object.defineProperty(view.scrollDOM, 'clientHeight', { value: 400 });
+    Object.defineProperty(view.scrollDOM, 'scrollHeight', { value: 2200 });
+    Object.defineProperty(view, 'documentPadding', { value: { top: 20, bottom: 0 } });
+    view.lineBlockAt = view.lineBlockAtHeight = () => paragraph;
+    let pending;
+    view.requestMeasure = request => {
+        if (request?.read) pending = request;
+    };
+    view.measure = () => {};
+    try {
+        const controller = new AbortController();
+        const options = { viewportFraction: 0.25, signal: controller.signal };
+        editor.scrollToOffset(100, options);
+        pending.write(pending.read(view), view);
+        assert.equal(view.scrollDOM.scrollTop, 720);
+        assert.equal(editor.sourceComparisonPosition(), null, 'Ignore the PDF scroll echo');
+        view.scrollDOM.dispatchEvent(new dom.window.WheelEvent('wheel'));
+        view.scrollDOM.scrollTop = 920;
+        assert.deepEqual(editor.sourceComparisonPosition(), { offset: 150, fraction: 0.25 });
+        editor.scrollToOffset(15, options);
+        const measurement = pending.read(view);
+        controller.abort();
+        pending.write(measurement, view);
+        assert.equal(view.scrollDOM.scrollTop, 920);
+    }
+    finally {
+        editor.destroy();
+        dom.window.close();
+    }
+});
+
 test('observes editor visibility through the owning Zotero window', () => {
     const dom = new JSDOM('<!doctype html><div id="editor"></div>', {
         pretendToBeVisual: true,
@@ -14977,7 +15017,9 @@ for (const { initialView, kind, hostsAt, disjoint = false, progressive = false }
         back.click();
         assert.equal(document.querySelector('.cm-mktero-selection-flash'), null,
             'switching back clears the source flash before it can map onto translated text');
-        await settleFrame(dom.window);
+        // Run the queued measure before the focus timer. Under load jsdom's
+        // next animation frame can arrive after CodeMirror's 10 ms callback.
+        view.measure();
         assert.equal(selection.toString(), '选中短语', 'the viewport measure restores the native range');
         // Let CodeMirror observe the native range before its 10 ms focus update.
         document.dispatchEvent(new dom.window.Event('selectionchange'));
