@@ -8125,9 +8125,12 @@ test('shows local thumbnails for outline figures and tables', () => {
     const tableThumb = buttons[1].querySelector('.markdown-outline-thumb');
     const tableCaption = buttons[1].querySelector('.markdown-outline-caption');
 
+    assert.equal(buttons[0].getAttribute('data-asset-type'), 'figure');
+    assert.equal(figureThumb.tagName, 'IMG');
     assert.equal(figureThumb.getAttribute('src'), 'blob:mktero-outline-figure');
     assert.equal(figureThumb.getAttribute('alt'), '');
     assert.equal(figureCaption.textContent, 'Figure 1. PRISMA flowchart');
+    assert.equal(buttons[1].getAttribute('data-asset-type'), 'table');
     assert.equal(
         tableThumb.classList.contains('markdown-outline-table-thumb'),
         true
