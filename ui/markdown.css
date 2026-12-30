@@ -851,6 +851,12 @@ main {
     pointer-events: none;
 }
 
+.markdown-outline-link[data-asset-type='figure'] > img.markdown-outline-thumb {
+    height: auto;
+    max-height: 200px;
+    object-fit: contain;
+}
+
 .markdown-outline-table-thumb table {
     width: max-content;
     min-width: 100%;
