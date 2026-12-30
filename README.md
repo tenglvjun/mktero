@@ -34,7 +34,7 @@ It reflows multi-column papers into a single column and links passages, equation
 ## Features
 
 - **Check a quote** by selecting it and choosing `View in PDF`. If the paper has cached Markdown, select text in the PDF and choose `Open in Markdown` to jump back.
-- **Compare a passage with its source** by opening the optional PDF panel in the reader toolbar. It follows mapped PDF pages and highlights source regions, including passages that cross pages.
+- **Compare a passage with its source** by opening the optional PDF panel in the reader toolbar. It shows Markdown beside the PDF, outlines mapped blocks on the page, and jumps to a block's Markdown when its blue outline is clicked. Page controls navigate passages that cross pages.
 - **Preview figures, tables, and citations** by hovering over their references. Figure and table captions follow your reading settings. Mktero can rebuild figures from the local PDF as you read.
 - **Highlight, underline, and comment** in Markdown. Drag across inline formulas with roots and scripts, or select a display equation together with the text around it. When a chart interrupts a paragraph, Mktero can locate each mapped region separately. It saves a cross-page selection as one Zotero PDF annotation per page, grouped independently of earlier marks. You can also add the selection directly to a note with a source link for each page. If Mktero cannot locate the entire selection, the mark stays local for a retry.
 - **Collect excerpts from several papers** in one pinned Zotero research note. Each excerpt includes a citation and a link to its page.

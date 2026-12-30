@@ -2070,11 +2070,11 @@ main {
 
 .markdown-reading-layout.has-source-comparison {
     display: grid;
-    grid-template-columns: minmax(320px, 56fr) minmax(0, 44fr);
+    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
 }
 
 .markdown-reading-layout.has-source-comparison > .markdown-reading-pane {
-    grid-column: 2;
+    grid-column: 1;
     grid-row: 1;
     width: 100%;
     min-width: 0;
@@ -2086,7 +2086,7 @@ main {
 }
 
 .markdown-source-comparison {
-    grid-column: 1;
+    grid-column: 2;
     grid-row: 1;
     display: flex;
     width: 100%;
@@ -2096,7 +2096,7 @@ main {
     flex: 1 1 auto;
     flex-direction: column;
     overflow: hidden;
-    border-inline-end: 1px solid var(--border);
+    border-inline-start: 1px solid var(--border);
     color: var(--text);
     background: var(--reader-background);
 }
@@ -2232,34 +2232,27 @@ main {
     min-width: 4px;
     min-height: 4px;
     padding: 0;
-    border: 2px solid #2767e8;
+    border: 1px solid #2767e8;
     border-radius: 0;
-    background: rgb(47 111 235 / 8%);
+    background: transparent;
     cursor: pointer;
     pointer-events: auto;
+}
+
+.markdown-source-comparison-region.is-current {
+    background: rgb(47 111 235 / 6%);
 }
 
 .markdown-source-comparison-region:hover,
 .markdown-source-comparison-region:focus-visible {
     border-color: #1554d1;
     background: rgb(47 111 235 / 13%);
-    outline: none;
+    outline: 1px solid #1554d1;
 }
 
-.markdown-source-comparison-toggle[aria-pressed='true'] {
-    border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 9%, var(--surface));
-}
-
-@media (max-width: 760px) {
+@container markdown-reader (max-width: 760px) {
     .markdown-reading-layout.has-source-comparison {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    }
-
-    .markdown-reading-layout.has-source-comparison .markdown-source-comparison {
-        min-width: 0;
-        border-inline-end: 1px solid var(--border);
     }
 }
 
@@ -3481,6 +3474,7 @@ main {
 .markdown-document-search-toggle,
 .markdown-citation-graph-toggle,
 .markdown-toolbar-export-toggle,
+.markdown-source-comparison-toggle,
 .markdown-focus-toggle,
 .markdown-typography-toggle,
 .markdown-github-repos-toggle,
@@ -3498,7 +3492,12 @@ main {
     cursor: pointer;
 }
 
+.markdown-source-comparison-toggle {
+    border-color: transparent;
+}
+
 .markdown-document-search-toggle:hover,
+.markdown-source-comparison-toggle:hover:not([aria-pressed='true']),
 .markdown-annotation-tool:hover:not(:disabled, [aria-pressed='true']),
 .markdown-citation-graph-toggle:hover:not(:disabled),
 .markdown-toolbar-export-toggle:hover:not(:disabled) {
@@ -3557,6 +3556,7 @@ main {
 .markdown-citation-graph-toggle:focus-visible,
 .markdown-toolbar-export-toggle:focus-visible,
 .markdown-toolbar-print-toggle:focus-visible,
+.markdown-source-comparison-toggle:focus-visible,
 .markdown-focus-toggle:focus-visible,
 .markdown-typography-toggle:focus-visible,
 .markdown-github-repos-toggle:focus-visible {
@@ -3566,6 +3566,7 @@ main {
 
 .markdown-document-search-toggle[aria-expanded='true'],
 .markdown-toolbar-export-toggle[aria-expanded='true'],
+.markdown-source-comparison-toggle[aria-pressed='true'],
 .markdown-focus-toggle[aria-pressed='true'],
 .markdown-typography-toggle[aria-expanded='true'],
 .markdown-section-toggle[aria-expanded='true'],
@@ -3575,6 +3576,10 @@ main {
 }
 
 .markdown-focus-toggle[aria-pressed='true'] {
+    color: var(--accent-strong);
+}
+
+.markdown-source-comparison-toggle[aria-pressed='true'] {
     color: var(--accent-strong);
 }
 

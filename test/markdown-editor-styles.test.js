@@ -959,9 +959,9 @@ test('keeps source comparison pages and mapped regions inside the reading layout
     const page = ruleBody('.markdown-source-comparison-page-shell');
     const region = ruleBody('.markdown-source-comparison-region');
     const hiddenPanel = ruleBody('.markdown-source-comparison[hidden]');
-    const narrow = ruleBody(
-        '.markdown-reading-layout.has-source-comparison .markdown-source-comparison'
-    );
+    const narrow = ruleBodies(
+        '.markdown-reading-layout.has-source-comparison'
+    ).at(-1);
     const comparisonLayout = ruleBody(
         '.markdown-reading-layout.has-source-comparison'
     );
@@ -969,18 +969,30 @@ test('keeps source comparison pages and mapped regions inside the reading layout
         '.markdown-reading-layout.has-source-comparison > .markdown-reading-pane'
     );
 
-    assert.match(comparison, /grid-column:\s*1/);
+    assert.match(comparison, /grid-column:\s*2/);
     assert.match(comparison, /min-width:\s*0/);
-    assert.match(comparisonLayout, /grid-template-columns:\s*minmax\(320px, 56fr\) minmax\(0, 44fr\)/);
-    assert.match(markdownPane, /grid-column:\s*2/);
+    assert.match(comparison, /border-inline-start:\s*1px solid var\(--border\)/);
+    assert.match(comparisonLayout, /grid-template-columns:\s*minmax\(0, 44fr\) minmax\(0, 56fr\)/);
+    assert.match(markdownPane, /grid-column:\s*1/);
     assert.match(page, /position:\s*relative/);
     assert.match(page, /width:\s*min\(100%, 900px\)/);
     assert.match(region, /position:\s*absolute/);
-    assert.match(region, /border:\s*2px solid #2767e8/);
+    assert.match(region, /border:\s*1px solid #2767e8/);
     assert.match(region, /pointer-events:\s*auto/);
+    assert.match(region, /background:\s*transparent/);
+    assert.match(
+        ruleBody('.markdown-source-comparison-region.is-current'),
+        /background:\s*rgb\(47 111 235 \/ 6%\)/
+    );
     assert.match(hiddenPanel, /display:\s*none/);
-    assert.match(narrow, /border-inline-end:\s*1px solid var\(--border\)/);
-    assert.doesNotMatch(narrow, /position:\s*absolute/);
+    assert.match(narrow, /grid-template-columns:\s*minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+
+    const button = ruleBody('.markdown-source-comparison-toggle');
+    const activeButton = ruleBodies(
+        ".markdown-source-comparison-toggle[aria-pressed='true']"
+    ).at(-1);
+    assert.match(button, /border-color:\s*transparent/);
+    assert.match(activeButton, /color:\s*var\(--accent-strong\)/);
 });
 
 test('keeps document translation status legible without crowding the toolbar', () => {

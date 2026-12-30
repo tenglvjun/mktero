@@ -64,6 +64,35 @@ export function selectSourceComparison(
     };
 }
 
+// The reading position selects the page. Every mapped block on that page
+// is a jump target, including individual fragments of a joined paragraph.
+export function sourceComparisonRegions(sourceMap, pageIndex, documentLength = Infinity) {
+    if (!Array.isArray(sourceMap)) return [];
+    const regions = new Map();
+    for (const entry of sourceMap) {
+        if (!isValidSourceMapEntry(entry, documentLength)) continue;
+        const fragments = new Map();
+        for (const range of entry.locationRanges || []) {
+            if (range.location.pageIndex !== pageIndex) continue;
+            const key = range.location.bbox.join(',');
+            if (!fragments.has(key)) fragments.set(key, range);
+        }
+        for (const location of entry.locations) {
+            if (location.pageIndex !== pageIndex) continue;
+            const key = location.bbox.join(',');
+            // In bilingual view the source precedes its translation in the map.
+            if (regions.has(key)) continue;
+            const range = fragments.get(key) || entry;
+            regions.set(key, {
+                bbox: [...location.bbox],
+                from: range.markdownFrom,
+                to: range.markdownTo,
+            });
+        }
+    }
+    return [...regions.values()];
+}
+
 function selectSourceMapEntry(sourceMap, offset, documentLength) {
     if (!Array.isArray(sourceMap)
         || !Number.isSafeInteger(offset)

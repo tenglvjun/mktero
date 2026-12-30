@@ -8675,17 +8675,24 @@ test('shows a PDF source peek for the current paragraph and opens the PDF', asyn
 test('opens the synchronized PDF source comparison from the reader toolbar', async () => {
     const opened = [];
     const rendered = [];
-    const markdown = 'First paragraph. Second paragraph.';
+    const flashes = [];
+    const markdown = 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.';
     const sourceMap = [
         {
             type: 'text',
             markdownFrom: 0,
-            markdownTo: 17,
+            markdownTo: 16,
             locations: [{ pageIndex: 2, bbox: [100, 100, 500, 300] }],
         },
         {
             type: 'text',
             markdownFrom: 18,
+            markdownTo: 35,
+            locations: [{ pageIndex: 2, bbox: [100, 350, 500, 600] }],
+        },
+        {
+            type: 'text',
+            markdownFrom: 37,
             markdownTo: markdown.length,
             locations: [{ pageIndex: 4, bbox: [200, 300, 700, 500] }],
         },
@@ -8711,7 +8718,11 @@ test('opens the synchronized PDF source comparison from the reader toolbar', asy
         const panel = shadow.querySelector('.markdown-source-comparison');
         assert.equal(toggle.hidden, false);
         assert.equal(toggle.getAttribute('aria-pressed'), 'false');
-        assert.equal(layout.firstElementChild, panel);
+        assert.equal(toggle.classList.contains('markdown-reader-action'), false);
+        assert.equal(panel.hidden, true);
+        assert.ok(layout.firstElementChild.classList.contains('markdown-reading-pane'));
+        assert.ok(layout.lastElementChild === panel);
+        view.editor.flashRange = (from, to) => flashes.push([from, to]);
 
         toggle.click();
         await Promise.resolve();
@@ -8720,14 +8731,6 @@ test('opens the synchronized PDF source comparison from the reader toolbar', asy
 
         assert.equal(toggle.getAttribute('aria-pressed'), 'true');
         assert.equal(layout.classList.contains('has-source-comparison'), true);
-        assert.match(
-            MARKDOWN_STYLES,
-            /\.markdown-reading-layout\.has-source-comparison > \.markdown-reading-pane\s*\{[^}]*grid-column:\s*2;/su
-        );
-        assert.match(
-            MARKDOWN_STYLES,
-            /\.markdown-source-comparison\s*\{[^}]*grid-column:\s*1;/su
-        );
         assert.equal(panel.hidden, false);
         assert.equal(
             panel.querySelector('.markdown-source-comparison-image').getAttribute('src'),
@@ -8741,14 +8744,18 @@ test('opens the synchronized PDF source comparison from the reader toolbar', asy
         assert.equal(canvas.isConnected, false);
         assert.equal(panel.querySelector('.markdown-source-comparison-page-controls').hidden, false);
         assert.equal(panel.querySelector('.markdown-source-comparison-page').textContent, 'Page 3');
-        panel.querySelector('.markdown-source-comparison-region').click();
+        const boxes = panel.querySelectorAll('.markdown-source-comparison-region');
+        assert.equal(boxes.length, 2);
+        assert.match(boxes[1].getAttribute('aria-label'), /Markdown/);
+        boxes[1].click();
         await Promise.resolve();
-        assert.deepEqual(opened, [{
-            pageIndex: 2,
-            bbox: [100, 100, 500, 300],
-        }]);
+        assert.equal(view.editor.scrolledOffsets.at(-1), 18);
+        assert.deepEqual(flashes, [[18, 35]]);
+        assert.equal(boxes[1].classList.contains('is-current'), true);
+        assert.equal(rendered.length, 1);
+        assert.deepEqual(opened, []);
 
-        view.syncActiveNavigation(24);
+        view.syncActiveNavigation(38);
         await Promise.resolve();
         await Promise.resolve();
         await Promise.resolve();
@@ -8929,12 +8936,18 @@ test('keeps the PDF source peek across translation reading modes', async () => {
             'Page 3'
         );
         assert.equal(peek.hidden, true);
+        comparisonPanel.querySelector('.markdown-source-comparison-region').click();
+        assert.equal(view.editor.scrolledOffsets.at(-1), 6);
         view.render({ ...model, translationView: 'compare' });
         editorOptions.onViewportChange(43);
         await flushPeek();
         assert.equal(comparisonPanel.querySelector('.markdown-source-comparison-status').dataset.state, 'matched');
         assert.equal(comparisonPanel.querySelector('.markdown-source-comparison-page').textContent, 'Page 3');
         assert.equal(rendered.at(-1).pageIndex, 2);
+        const boxes = comparisonPanel.querySelectorAll('.markdown-source-comparison-region');
+        assert.equal(boxes.length, 1);
+        boxes[0].click();
+        assert.equal(view.editor.scrolledOffsets.at(-1), 15);
         shadow.querySelector('#mktero-source-comparison-toggle').click();
         await flushPeek();
         assert.equal(peek.hidden, false);

@@ -1,4 +1,4 @@
-import { selectSourceComparison } from '../core/source-peek.js';
+import { selectSourceComparison, sourceComparisonRegions } from '../core/source-peek.js';
 import { createLucideIcon, LUCIDE_ICONS } from '../icons/lucide-icon.js';
 
 const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
@@ -9,7 +9,7 @@ export function createSourceComparisonPanel({
     document,
     translate = key => key,
     renderPage,
-    openSourceLocation,
+    revealMarkdown,
 } = {}) {
     if (!document?.createElementNS) {
         throw new TypeError('A document is required');
@@ -17,8 +17,8 @@ export function createSourceComparisonPanel({
     if (typeof renderPage !== 'function') {
         throw new TypeError('A PDF page renderer is required');
     }
-    if (typeof openSourceLocation !== 'function') {
-        throw new TypeError('A source navigation function is required');
+    if (typeof revealMarkdown !== 'function') {
+        throw new TypeError('A Markdown navigation function is required');
     }
 
     const panel = createElement(document, 'section', {
@@ -96,7 +96,10 @@ export function createSourceComparisonPanel({
     let generation = 0;
     let abortController = null;
     let pendingPromise = null;
-    let renderedRegionsKey = '';
+    let sourceMap;
+    let documentLength;
+    let regionPageIndex;
+    const regionButtons = new Map();
 
     previousButton.addEventListener('click', () => {
         if (currentPageIndex <= 0) return;
@@ -126,8 +129,13 @@ export function createSourceComparisonPanel({
         return renderCurrentPage();
     }
 
-    function update(sourceMap, offset, documentLength) {
+    function update(nextSourceMap, offset, nextLength) {
         if (destroyed) return Promise.resolve();
+        if (sourceMap !== nextSourceMap || documentLength !== nextLength) {
+            sourceMap = nextSourceMap;
+            documentLength = nextLength;
+            regionPageIndex = null;
+        }
         const next = selectSourceComparison(sourceMap, offset, documentLength);
         const currentPageNumber = selection.pages[currentPageIndex]?.pageIndex;
         selection = next;
@@ -182,38 +190,48 @@ export function createSourceComparisonPanel({
     }
 
     function syncRegions(selectedPage) {
-        const key = selectedPage
-            ? `${selectedPage.pageIndex}:${selectedPage.boxes.map(box => box.join(',')).join(';')}`
-            : '';
-        if (key === renderedRegionsKey) return;
-        renderedRegionsKey = key;
-        regions.replaceChildren();
+        if (regionPageIndex !== selectedPage?.pageIndex) {
+            regionPageIndex = selectedPage?.pageIndex;
+            regionButtons.clear();
+            regions.replaceChildren();
+            if (selectedPage) renderRegions(selectedPage.pageIndex);
+        }
         if (!selectedPage) return;
-        selectedPage.boxes.forEach((bbox, index) => {
+        const current = new Set(selectedPage.boxes.map(box => box.join(',')));
+        for (const [key, button] of regionButtons) {
+            button.classList.toggle('is-current', current.has(key));
+        }
+    }
+
+    function renderRegions(pageIndex) {
+        const targets = sourceComparisonRegions(sourceMap, pageIndex, documentLength);
+        targets.forEach(({ bbox, from, to }, index) => {
+            const label = translate('viewer.sourceComparisonOpenRegion', {
+                page: pageIndex + 1,
+                region: index + 1,
+            });
             const region = createElement(document, 'button', {
                 class: 'markdown-source-comparison-region',
                 type: 'button',
-                'aria-label': translate('viewer.sourceComparisonOpenRegion', {
-                    page: selectedPage.pageIndex + 1,
-                    region: index + 1,
-                }),
-                title: translate('viewer.sourceComparisonOpenRegion', {
-                    page: selectedPage.pageIndex + 1,
-                    region: index + 1,
-                }),
+                'aria-label': label,
+                title: label,
             });
             region.style.left = `${bbox[0] / 10}%`;
             region.style.top = `${bbox[1] / 10}%`;
             region.style.width = `${(bbox[2] - bbox[0]) / 10}%`;
             region.style.height = `${(bbox[3] - bbox[1]) / 10}%`;
-            region.addEventListener('click', () => {
-                void Promise.resolve().then(() => openSourceLocation({
-                    pageIndex: selectedPage.pageIndex,
-                    bbox: [...bbox],
-                })).catch(() => setRenderStatus(
-                    'viewer.sourceComparisonNavigationFailed'
-                ));
+            region.addEventListener('click', async () => {
+                if (!open || destroyed || region.parentNode !== regions) return;
+                try {
+                    await revealMarkdown({ from, to });
+                }
+                catch {
+                    if (open && region.parentNode === regions) {
+                        setRenderStatus('viewer.sourceComparisonNavigationFailed');
+                    }
+                }
             });
+            regionButtons.set(bbox.join(','), region);
             regions.appendChild(region);
         });
     }

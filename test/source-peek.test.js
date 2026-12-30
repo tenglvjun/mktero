@@ -5,6 +5,7 @@ import {
     paddedNormalizedBBox,
     selectSourceComparison,
     selectSourcePeek,
+    sourceComparisonRegions,
     sourcePeekKey,
 } from '../src/core/source-peek.js';
 
@@ -134,6 +135,35 @@ test('reports unavailable when there is no preceding source entry', () => {
         markdownTo: null,
         pages: [],
     });
+});
+
+test('maps each distinct box on a page to its fragment or block in reading order', () => {
+    const heading = location(0, [200, 40, 800, 90]);
+    const first = location(0, [100, 100, 450, 800]);
+    const second = location(0, [550, 100, 900, 800]);
+    const following = location(1, first.bbox);
+    const sourceMap = [
+        entry(0, 7, [heading]),
+        {
+            ...entry(9, 80, [first, second, following]),
+            locationRanges: [
+                { markdownFrom: 9, markdownTo: 31, location: first },
+                { markdownFrom: 32, markdownTo: 55, location: second },
+                { markdownFrom: 56, markdownTo: 80, location: following },
+            ],
+        },
+        entry(82, 95, [first, second]),
+        entry(96, 110, [location(0)]),
+        entry(96, 99, [location(0, [0, 0, 0, 1])]),
+    ];
+    assert.deepEqual(sourceComparisonRegions(sourceMap, 0, 100), [
+        { bbox: heading.bbox, from: 0, to: 7 },
+        { bbox: first.bbox, from: 9, to: 31 },
+        { bbox: second.bbox, from: 32, to: 55 },
+    ]);
+    assert.deepEqual(sourceComparisonRegions(sourceMap, 1, 100), [
+        { bbox: following.bbox, from: 56, to: 80 },
+    ]);
 });
 
 test('builds a stable peek key and padded canvas crop', () => {

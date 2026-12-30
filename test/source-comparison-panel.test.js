@@ -19,7 +19,7 @@ function location(pageIndex, bbox = [100, 100, 400, 300]) {
     return { pageIndex, bbox };
 }
 
-function createPanel({ renderPage, openSourceLocation } = {}) {
+function createPanel({ renderPage, revealMarkdown } = {}) {
     const { document } = parseHTML('<html><body></body></html>');
     const panel = createSourceComparisonPanel({
         document,
@@ -30,7 +30,7 @@ function createPanel({ renderPage, openSourceLocation } = {}) {
             dataURL: `data:image/jpeg;base64,page-${location.pageIndex}`,
             pageIndex: location.pageIndex,
         })),
-        openSourceLocation: openSourceLocation || (() => {}),
+        revealMarkdown: revealMarkdown || (() => {}),
     });
     document.body.appendChild(panel.element);
     return { document, panel };
@@ -68,15 +68,20 @@ test('opens with a high-resolution matched page and highlights each mapped regio
     assert.equal(panel.element.querySelector('.markdown-source-comparison-page').textContent, 'Page 3');
 });
 
-test('switches across source pages and opens the selected mapped region', async () => {
-    const opened = [];
+test('switches source pages and jumps to the clicked fragment or neighbor in Markdown', async () => {
+    const jumps = [];
     const { panel } = createPanel({
-        openSourceLocation: source => opened.push(source),
+        revealMarkdown: range => jumps.push(range),
     });
-    await panel.update([entry(0, 40, [
-        location(2, [100, 100, 400, 300]),
-        location(4, [200, 300, 800, 600]),
-    ])], 12, 40);
+    const first = location(2);
+    const continuation = location(4, [200, 300, 800, 600]);
+    await panel.update([{
+        ...entry(0, 40, [first, continuation]),
+        locationRanges: [
+            { markdownFrom: 0, markdownTo: 18, location: first },
+            { markdownFrom: 19, markdownTo: 40, location: continuation },
+        ],
+    }, entry(42, 60, [location(4, [200, 650, 800, 900])])], 12, 60);
     await panel.setOpen(true);
 
     const next = panel.element.querySelector('.markdown-source-comparison-next');
@@ -84,12 +89,11 @@ test('switches across source pages and opens the selected mapped region', async 
     await new Promise(resolve => setTimeout(resolve, 0));
 
     assert.equal(panel.element.querySelector('.markdown-source-comparison-page').textContent, 'viewer.sourceComparisonPage 5 2 2');
-    panel.element.querySelector('.markdown-source-comparison-region').click();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual(opened, [{
-        pageIndex: 4,
-        bbox: [200, 300, 800, 600],
-    }]);
+    const boxes = panel.element.querySelectorAll('.markdown-source-comparison-region');
+    assert.equal(boxes.length, 2);
+    boxes[0].click();
+    boxes[1].click();
+    assert.deepEqual(jumps, [{ from: 19, to: 40 }, { from: 42, to: 60 }]);
 });
 
 test('labels a previous mapping and clears page content when no mapping exists', async () => {
@@ -165,9 +169,11 @@ test('shows a localized page error and keeps an unavailable page hidden', async 
     );
 });
 
-test('only moves regions for a new paragraph on the same PDF page', async () => {
+test('keeps page buttons while scrolling and refreshes jump targets when Markdown changes', async () => {
     const calls = [];
+    const jumps = [];
     const { panel } = createPanel({
+        revealMarkdown: range => jumps.push(range),
         renderPage: async source => {
             calls.push(source);
             return { dataURL: 'data:image/jpeg;base64,cGFnZQ==', pageIndex: source.pageIndex };
@@ -176,12 +182,22 @@ test('only moves regions for a new paragraph on the same PDF page', async () => 
     const map = [entry(0, 10, [location(2)]), entry(11, 20, [location(2, [100, 700, 500, 800])])];
     await panel.update(map, 1, 20);
     await panel.setOpen(true);
+    const buttons = () => panel.element.querySelectorAll('.markdown-source-comparison-region');
+    const [first, second] = buttons();
+    assert.equal(first.classList.contains('is-current'), true);
+    assert.equal(second.classList.contains('is-current'), false);
+    assert.equal(second.style.top, '70%');
+    second.click();
     await panel.update(map, 12, 20);
+    assert.ok(buttons()[0] === first && buttons()[1] === second);
+    assert.equal(first.classList.contains('is-current'), false);
+    assert.equal(second.classList.contains('is-current'), true);
+
+    await panel.update([map[0], entry(13, 20, map[1].locations)], 14, 20);
+    second.click();
+    buttons()[1].click();
+    assert.deepEqual(jumps, [{ from: 11, to: 20 }, { from: 13, to: 20 }]);
     assert.equal(calls.length, 1);
-    const region = panel.element.querySelector('.markdown-source-comparison-region');
-    assert.equal(region.style.top, '70%');
-    await panel.update(map, 13, 20);
-    assert.equal(panel.element.querySelector('.markdown-source-comparison-region') === region, true);
     await panel.setOpen(false);
     assert.equal(panel.element.querySelector('img').hasAttribute('src'), false);
     panel.destroy();

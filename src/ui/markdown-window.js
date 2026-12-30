@@ -2332,9 +2332,9 @@ class MarkdownTabView {
                     ownerDocument: this.document,
                 })
             ),
-            openSourceLocation: location => this.openSourceLocation(location),
+            revealMarkdown: range => this.locateMarkdownOffset(range.from, range),
         });
-        readingLayout.insertBefore(sourceComparisonPanel.element, primaryPane);
+        readingLayout.appendChild(sourceComparisonPanel.element);
         // The banner is the visible exit from correction mode. Its message is
         // the live region; the button sits outside it so a change of the
         // saved-correction count does not re-announce the button label.
@@ -3114,7 +3114,7 @@ class MarkdownTabView {
         });
         const sourceComparisonToggle = this.createElement('button', {
             id: 'mktero-source-comparison-toggle',
-            class: 'markdown-reader-action markdown-source-comparison-toggle',
+            class: 'markdown-source-comparison-toggle',
             type: 'button',
             'aria-pressed': 'false',
             'aria-label': this.t('viewer.sourceComparisonToggle'),
@@ -3123,7 +3123,7 @@ class MarkdownTabView {
         sourceComparisonToggle.appendChild(createLucideIcon(
             this.document,
             LUCIDE_ICONS.bookOpen,
-            { className: 'markdown-reader-action-icon', size: 16 }
+            { className: 'markdown-source-comparison-toggle-icon', size: 16 }
         ));
         const focusToggle = this.createElement('button', {
             id: 'mktero-focus-toggle',
